@@ -43,7 +43,17 @@ fn extract_with_check(
     samples: &[i16],
     sample_rate: u32,
     frame_ms: u32,
+    checkpoint: impl FnMut() -> Result<(), SyncError>,
+) -> Result<VadResult, SyncError> {
+    extract_with_workers(samples, sample_rate, frame_ms, checkpoint, None)
+}
+
+fn extract_with_workers(
+    samples: &[i16],
+    sample_rate: u32,
+    frame_ms: u32,
     mut checkpoint: impl FnMut() -> Result<(), SyncError>,
+    worker_override: Option<usize>,
 ) -> Result<VadResult, SyncError> {
     checkpoint()?;
     let mut result = VadResult {
@@ -65,8 +75,6 @@ fn extract_with_check(
     let window_len = sample_rate as usize / 50;
     let fft_len = window_len.next_power_of_two().max(512);
     let fft = FftPlanner::<f32>::new().plan_fft_forward(fft_len);
-    let mut scratch = vec![Complex::default(); fft.get_inplace_scratch_len()];
-    let mut spectrum = vec![Complex::default(); fft_len];
     let first_bin = (300 * fft_len).div_ceil(sample_rate as usize);
     let low_bin = (120 * fft_len).div_ceil(sample_rate as usize);
     let last_bin = (3400 * fft_len / sample_rate as usize).min(fft_len / 2);
@@ -78,50 +86,87 @@ fn extract_with_check(
         .saturating_mul(1000)
         .div_ceil(u64::from(sample_rate));
     let frames = result.duration_ms.div_ceil(u64::from(frame_ms)) as usize;
-    let mut features = Vec::with_capacity(frames);
-    for i in 0..frames {
-        if i.is_multiple_of(64) {
-            checkpoint()?;
+    let mut features = vec![(0.0, 0.0, 0.0, 0.0); frames];
+    let compute = |start,
+                   output: &mut [(f32, f32, f32, f32)],
+                   checkpoint: &mut dyn FnMut() -> Result<(), SyncError>|
+     -> Result<(), SyncError> {
+        let mut scratch = vec![Complex::default(); fft.get_inplace_scratch_len()];
+        let mut spectrum = vec![Complex::default(); fft_len];
+        for (index, feature) in output.iter_mut().enumerate() {
+            let i = start + index;
+            if index.is_multiple_of(64) {
+                checkpoint()?;
+            }
+            let center = ((i as u64 * hop_numerator + hop_numerator / 2) / 1000) as usize;
+            let mut energy = 0.0;
+            let mut crossings = 0;
+            let mut previous = 0;
+            for (i, &weight) in window.iter().enumerate() {
+                let sample = (center + i)
+                    .checked_sub(window_len / 2)
+                    .and_then(|index| samples.get(index))
+                    .copied()
+                    .unwrap_or(0);
+                crossings += usize::from(i > 0 && (sample < 0) != (previous < 0));
+                previous = sample;
+                let value = f32::from(sample) / 32_768.0;
+                energy += value * value;
+                spectrum[i] = Complex::new(value * weight, 0.0);
+            }
+            spectrum[window_len..].fill(Complex::default());
+            fft.process_with_scratch(&mut spectrum, &mut scratch);
+            let total = spectrum[1..=fft_len / 2]
+                .iter()
+                .map(Complex::norm_sqr)
+                .sum::<f32>();
+            let band = spectrum[first_bin..=last_bin]
+                .iter()
+                .map(Complex::norm_sqr)
+                .sum::<f32>();
+            let db = 10.0 * (energy / window_len as f32).max(1e-10).log10();
+            let zcr_hz = crossings as f32 * sample_rate as f32 / (window_len - 1) as f32;
+            let denominator = total.max(f32::EPSILON);
+            let low_band = spectrum[low_bin..first_bin]
+                .iter()
+                .map(Complex::norm_sqr)
+                .sum::<f32>();
+            *feature = (
+                db,
+                zcr_hz,
+                band / denominator,
+                (band + low_band) / denominator,
+            );
         }
-        let center = ((i as u64 * hop_numerator + hop_numerator / 2) / 1000) as usize;
-        let mut energy = 0.0;
-        let mut crossings = 0;
-        let mut previous = 0;
-        for (i, &weight) in window.iter().enumerate() {
-            let sample = (center + i)
-                .checked_sub(window_len / 2)
-                .and_then(|index| samples.get(index))
-                .copied()
-                .unwrap_or(0);
-            crossings += usize::from(i > 0 && (sample < 0) != (previous < 0));
-            previous = sample;
-            let value = f32::from(sample) / 32_768.0;
-            energy += value * value;
-            spectrum[i] = Complex::new(value * weight, 0.0);
+        Ok(())
+    };
+    let workers = worker_override.unwrap_or_else(|| {
+        if frames >= 2048 {
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+        } else {
+            1
         }
-        spectrum[window_len..].fill(Complex::default());
-        fft.process_with_scratch(&mut spectrum, &mut scratch);
-        let total = spectrum[1..=fft_len / 2]
-            .iter()
-            .map(Complex::norm_sqr)
-            .sum::<f32>();
-        let band = spectrum[first_bin..=last_bin]
-            .iter()
-            .map(Complex::norm_sqr)
-            .sum::<f32>();
-        let db = 10.0 * (energy / window_len as f32).max(1e-10).log10();
-        let zcr_hz = crossings as f32 * sample_rate as f32 / (window_len - 1) as f32;
-        let denominator = total.max(f32::EPSILON);
-        let low_band = spectrum[low_bin..first_bin]
-            .iter()
-            .map(Complex::norm_sqr)
-            .sum::<f32>();
-        features.push((
-            db,
-            zcr_hz,
-            band / denominator,
-            (band + low_band) / denominator,
-        ));
+    });
+    if workers == 1 {
+        compute(0, &mut features, &mut checkpoint)?;
+    } else {
+        checkpoint()?;
+        std::thread::scope(|scope| {
+            let size = frames.div_ceil(workers);
+            let handles: Vec<_> = features
+                .chunks_mut(size)
+                .enumerate()
+                .map(|(index, chunk)| {
+                    scope.spawn(move || compute(index * size, chunk, &mut crate::check_cancelled))
+                })
+                .collect();
+            for handle in handles {
+                handle
+                    .join()
+                    .map_err(|_| SyncError::Audio("spectral worker panicked".into()))??;
+            }
+            Ok::<(), SyncError>(())
+        })?;
     }
     checkpoint()?;
     let mut levels: Vec<_> = features.iter().map(|&(db, _, _, _)| db).collect();
@@ -204,16 +249,12 @@ fn extract_with_check(
     Ok(result)
 }
 
-fn voiced_signals(
+fn voiced_floors(
     features: &[(f32, f32, f32, f32)],
-    segments: &[TimeSpan],
     frame_ms: u32,
+    step: usize,
     mut checkpoint: impl FnMut() -> Result<(), SyncError>,
-) -> Result<(Vec<u8>, Vec<u64>), SyncError> {
-    if features.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let step = (1000 / frame_ms) as usize;
+) -> Result<Vec<f32>, SyncError> {
     let radius = (12_500 / frame_ms) as usize;
     let mut floors = Vec::with_capacity(features.len().div_ceil(step));
     let mut levels = Vec::with_capacity(radius * 2);
@@ -229,6 +270,20 @@ fn voiced_signals(
         let (_, floor, _) = levels.select_nth_unstable_by(percentile, f32::total_cmp);
         floors.push(floor.clamp(-56.0, -30.0));
     }
+    Ok(floors)
+}
+
+fn voiced_signals(
+    features: &[(f32, f32, f32, f32)],
+    segments: &[TimeSpan],
+    frame_ms: u32,
+    mut checkpoint: impl FnMut() -> Result<(), SyncError>,
+) -> Result<(Vec<u8>, Vec<u64>), SyncError> {
+    if features.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let step = (1000 / frame_ms) as usize;
+    let floors = voiced_floors(features, frame_ms, step, &mut checkpoint)?;
     let local_floor = |i: usize| {
         let left = floors[i / step];
         let right = floors.get(i / step + 1).copied().unwrap_or(left);
@@ -357,6 +412,36 @@ fn voiced_signals(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_spectral_frames_match_serial_bits() {
+        let samples: Vec<i16> = (0..400_000)
+            .map(|i| ((i * 197) % 30001) as i16 - 15000)
+            .collect();
+        let run =
+            |workers| extract_with_workers(&samples, 16000, 10, || Ok(()), Some(workers)).unwrap();
+        let serial = run(1);
+        let parallel = run(4);
+        assert_eq!(serial.frame_ms, parallel.frame_ms);
+        assert_eq!(serial.duration_ms, parallel.duration_ms);
+        assert_eq!(
+            serial
+                .probability
+                .iter()
+                .map(|p| p.to_bits())
+                .collect::<Vec<_>>(),
+            parallel
+                .probability
+                .iter()
+                .map(|p| p.to_bits())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(serial.activity, parallel.activity);
+        assert_eq!(serial.voiced_activity, parallel.voiced_activity);
+        assert_eq!(serial.segments, parallel.segments);
+        assert_eq!(serial.raw_segments, parallel.raw_segments);
+        assert_eq!(serial.onset_anchors_ms, parallel.onset_anchors_ms);
+    }
 
     #[test]
     fn bridges_short_pauses_and_rejects_isolated_bursts() {

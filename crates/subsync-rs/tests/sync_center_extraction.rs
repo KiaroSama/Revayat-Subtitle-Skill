@@ -107,3 +107,34 @@ fn expired_probe_budget_prevents_starting_another_decoder() {
     assert!(!aligned.exists());
     assert!(!report.exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn missing_decoder_never_publishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let media = dir.path().join("media.mkv");
+    let subtitle = dir.path().join("source.srt");
+    let output = dir.path().join("aligned.srt");
+    std::fs::write(&media, []).unwrap();
+    std::fs::write(
+        &subtitle,
+        "1
+00:00:00,000 --> 00:00:01,000
+Test
+",
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_subsync"))
+        .arg("--video")
+        .arg(media)
+        .arg("--in")
+        .arg(subtitle)
+        .arg("--out")
+        .arg(&output)
+        .arg("--ffmpeg")
+        .arg(dir.path().join("missing.exe"))
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(!output.exists());
+}

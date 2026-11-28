@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.0.5"
+  version: "3.1.0"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -18,9 +18,7 @@ requires the [six-stage workflow and agent prompts](references/multi-agent-workf
 5. File Re-Check & Issue Fixer
 6. Final Review & Delivery
 
-Finish intake (steps 1 to 4) before dispatching stage 1. Use steps 5 to 9 as the
-shared checklist for the six stages. On resume, use the current edition and
-continue at the first incomplete stage with valid handoff evidence.
+Steps 1 to 4 cover intake; steps 5 to 9 guide the six editorial stages through translation, rendering and packaging. On resume, use the current edition and continue at the first incomplete stage with valid handoff evidence.
 
 `SKILL_DIR` is the directory containing this file; in a Claude plugin it is
 `${CLAUDE_PLUGIN_ROOT}/skills/revayat-subtitle`. `WORK` is the workspace, separate
@@ -214,9 +212,9 @@ and collision placement. Base cues precede retained donors in declared candidate
 order; inspect their combined presentation. Layers and timing are not rewritten.
 It removes verified fansub watermarks, unused styles and hidden comments, enforces
 Persian ZWNJ (نیم‌فاصله) without touching override tags, balances long display lines
-with explicit `\N` breaks (up to 42 visible characters per line), and wraps each RTL
-subline with directional embeddings plus trailing `U+200F` after terminal punctuation
-so players never move periods or commas onto the first line. Output defaults to ASS
+with explicit `\N` breaks (up to 42 visible characters per line), and opens each RTL
+display line with RLM (U+200F) + RLI (U+2067) and closes it with PDI (U+2069)
+after the readable text and punctuation. Output defaults to ASS
 using bundled `B Koodak` (`assets/fonts/BKOODB.TTF`) at size `110`, with outline and
 shadow `2` and margins `10,10,10`. The Default style is non-bold unless the source
 Default style is bold or the user overrides it. Preserve inline emphasis, alignment, colors, positioning,

@@ -9,7 +9,7 @@
 [![Latest published release](https://img.shields.io/github/v/release/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ea580c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases)
 [![Latest Git tag](https://img.shields.io/github/v/tag/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&label=Tag&color=c2410c)](#releases-and-tags)
 [![Rust workspace tests](https://img.shields.io/badge/Tests-Rust%20Workspace-0d9488?style=flat-square)](#verification)
-[![Pinned Rust version](https://img.shields.io/badge/Rust-1.100.0-8b5cf6?style=flat-square)](rust-toolchain.toml)
+[![Pinned Rust version](https://img.shields.io/badge/Rust-1.100.1-8b5cf6?style=flat-square)](rust-toolchain.toml)
 [![64-bit Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(64--bit)-0891b2?style=flat-square)](docs/platforms.md#supported-platforms)
 [![Install with the Rust CLI](https://img.shields.io/badge/Install-Rust%20CLI-4f46e5?style=flat-square)](#install)
 [![English and Persian documentation](https://img.shields.io/badge/Docs-English%20%7C%20Persian-0284c7?style=flat-square)](#documentation)
@@ -26,7 +26,7 @@
 
 ‏⁧روایت زیرنویس اسکیلی برای ترجمه و بازبینی زیرنویس است. با ابزارهایش می‌توانید فایل‌های ASS و SRT را تبدیل کنید، نمایش زیرنویس را روی تصویر ببینید و زمان هر خط را با دیالوگ هماهنگ کنید. زبان پیش‌فرض ترجمه فارسی است. فایل ZIP نهایی زیرنویس‌های بازبینی‌شده را دارد و واژه‌نامهٔ مجموعه جداگانه تحویل داده می‌شود.⁩
 
-‏⁧نسخهٔ `3.0.5` دو برنامهٔ مستقل دارد: `revayat-subtitle` و `subsync`. کد پروژه به‌طور کامل با Rust `1.100.0` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
+‏⁧نسخهٔ `3.1.0` دو برنامهٔ مستقل دارد: `revayat-subtitle` و `subsync`. کد پروژه به‌طور کامل با Rust `1.100.1` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
 
 <a id="install"></a>
 
@@ -38,7 +38,9 @@
 
 ### ‏⁧ساخت از روی کد منبع⁩
 
-‏⁧در پوشهٔ اصلی مخزن، با Rust `1.100.0` و پیونددهندهٔ مناسب معماری خود، هر دو برنامه را بسازید. سپس خروجی Cargo را در `bin/` کپی کنید و پیش از نصب، مسیرهایی را که قرار است تغییر کنند ببینید.⁩
+‏⁧در پوشهٔ اصلی مخزن، با Rust `1.100.1` و پیونددهندهٔ مناسب معماری خود، هر دو برنامه را بسازید. سپس خروجی Cargo را در `bin/` کپی کنید و پیش از نصب، مسیرهایی را که قرار است تغییر کنند ببینید.⁩
+
+‏⁧ساخت از روی کد منبع در macOS از انتشار فایل بدون بازنویسی فایل موجود پشتیبانی می‌کند. CI و انتشار برنامه‌های امضاشده، macOS را پوشش نمی‌دهند.⁩
 
 <div dir="ltr">
 
@@ -90,7 +92,7 @@ cargo build --workspace --release --locked &&
 
 ‏⁧با `revayat-subtitle sync` و `subsync`، هر دیالوگ را جداگانه با صدای همان دیالوگ هماهنگ می‌کنید. دیالوگ‌های پشت‌سرهم کنار هم می‌مانند و زیرنویس، در صورت امکان، به‌طور پیش‌فرض ۵۰ میلی‌ثانیه پیش از شروع گفتار ظاهر می‌شود (`--lead-in-ms 50`). تنظیم پایان دیالوگ به‌طور پیش‌فرض تا ۶۰۰ میلی‌ثانیه مجاز است (`--end-adjust-ms 600`). اگر فاصلهٔ کافی باشد، زیرنویس حدود ۲۵۰ میلی‌ثانیه پس از گفتار می‌ماند و دست‌کم حدود ۹۰۰ میلی‌ثانیه برای خواندن روی تصویر است. در صدای فراگیر ۵٫۱ یا ۷٫۱، برنامه کانال میانی جلو (`FC`) را خودکار جدا می‌کند و در صورت نیاز صدا را تک‌کاناله می‌کند.⁩
 
-‏⁧[راهنمای همگام‌سازی با FFmpeg](skills/revayat-subtitle/ffmpeg/SKILL.md) از `ffmpeg-skill` نسخهٔ `4.7.1` اقتباس شده و توضیح می‌دهد چطور نسخهٔ ویدئو و ترک دیالوگ را انتخاب کنید. اگر ویدئو چند ترک صدا دارد، ترک دلخواه را به‌صورت WAV تک‌کانالهٔ PCM با نرخ ۱۶ کیلوهرتز استخراج کنید و با `--wav` به برنامه بدهید. زیرنویس اصلی را نگه دارید و نتیجه را در ابتدا، میانه، پایان و دو طرف هر نقطهٔ برش گزارش‌شده ببینید.⁩
+‏⁧[راهنمای همگام‌سازی با FFmpeg](skills/revayat-subtitle/ffmpeg/SKILL.md) از `ffmpeg-skill` نسخهٔ `4.7.1` اقتباس شده و توضیح می‌دهد چطور نسخهٔ ویدئو و ترک دیالوگ را پیدا کنید. برای انتخاب ترک دوم صدا از `--audio-stream a:1` استفاده کنید. اگر ترک را جداگانه به‌صورت WAV تک‌کانالهٔ PCM با نرخ ۱۶ کیلوهرتز ذخیره کرده‌اید، آن را با `--wav` به برنامه بدهید. زیرنویس اصلی را نگه دارید و نتیجه را در ابتدا، میانه، پایان و دو طرف هر نقطهٔ برش گزارش‌شده ببینید.⁩
 
 <div dir="ltr">
 
@@ -121,6 +123,8 @@ revayat-subtitle translator-ass "base.ass" --donor "donor.srt" --source-comments
 <a id="translation-workflow"></a>
 
 ## ‏⁧گردش کار ترجمه⁩
+
+‏⁧[راهنمای نُه‌گامی اسکیل](skills/revayat-subtitle/SKILL.md) از آماده‌سازی فایل‌ها شروع می‌شود و این شش مرحله را تا رندر و بسته‌بندی دنبال می‌کند.⁩
 
 ‏⁧هماهنگ‌کننده فایل‌های ASS یا SRT، پوشه یا فایل ZIP را وارد محیط کار می‌کند، شمارهٔ قسمت‌ها را تطبیق می‌دهد و واژه‌نامه را پیش از سپردن کار به ایجنت‌ها نهایی می‌کند. فایل‌های اصلی و شناسهٔ خطوط تغییر نمی‌کنند.⁩
 
@@ -172,7 +176,7 @@ revayat-subtitle package --build "BUILD" --out "out/Sub.zip"
 
 ## ‏⁧مرجع فرمان‌ها⁩
 
-‏⁧برنامهٔ `revayat-subtitle` شانزده زیرفرمان دارد. برای دیدن گزینه‌های هرکدام از `revayat-subtitle <subcommand> --help` استفاده کنید. هر دو برنامهٔ `revayat-subtitle` و `subsync` گزینه‌های `--help` و `--version` را دارند.⁩
+‏⁧برای دیدن گزینه‌های هر زیرفرمان، `revayat-subtitle <subcommand> --help` را اجرا کنید. هر دو برنامهٔ `revayat-subtitle` و `subsync` گزینه‌های `--help` و `--version` را دارند.⁩
 
 | ‏⁧زیرفرمان⁩ | ‏⁧کاربرد⁩ |
 | --- | --- |
@@ -182,6 +186,7 @@ revayat-subtitle package --build "BUILD" --out "out/Sub.zip"
 | `convert` | ‏⁧تبدیل SRT یا ASS به ASS مناسب فارسی⁩ |
 | `translator-ass` | ‏⁧اجرای `convert --translator-mode` برای ساخت کاربرگ ASS با زمان‌های کمکی⁩ |
 | `sync` | ‏⁧هماهنگ‌کردن ASS یا SRT با صدای ویدئو یا WAV متناظر⁩ |
+| `sync-batch` | ‏⁧همگام‌کردن زیرنویس و ویدئوی قسمت‌های یک فصل⁩ |
 | `render` | ‏⁧رندر نمونه‌ها با FFmpeg و بررسی فایل‌های PNG⁩ |
 | `qa` | ‏⁧بررسی آماده‌بودن نسخهٔ بازبینی‌شده برای تحویل، بدون تغییر فایل‌ها⁩ |
 | `package` | ‏⁧ساخت فایل ZIP تحویل بدون جایگزینی فایل موجود⁩ |

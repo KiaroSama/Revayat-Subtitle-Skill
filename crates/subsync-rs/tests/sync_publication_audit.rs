@@ -268,3 +268,27 @@ fn silence_and_existing_output_are_safe_failures() {
     assert_eq!(fs::read(&fixture.subtitle).unwrap(), original);
     assert!(!fixture.receipt.exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn publication_refuses_existing_output_and_junction() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let existing = target.join("existing.srt");
+    std::fs::write(&existing, b"original").unwrap();
+    assert!(subsync_rs::write_new_file(&existing, b"new").is_err());
+    let junction = dir.path().join("junction");
+    assert!(
+        std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(subsync_rs::write_new_file(&junction, b"new").is_err());
+    assert!(!target.join("new.srt").exists());
+    assert_eq!(std::fs::read(existing).unwrap(), b"original");
+}

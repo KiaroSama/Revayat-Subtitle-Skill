@@ -9,7 +9,9 @@ subsync --wav "episode-dialogue.wav" --in "original.ass" --out "aligned-from-wav
 
 These are alternatives. Choose the one that fits the available media. See [FFmpeg sync and probing](../ffmpeg/references/sync-and-probing.md) for choosing a dialogue stream, checking timestamps and extracting WAV audio.
 
-Video input needs FFmpeg. The binary asks FFmpeg for 16 kHz mono, signed 16-bit little-endian PCM from the first audio stream (`0:a:0`). It extracts Front Center (`FC`) automatically from documented multichannel layouts, including `5.1`, `5.1(side)`, `7.1`, and `7.1(wide-side)`, falling back to a mono downmix when the channel is absent, cannot be checked, or is silent. `TFC` is a different channel and is not treated as `FC`. Probing, Center extraction, and any mono fallback share one extraction deadline; a fallback does not restart the clock. To sync to a different track, supply it as a mono 16-bit PCM WAV with `--wav` instead of `--video`. Choose fresh output paths in existing directories; the tool never overwrites source or destination files.
+Video input needs FFmpeg and FFprobe. By default, the engine extracts 16 kHz mono, signed 16-bit little-endian PCM from the first audio track (`a:0`). For dual-audio video, use `--audio-stream a:1` for the second track or `--audio-stream a:m:language:jpn` for a track tagged Japanese. Check by ear that you chose the dialogue used by the subtitle. Do not combine `--audio-stream` with `--wav`.
+
+On 5.1 and 7.1 tracks, extraction uses Front Center (`FC`) when the layout reports it. If that channel is absent, cannot be checked, or is silent, the engine tries a mono downmix of the same track. `TFC` is a different channel. Probing, center extraction, and mono fallback share one deadline. Choose new output paths in existing directories; the tool never overwrites sources or existing destinations.
 
 To select the Front Center (`FC`) channel manually when music or effects dominate a 5.1/7.1 downmix, use this command. In this example, `0:a:0` is the first audio track; change it to the matching dialogue track if needed.
 
@@ -48,6 +50,8 @@ Start snapping uses separate limits. Both primary and recovered onsets obey the 
 | Option | Default | Use |
 |---|---:|---|
 | `--ffmpeg PATH` | `ffmpeg` | Select an FFmpeg executable. No effect with `--wav`. |
+| `--audio-stream SPEC` | `a:0` | Select a video audio track by zero-based index (0 to 64, e.g. `1` or `a:1`) or a lowercase language code (e.g. `a:m:language:jpn`). |
+| `--diagnostics PATH` | off | Write separate JSON with probe details, candidate offsets, splits, and cue decisions. It omits subtitle text and does not overwrite a file. |
 | `--max-offset-sec N` | `60` | Search within N seconds of zero for the global offset, from 0 to 600. |
 | `--max-split-offset-ms N` | `15000` | Search this far from the global offset for local shifts, from 0 to 60000. |
 | `--split-penalty N` | `7.0` | Raise it to discourage cuts; lower it if a known edit is missed. |
@@ -59,6 +63,18 @@ Start snapping uses separate limits. Both primary and recovered onsets obey the 
 | `--timeout SECONDS` | unset | Select supervision and bound the whole operation, including extraction, alignment and staging. Use with `revayat-subtitle sync`; allowed range is greater than 0 and at most 86400. Without this flag, in-process video extraction has a 300-second deadline. |
 | `--subsync PATH` / `--sibling-subsync` | in process | Select a compatible external executable. The supervised whole-operation deadline defaults to 300 seconds unless `--timeout` is supplied. |
 | `--ffmpeg-timeout SECONDS` | `300` | Standalone `subsync` only: one shared budget for probing, Center extraction and any mono fallback, not WAV processing or CPU alignment; greater than 0 and at most 86400. Owned-process cleanup remains bounded separately. |
+
+## Sync a season
+
+```text
+revayat-subtitle sync-batch --videos-dir "videos" --subtitles-dir "originals" --out-dir "aligned" --dry-run
+```
+
+`sync-batch` pairs files by matching episode stems such as `S01E02` or `S01OVA01`. It rejects ambiguous pairs and an existing output directory. Review the dry run, then omit `--dry-run` to write aligned subtitles and `sync-summary.json` in the new output directory. Review the result for every episode before delivery.
+
+## Attach sync evidence to an edition
+
+To record sync evidence, use the JSON from `revayat-subtitle sync --json-report` as `<build>/sync/<episode_id>.json`. Add a receipt only when its `subtitle_out_sha256` matches the episode subtitle already in that edition. Do not edit a built subtitle to make it match a receipt. `qa` and `package` reject stale receipts; they report `sync_verified: true` only when every episode has a valid matching receipt. Missing receipts remain allowed and produce `sync_verified: false`. A matching receipt does not replace playback review.
 
 ## What stays intact
 

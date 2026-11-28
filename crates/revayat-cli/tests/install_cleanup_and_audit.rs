@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
 use hmac::{Hmac, KeyInit, Mac};
 use revayat_cli::install::{files, recovery, registry, transaction};
@@ -67,9 +69,17 @@ impl Account {
     }
 
     fn restored(&self, disposal: bool) -> Result<(PathBuf, PathBuf, PathBuf)> {
-        let id = "0123456789abcdef0123456789abcdef";
+        self.restored_at("0123456789abcdef0123456789abcdef", "live", disposal)
+    }
+
+    fn restored_at(
+        &self,
+        id: &str,
+        folder: &str,
+        disposal: bool,
+    ) -> Result<(PathBuf, PathBuf, PathBuf)> {
         let tx = self.holding.join(format!("transaction-{id}"));
-        let target = self.home.join("live").join("skill");
+        let target = self.home.join(folder).join("skill");
         let parent = target.parent().expect("live parent");
         let discard = tx.join("dispose-0000");
         fs::create_dir_all(parent)?;
@@ -324,7 +334,13 @@ fn failed_disposal_is_preserved_and_retryable_under_capacity_pressure() -> Resul
     fs::write(discard.join("unrelated"), b"foreign data")?;
     fs::create_dir(&target)?;
     fs::write(target.join("mine"), b"live data")?;
-    assert!(a.recover(&journal)?);
+    let error = a.recover(&journal).expect_err("foreign disposal identity");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(
+        error
+            .to_string()
+            .contains("Recovery disposal identity changed")
+    );
     assert_eq!(fs::read(discard.join("unrelated"))?, b"foreign data");
     assert!(registry::registered(&a.state, &journal)?.active);
     assert_eq!(registry::registry(&a.state)?.len(), 1000);
@@ -456,6 +472,26 @@ fn uninstall_refuses_unregistered_user_tree() -> Result<()> {
     fs::write(target.join("SKILL.md"), b"manual install")?;
     assert!(a.uninstall(&target).is_err());
     assert_eq!(fs::read(target.join("SKILL.md"))?, b"manual install");
+    Ok(())
+}
+
+#[test]
+fn next_install_reconciles_multiple_completed_journals() -> Result<()> {
+    let a = Account::new()?;
+    let (first, _, _) = a.restored(false)?;
+    let (second, _, _) = a.restored_at("123456789abcdef0123456789abcdef0", "another", false)?;
+    for journal in [&first, &second] {
+        registry::register(&a.state, journal)?;
+        assert!(registry::registered(&a.state, journal)?.active);
+    }
+
+    let next = a.home.join("next");
+    a.install(&next, false)?;
+    assert_eq!(fs::read(next.join("SKILL.md"))?, b"bundled skill");
+    for journal in [&first, &second] {
+        assert!(!registry::registered(&a.state, journal)?.active);
+        assert!(journal.is_file());
+    }
     Ok(())
 }
 

@@ -41,6 +41,11 @@ effective timestamps. ASS conversion floors to 10 ms and refuses collapsed durat
 provided fonts, background and unique images to their sample times and cue IDs.
 Editable inspection notes do not redefine that receipt.
 
+**Sync receipt**: An optional versioned JSON record at `sync/<episode_id>.json`
+inside the edition. It records alignment measurements and binds the exact input
+and output subtitle bytes by SHA-256. A receipt is stale if its output digest
+no longer matches the edition's subtitle. It does not replace playback review.
+
 **Parallel editorial assignment**: A user-consented, disjoint episode or cue range
 with immutable source context, glossary revision and separate result/activity log.
 The coordinator integrates every cue and owns the final consistency and visual review.

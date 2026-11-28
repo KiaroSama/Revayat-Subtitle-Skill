@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
@@ -26,7 +28,7 @@ fn assert_code(output: &Output, code: i32) {
 }
 
 #[test]
-fn help_lists_all_sixteen_commands_and_version() -> Result<()> {
+fn help_lists_all_commands_and_version() -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let output = command(&scratch).arg("--help").output()?;
     assert_code(&output, 0);
@@ -38,6 +40,7 @@ fn help_lists_all_sixteen_commands_and_version() -> Result<()> {
         "convert",
         "translator-ass",
         "sync",
+        "sync-batch",
         "render",
         "qa",
         "package",
@@ -59,7 +62,7 @@ fn help_lists_all_sixteen_commands_and_version() -> Result<()> {
     assert_code(&output, 0);
     assert_eq!(
         String::from_utf8(output.stdout)?.trim(),
-        "revayat-subtitle 3.0.5"
+        concat!("revayat-subtitle ", env!("CARGO_PKG_VERSION"))
     );
     Ok(())
 }

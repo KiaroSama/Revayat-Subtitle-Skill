@@ -1,8 +1,10 @@
 //! Persian text normalization, style checks, and line-level changes.
 #![forbid(unsafe_code)]
 
+use crate::workflow::contract::lint_python_type as type_name;
 use fancy_regex::{Captures, Match, Regex, RegexOptionsBuilder};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 mod style;
@@ -42,26 +44,6 @@ macro_rules! regex {
             .as_ref()
             .map_err(regex_error)?
     }};
-}
-
-fn type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "NoneType",
-        Value::Bool(_) => "bool",
-        Value::Number(number) if number.is_f64() => "float",
-        Value::Number(_) => "int",
-        Value::String(_) => "str",
-        Value::Array(_) => "list",
-        Value::Object(map) if map.len() == 1 => match map.keys().next().map(String::as_str) {
-            Some("$int") => "int",
-            Some("$num") => "float",
-            Some("$tuple") => "tuple",
-            Some("$set") => "set",
-            Some("$bytes") => "bytes",
-            _ => "dict",
-        },
-        Value::Object(_) => "dict",
-    }
 }
 
 fn regex_text(value: &Value) -> Result<&str, String> {
@@ -126,16 +108,23 @@ fn rewrite(
 
 fn translate(text: &mut String, mut translate: impl FnMut(char) -> Option<char>) -> usize {
     let mut count = 0;
-    *text = text
-        .chars()
-        .map(|ch| match translate(ch) {
-            Some(fixed) => {
-                count += 1;
-                fixed
-            }
-            None => ch,
-        })
-        .collect();
+    let mut output = None::<String>;
+    for (offset, ch) in text.char_indices() {
+        if let Some(fixed) = translate(ch) {
+            count += 1;
+            let output = output.get_or_insert_with(|| {
+                let mut output = String::with_capacity(text.len());
+                output.push_str(&text[..offset]);
+                output
+            });
+            output.push(fixed);
+        } else if let Some(output) = &mut output {
+            output.push(ch);
+        }
+    }
+    if let Some(output) = output {
+        *text = output;
+    }
     count
 }
 
@@ -212,13 +201,23 @@ fn persian_digits(line: &mut String) -> Result<usize, String> {
     Ok(count)
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NormalizedText {
+    pub text: String,
+    pub stats: BTreeMap<String, usize>,
+}
+
 pub fn normalize(text: Value, digits: String) -> Result<Value, String> {
-    let (mut masked, spans) = mask(regex_text(&text)?)?;
-    let mut stats = Map::new();
+    let result = normalize_str(regex_text(&text)?, &digits)?;
+    Ok(json!({"$tuple": [result.text, result.stats]}))
+}
+
+pub fn normalize_str(text: &str, digits: &str) -> Result<NormalizedText, String> {
+    let (mut masked, spans) = mask(text)?;
+    let mut stats = BTreeMap::new();
     let mut bump = |name: &str, count: usize| {
         if count != 0 {
-            let previous = stats.get(name).and_then(Value::as_u64).unwrap_or(0);
-            stats.insert(name.into(), json!(previous + count as u64));
+            *stats.entry(name.to_owned()).or_insert(0) += count;
         }
     };
     macro_rules! sub {
@@ -251,7 +250,7 @@ pub fn normalize(text: Value, digits: String) -> Result<Value, String> {
     sub!(masked, "ـ", "", "kashida_removed");
 
     let doc_persian = persian_line(&masked);
-    match digits.as_str() {
+    match digits {
         "persian" => bump(
             "digits_to_persian",
             translate(&mut masked, |ch| match ch {
@@ -398,7 +397,10 @@ pub fn normalize(text: Value, digits: String) -> Result<Value, String> {
     }
     let masked = lines.join("\n");
 
-    Ok(json!({"$tuple": [unmask(&masked, spans), stats]}))
+    Ok(NormalizedText {
+        text: unmask(&masked, spans),
+        stats,
+    })
 }
 
 const MI_WORDS: &str = "میز میزان میزبان میان میانه میانگین میانبر میدان میوه میهن
@@ -435,7 +437,11 @@ fn context_at(text: &str, start: usize, end: usize, before: usize, after: usize)
 }
 
 pub fn suggestions(text: Value, style: bool) -> Result<Value, String> {
-    let (masked, _) = mask(regex_text(&text)?)?;
+    suggestions_str(regex_text(&text)?, style).map(Value::Array)
+}
+
+pub fn suggestions_str(text: &str, style: bool) -> Result<Vec<Value>, String> {
+    let (masked, _) = mask(text)?;
     let mut out = Vec::new();
     let tar = regex!(&format!(r"(?<=[{PLD}])[ \t]+تر(?![{PL}])"));
     for (offset, found) in line_matches(tar, &masked) {
@@ -473,7 +479,7 @@ pub fn suggestions(text: Value, style: bool) -> Result<Value, String> {
     if style {
         out.extend(self::style::suggestions(&masked)?);
     }
-    Ok(Value::Array(out))
+    Ok(out)
 }
 
 fn split_lines(value: &Value) -> Result<std::str::Split<'_, char>, String> {

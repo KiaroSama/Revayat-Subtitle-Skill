@@ -1,4 +1,5 @@
 //! Subtitle processing and workspace operations.
+#![forbid(unsafe_code)]
 
 pub mod evaluation;
 pub mod handoff;

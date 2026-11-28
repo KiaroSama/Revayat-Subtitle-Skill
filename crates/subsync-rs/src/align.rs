@@ -1,14 +1,20 @@
 use crate::{
-    SplitSegment, SyncConfig, SyncError, SyncReport, check_cancelled,
+    SplitSegment, SyncConfig, SyncError, check_cancelled,
     formats::{SubtitleCue, SubtitleFormat},
     vad::VadResult,
 };
-use rustfft::{FftPlanner, num_complex::Complex};
+#[path = "align_global.rs"]
+mod align_global;
+use align_global::{Global, global_match};
 
 #[path = "align_cue.rs"]
 mod align_cue;
 #[path = "align_energy.rs"]
 mod align_energy;
+#[path = "align_verify.rs"]
+mod align_verify;
+pub use align_verify::validate_reported_timing;
+use align_verify::{Group, TimingPlan, validate_cues};
 
 /// Playback speed candidates supported by the synchronization report protocol.
 pub const FPS_RATIOS: [f64; 5] = [1.0, 23.976 / 25.0, 25.0 / 23.976, 24.0 / 25.0, 25.0 / 24.0];
@@ -52,167 +58,6 @@ fn build_activity_with_check(
     Ok(activity)
 }
 
-struct Global {
-    ratio: f64,
-    shift: i64,
-    candidates: Vec<i64>,
-}
-
-fn global_match(
-    cues: &[SubtitleCue],
-    weights: &[f32],
-    frame_ms: u32,
-    config: &SyncConfig,
-) -> Result<Global, SyncError> {
-    check_cancelled()?;
-    let frame = i64::from(frame_ms);
-    let bound = config.max_offset_ms / frame;
-    let margin = config.max_split_offset_ms / frame;
-    let lag = (bound + margin) as usize;
-    let subtitle_end = cues.iter().map(|cue| cue.end_ms).max().unwrap_or(0);
-    let needed = (scale(subtitle_end, FPS_RATIOS[2]).div_ceil(frame as u64))
-        .min(weights.len() as u64 + lag as u64) as usize;
-    let n = needed
-        .max(weights.len())
-        .checked_add(lag)
-        .and_then(usize::checked_next_power_of_two)
-        .filter(|&len| len <= MAX_TIMELINE_FRAMES)
-        .ok_or_else(|| SyncError::Audio("timeline exceeds the FFT frame limit".into()))?;
-    let mut planner = FftPlanner::<f32>::new();
-    let forward = planner.plan_fft_forward(n);
-    let inverse = planner.plan_fft_inverse(n);
-    let mut scratch = vec![
-        Complex::default();
-        forward
-            .get_inplace_scratch_len()
-            .max(inverse.get_inplace_scratch_len())
-    ];
-    let (audio_sum, audio_energy) = stats(weights, n);
-    let mut audio = vec![Complex::default(); n];
-    for (bin, &weight) in audio.iter_mut().zip(weights) {
-        bin.re = weight;
-    }
-    forward.process_with_scratch(&mut audio, &mut scratch);
-    check_cancelled()?;
-    let mut work = vec![Complex::default(); n];
-    let mut best_score = f64::NEG_INFINITY;
-    let mut unity_score = f64::NEG_INFINITY;
-    let mut solution = Global {
-        ratio: 1.0,
-        shift: 0,
-        candidates: Vec::new(),
-    };
-    for &ratio in &FPS_RATIOS[..if config.fps_search {
-        FPS_RATIOS.len()
-    } else {
-        1
-    }] {
-        check_cancelled()?;
-        let scaled: Vec<_> = cues.iter().map(|cue| scaled_cue(*cue, ratio)).collect();
-        let subtitle = build_activity_with_check(&scaled, needed, frame_ms, check_cancelled)?;
-        let (sum, energy) = stats(&subtitle, n);
-        // A cue beyond the FFT window cannot add to the dot product, but still costs energy.
-        let tail_energy = align_energy::activity_tail_energy(&scaled, needed as u64, frame_ms)?;
-        let norm = (audio_energy * (energy + tail_energy)).sqrt();
-        if energy <= f64::EPSILON || norm <= f64::EPSILON {
-            continue;
-        }
-        work.fill(Complex::default());
-        for (bin, weight) in work.iter_mut().zip(subtitle) {
-            bin.re = weight;
-        }
-        forward.process_with_scratch(&mut work, &mut scratch);
-        check_cancelled()?;
-        for (bin, audio_bin) in work.iter_mut().zip(&audio) {
-            *bin = audio_bin * bin.conj();
-        }
-        inverse.process_with_scratch(&mut work, &mut scratch);
-        check_cancelled()?;
-        // The shared zero padding permits centered, normalized correlation without wrapping across a searched lag.
-        let score = |shift: i64| {
-            let dot = f64::from(work[shift.rem_euclid(n as i64) as usize].re) / n as f64;
-            (dot - audio_sum * sum / n as f64) / norm
-        };
-        let mut shift = 0_i64;
-        let mut peak = score(0);
-        for candidate in -bound..=bound {
-            let value = score(candidate);
-            if value > peak + 1e-7 || (value - peak).abs() <= 1e-7 && candidate.abs() < shift.abs()
-            {
-                peak = value;
-                shift = candidate;
-            }
-        }
-        // Require more than a small correlation gain before retiming the whole subtitle.
-        if ratio == 1.0 {
-            unity_score = peak;
-        } else if peak <= unity_score + 0.02 {
-            continue;
-        }
-        if peak <= best_score + 1e-7 {
-            continue;
-        }
-        best_score = peak;
-        let step = 100_u32.div_ceil(frame_ms) as i64;
-        let mut candidates = vec![shift];
-        candidates.extend((-margin / step..=margin / step).map(|i| shift + i * step));
-        candidates.extend([shift - margin, shift + margin]);
-        let mut peaks: Vec<_> = (shift - margin..=shift + margin)
-            .map(|candidate| (score(candidate), candidate))
-            .collect();
-        peaks.sort_unstable_by(|a, b| {
-            b.0.total_cmp(&a.0)
-                .then(a.1.abs_diff(shift).cmp(&b.1.abs_diff(shift)))
-        });
-        let mut selected = vec![shift];
-        for (_, candidate) in peaks {
-            if selected
-                .iter()
-                .all(|&other| candidate.abs_diff(other) >= step as u64)
-            {
-                selected.push(candidate);
-                if selected.len() == 13 {
-                    break;
-                }
-            }
-        }
-        candidates.extend(selected);
-        candidates.sort_unstable();
-        candidates.dedup();
-        solution = Global {
-            ratio,
-            shift: shift * frame,
-            candidates: candidates.into_iter().map(|value| value * frame).collect(),
-        };
-    }
-    if solution.candidates.is_empty() {
-        return Err(SyncError::Subtitle(
-            "no timed cue is within the audio alignment window".into(),
-        ));
-    }
-    Ok(solution)
-}
-
-fn stats(signal: &[f32], n: usize) -> (f64, f64) {
-    let (sum, squares) = signal
-        .iter()
-        .map(|&value| f64::from(value))
-        .fold((0.0, 0.0), |(s, sq), value| (s + value, sq + value * value));
-    (sum, (squares - sum * sum / n as f64).max(0.0))
-}
-
-fn scale(ms: u64, ratio: f64) -> u64 {
-    (ms as f64 * ratio).round() as u64
-}
-
-fn scaled_cue(cue: SubtitleCue, ratio: f64) -> SubtitleCue {
-    let start_ms = scale(cue.start_ms, ratio);
-    SubtitleCue {
-        start_ms,
-        end_ms: scale(cue.end_ms, ratio).max(start_ms.saturating_add(1)),
-    }
-}
-
 struct Integral<'a, T> {
     frames: &'a [T],
     prefix: Vec<f64>,
@@ -248,218 +93,6 @@ impl<'a, T: Copy + Into<f64>> Integral<'a, T> {
     fn fraction(&self, start: u64, end: u64) -> f64 {
         (self.at(end) - self.at(start)) / (end - start) as f64
     }
-}
-
-#[derive(Clone, Copy)]
-struct Group {
-    first: usize,
-    end: usize,
-    start_ms: u64,
-    end_ms: u64,
-}
-
-fn groups(cues: &[SubtitleCue], order: &[usize], format: SubtitleFormat) -> Vec<Group> {
-    let mut groups = Vec::<Group>::new();
-    for (i, &index) in order.iter().enumerate() {
-        let cue = cues[index];
-        if format == SubtitleFormat::Ass
-            && let Some(group) = groups.last_mut()
-            && cue.start_ms < group.end_ms
-        {
-            group.end = i + 1;
-            group.end_ms = group.end_ms.max(cue.end_ms);
-        } else {
-            groups.push(Group {
-                first: i,
-                end: i + 1,
-                start_ms: cue.start_ms,
-                end_ms: cue.end_ms,
-            });
-        }
-    }
-    groups
-}
-
-struct TimingPlan {
-    base: Vec<SubtitleCue>,
-    order: Vec<usize>,
-    groups: Vec<Group>,
-    format: SubtitleFormat,
-    unit: u64,
-}
-
-impl TimingPlan {
-    fn new(cues: &[SubtitleCue], format: SubtitleFormat, ratio: f64) -> Self {
-        let unit = format.precision();
-        let base: Vec<_> = cues
-            .iter()
-            .map(|cue| {
-                let scaled = scaled_cue(*cue, ratio);
-                let start_ms = scaled.start_ms / unit * unit;
-                SubtitleCue {
-                    start_ms,
-                    end_ms: (scaled.end_ms / unit * unit).max(start_ms + unit),
-                }
-            })
-            .collect();
-        let mut order: Vec<_> = (0..cues.len()).collect();
-        order.sort_unstable_by_key(|&i| (cues[i].start_ms, i));
-        let groups = groups(&base, &order, format);
-        Self {
-            base,
-            order,
-            groups,
-            format,
-            unit,
-        }
-    }
-
-    fn shift_group(
-        &self,
-        group: &Group,
-        shift: i64,
-        previous_end: u64,
-        aligned: &mut [SubtitleCue],
-    ) -> (i64, u64) {
-        let shift = shift.div_euclid(self.unit as i64) * self.unit as i64;
-        let actual = if self.format == SubtitleFormat::Ass {
-            shift.max(previous_end as i64 - group.start_ms as i64)
-        } else {
-            shift.max(-(group.start_ms as i64))
-        };
-        for &i in &self.order[group.first..group.end] {
-            aligned[i].start_ms = self.base[i].start_ms.saturating_add_signed(actual);
-            aligned[i].end_ms = self.base[i].end_ms.saturating_add_signed(actual);
-        }
-        (shift, group.end_ms.saturating_add_signed(actual))
-    }
-
-    fn repair(&self, aligned: &mut [SubtitleCue]) {
-        if self.format == SubtitleFormat::Srt {
-            for i in 1..aligned.len() {
-                let current = aligned[i].start_ms.max(aligned[i - 1].start_ms + self.unit);
-                aligned[i - 1].end_ms = aligned[i - 1].end_ms.min(current);
-                aligned[i].start_ms = current;
-                aligned[i].end_ms = aligned[i].end_ms.max(current + self.unit);
-            }
-        }
-    }
-}
-
-/// Verify both returned endpoints against the reported transform and permitted endpoint refinement.
-pub fn validate_reported_timing(
-    cues: &[SubtitleCue],
-    output: &[SubtitleCue],
-    format: SubtitleFormat,
-    report: &SyncReport,
-    config: &SyncConfig,
-) -> Result<(), SyncError> {
-    config.validate()?;
-    validate_cues(cues, format)?;
-    let invalid = || {
-        SyncError::Subtitle(
-            "worker timestamps do not match the permitted reported transformation".into(),
-        )
-    };
-    if cues.len() != output.len()
-        || report.cues_total != cues.len()
-        || !FPS_RATIOS
-            .iter()
-            .take(if config.fps_search {
-                FPS_RATIOS.len()
-            } else {
-                1
-            })
-            .any(|ratio| (ratio - report.fps_ratio).abs() <= 1e-9)
-        || report.global_offset_ms.unsigned_abs() > config.max_offset_ms as u64
-        || report.split_segments.iter().any(|segment| {
-            segment.shift_ms.abs_diff(report.global_offset_ms) > config.max_split_offset_ms as u64
-                || segment.shift_ms % format.precision() as i64 != 0
-        })
-    {
-        return Err(invalid());
-    }
-    let mut shifts = Vec::with_capacity(cues.len());
-    for segment in &report.split_segments {
-        if shifts.len().checked_add(1) != Some(segment.start_cue)
-            || segment.end_cue < segment.start_cue
-            || segment.end_cue > cues.len()
-        {
-            return Err(invalid());
-        }
-        shifts.resize(segment.end_cue, segment.shift_ms);
-    }
-    if shifts.len() != cues.len() {
-        return Err(invalid());
-    }
-    let plan = TimingPlan::new(cues, format, report.fps_ratio);
-    let mut expected = plan.base.clone();
-    let mut previous_end = 0;
-    for group in &plan.groups {
-        let shift = shifts[group.first];
-        if shifts[group.first..group.end]
-            .iter()
-            .any(|&other| other != shift)
-        {
-            return Err(invalid());
-        }
-        previous_end = plan
-            .shift_group(group, shift, previous_end, &mut expected)
-            .1;
-    }
-    plan.repair(&mut expected);
-    let mut snapped = 0;
-    let mut end_adjusted = 0;
-    let mut previous_end = 0;
-    for (g, group) in plan.groups.iter().enumerate() {
-        let indices = &plan.order[group.first..group.end];
-        for &i in indices {
-            let (before, after) = (expected[i], output[i]);
-            if after.start_ms >= after.end_ms {
-                return Err(invalid());
-            }
-            if after.end_ms != before.end_ms {
-                let (low, high) = align_cue::end_bounds(&plan, g, output, report.audio_duration_ms);
-                if indices.len() != 1
-                    || config.end_adjust_ms == 0
-                    || after.end_ms.abs_diff(before.end_ms) > config.end_adjust_ms
-                    || after.end_ms - after.start_ms < 500
-                    || !(low..=high).contains(&after.end_ms)
-                    || !after.end_ms.is_multiple_of(plan.unit)
-                {
-                    return Err(invalid());
-                }
-                end_adjusted += 1;
-            }
-            if after.start_ms != before.start_ms {
-                if indices.len() != 1
-                    || config.snap_ms == 0
-                    || !align_cue::snap_moves(before.start_ms, after.start_ms)
-                    || before.end_ms - before.start_ms < 500
-                    // Snapping precedes end refinement; a later extension cannot make it eligible.
-                    || before.end_ms.saturating_sub(after.start_ms) < 500
-                    || after.start_ms.abs_diff(before.start_ms) > config.snap_ms
-                    || after.start_ms < previous_end
-                    || after.start_ms > align_cue::snap_join_limit(&plan, g, previous_end)
-                    || after.end_ms - after.start_ms < 500
-                    || after.start_ms.saturating_add(config.lead_in_ms) >= report.audio_duration_ms
-                    || !after.start_ms.is_multiple_of(plan.unit)
-                {
-                    return Err(invalid());
-                }
-                snapped += 1;
-            }
-        }
-        previous_end = indices
-            .iter()
-            .map(|&i| expected[i].end_ms)
-            .max()
-            .unwrap_or(previous_end);
-    }
-    if snapped != report.cues_snapped || end_adjusted != report.cues_end_adjusted {
-        return Err(invalid());
-    }
-    Ok(())
 }
 
 fn local_shifts<T: Copy + Into<f64>>(
@@ -544,6 +177,9 @@ fn score<T: Copy + Into<f64>>(cues: &[SubtitleCue], speech: &Integral<'_, T>) ->
         .iter()
         .map(|cue| (cue.end_ms - cue.start_ms) as f64)
         .sum();
+    if total <= 0.0 {
+        return 0.0;
+    }
     let matched: f64 = cues
         .iter()
         .map(|cue| speech.at(cue.end_ms) - speech.at(cue.start_ms))
@@ -567,6 +203,7 @@ pub(crate) fn align(
     format: SubtitleFormat,
     vad: &VadResult,
     config: &SyncConfig,
+    mut diagnostics: Option<&mut crate::SyncDiagnostics>,
 ) -> Result<Alignment, SyncError> {
     check_cancelled()?;
     validate_cues(cues, format)?;
@@ -576,7 +213,13 @@ pub(crate) fn align(
         .zip(&vad.activity)
         .map(|(&p, &active)| if active == 0 { 0.0 } else { p.max(0.16) })
         .collect();
-    let global = global_match(cues, &weights, vad.frame_ms, config)?;
+    let global = global_match(
+        cues,
+        &weights,
+        vad.frame_ms,
+        config,
+        diagnostics.as_deref_mut(),
+    )?;
     let plan = TimingPlan::new(cues, format, global.ratio);
     let speech = Integral::new(&weights, vad);
     let binary = Integral::new(&vad.activity, vad);
@@ -671,6 +314,25 @@ pub(crate) fn align(
     } else {
         0
     };
+    if let Some(trace) = diagnostics {
+        trace.split_segments.clone_from(&split_segments);
+        trace
+            .cue_decisions
+            .extend(
+                cues.iter()
+                    .zip(&aligned)
+                    .enumerate()
+                    .map(
+                        |(cue_index, (before, after))| crate::diagnostics::CueDecisionTrace {
+                            cue_index,
+                            start_before_ms: before.start_ms,
+                            end_before_ms: before.end_ms,
+                            start_after_ms: after.start_ms,
+                            end_after_ms: after.end_ms,
+                        },
+                    ),
+            );
+    }
     Ok(Alignment {
         overlap_score_before: score(cues, &binary),
         overlap_score_after: score(&aligned, &binary),
@@ -681,28 +343,6 @@ pub(crate) fn align(
         cues_snapped,
         cues_end_adjusted,
     })
-}
-
-fn validate_cues(cues: &[SubtitleCue], format: SubtitleFormat) -> Result<(), SyncError> {
-    if cues.is_empty()
-        || cues
-            .iter()
-            .any(|cue| cue.start_ms >= cue.end_ms || cue.end_ms > 86_400_000)
-    {
-        return Err(SyncError::Subtitle(
-            "expected positive cue durations and timestamps within 24 hours".into(),
-        ));
-    }
-    if format == SubtitleFormat::Srt
-        && cues
-            .windows(2)
-            .any(|pair| pair[0].start_ms > pair[1].start_ms)
-    {
-        return Err(SyncError::Subtitle(
-            "SRT cues must be in start-time order".into(),
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -51,6 +51,8 @@ pub enum Command {
     TranslatorAss(ConvertArgs),
     /// Synchronize subtitles against video or WAV audio.
     Sync(SyncArgs),
+    /// Align a season of subtitles and videos paired by episode filename.
+    SyncBatch(SyncBatchArgs),
     /// Render visual samples using FFmpeg and libass.
     Render {
         #[arg(long)]
@@ -121,6 +123,7 @@ impl Command {
             Self::Convert { .. } => "convert",
             Self::TranslatorAss(_) => "translator-ass",
             Self::Sync(_) => "sync",
+            Self::SyncBatch(_) => "sync-batch",
             Self::Render { .. } => "render",
             Self::Qa { .. } => "qa",
             Self::Package { .. } => "package",
@@ -226,4 +229,24 @@ pub struct LookupArgs {
     #[arg(long)]
     pub data_dir: Option<PathBuf>,
     pub file_or_query: Option<String>,
+    #[arg(long, value_name = "PATH", conflicts_with = "file_or_query")]
+    pub file: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct SyncBatchArgs {
+    #[arg(long)]
+    pub videos_dir: PathBuf,
+    #[arg(long)]
+    pub subtitles_dir: PathBuf,
+    #[arg(long)]
+    pub out_dir: PathBuf,
+    #[arg(long, default_value = "a:0", value_name = "SPEC")]
+    pub audio_stream: String,
+    #[arg(long)]
+    pub diagnostics_dir: Option<PathBuf>,
+    #[arg(long)]
+    pub continue_on_error: bool,
+    #[arg(long)]
+    pub dry_run: bool,
 }

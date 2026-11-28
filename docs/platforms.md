@@ -2,7 +2,7 @@
 
 ## Supported platforms
 
-Revayat Subtitle `3.0.5` builds from Rust `1.100.0`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
+Revayat Subtitle `3.1.0` builds from Rust `1.100.1`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
 
 | OS | Architecture | Rust target | Local binaries |
 | --- | --- | --- | --- |
@@ -12,6 +12,10 @@ Revayat Subtitle `3.0.5` builds from Rust `1.100.0`, edition `2024`. The [CI wor
 | Linux | arm64 | `aarch64-unknown-linux-gnu` | `bin/revayat-subtitle`, `bin/subsync` |
 
 The [source build instructions](../README.md#build-from-source) use PowerShell 7 on Windows and a POSIX shell on Linux. For media work, put `ffmpeg` and `ffprobe` on `PATH`. Use FFmpeg with libass and the `subtitles` filter for rendering. The project bundles the `B Koodak` subtitle font and does not bundle FFmpeg. See [verification scope](verification.md) for which checks run on each target.
+
+macOS source builds can use atomic no-replace publication through `rustix`. The project does not test macOS in CI or ship signed macOS binaries.
+
+On Windows, the artifact and installation guards reject reparse points, including symlinks, junctions, and cloud-only OneDrive placeholders. For OneDrive subtitles or videos, select **Always keep on this device** and wait for the download to finish. If the path still reports as a reparse point, copy the files to an ordinary local directory before processing.
 
 ## Agent installation
 
@@ -39,7 +43,7 @@ Before reverting runtime binaries or skill payloads, retain the compatible newer
 
 ## Plugin manifests
 
-The five manifest formats share the `3.0.5` skill tree and provide `revayat-subtitle` and `revayat-subtitle-sync`:
+The five manifest formats share the `3.1.0` skill tree and provide `revayat-subtitle` and `revayat-subtitle-sync`:
 
 - Claude Code: `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (skills and four Markdown commands).
 - Cursor: `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` (skills and four Markdown commands).

@@ -223,7 +223,7 @@ fn finish(
     };
     #[cfg(unix)]
     if let Err(e) = kill
-        && e.raw_os_error() != Some(3)
+        && e.raw_os_error() != Some(rustix::io::Errno::SRCH.raw_os_error())
     {
         return Err(e);
     }

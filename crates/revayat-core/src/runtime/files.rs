@@ -15,6 +15,7 @@ fn os(e: io::Error) -> String {
         io::ErrorKind::AlreadyExists => "FileExistsError",
         io::ErrorKind::NotFound => "FileNotFoundError",
         io::ErrorKind::PermissionDenied => "PermissionError",
+        io::ErrorKind::InvalidData => "ValueError",
         _ => "OSError",
     };
     format!("{kind}: {e}")
@@ -27,7 +28,14 @@ fn value(message: &str) -> String {
     format!("ValueError: {message}")
 }
 
-pub(crate) fn open_artifact(path: &Path) -> io::Result<File> {
+pub fn open_artifact(path: &Path) -> io::Result<File> {
+    let before = artifact_metadata(path)?;
+    if !before.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a regular artifact file",
+        ));
+    }
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -36,19 +44,62 @@ pub(crate) fn open_artifact(path: &Path) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags((OFlags::NONBLOCK | OFlags::NOFOLLOW).bits() as i32);
     }
-    options.open(path)
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(unix)]
+    let file = options.open(path).map_err(|error| {
+        if error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) {
+            return linked_artifact_error(path);
+        }
+        error
+    })?;
+    #[cfg(not(unix))]
+    let file = options.open(path)?;
+    let opened = file.metadata()?;
+    if linked(&opened) {
+        return Err(linked_artifact_error(path));
+    }
+    if !opened.is_file() || !unchanged(&opened, &before) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "artifact changed while opening",
+        ));
+    }
+    Ok(file)
+}
+
+fn linked_artifact_error(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{}: symbolic links and reparse points are not accepted for artifacts",
+            basename(path)
+        ),
+    )
+}
+
+fn artifact_metadata(path: &Path) -> io::Result<fs::Metadata> {
+    let metadata = fs::symlink_metadata(path)?;
+    if is_link_reparse(&metadata, path)? {
+        return Err(linked_artifact_error(path));
+    }
+    Ok(metadata)
 }
 
 pub fn read_limited(path: &Path, maximum: u64) -> Result<Vec<u8>, String> {
     read_limited_with_metadata(path, maximum).map(|(data, _)| data)
 }
 
-pub(crate) fn read_limited_with_metadata(
+pub fn read_limited_with_metadata(
     path: &Path,
     maximum: u64,
 ) -> Result<(Vec<u8>, fs::Metadata), String> {
     let name = basename(path);
-    if !fs::metadata(path).map_err(os)?.is_file() {
+    if !artifact_metadata(path).map_err(os)?.is_file() {
         return Err(value(&format!("{name}: expected a regular artifact file")));
     }
     let reader = open_artifact(path).map_err(os)?;
@@ -71,7 +122,7 @@ pub(crate) fn read_limited_with_metadata(
     Ok((data, metadata))
 }
 
-fn unchanged(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+pub(crate) fn unchanged(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     #[cfg(unix)]
     let change_time_matches = {
         use std::os::unix::fs::MetadataExt;
@@ -82,7 +133,14 @@ fn unchanged(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     change_time_matches && a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 pub fn file_fingerprint(path: &Path, maximum: u64) -> Result<Value, String> {
-    let before = fs::metadata(path).map_err(os)?;
+    fingerprint_with_handle(path, maximum).map(|(fingerprint, _, _)| fingerprint)
+}
+
+pub(crate) fn fingerprint_with_handle(
+    path: &Path,
+    maximum: u64,
+) -> Result<(Value, Handle, fs::Metadata), String> {
+    let before = artifact_metadata(path).map_err(os)?;
     if !before.is_file() {
         return Err(value("Fingerprint input must be a regular file"));
     }
@@ -121,7 +179,11 @@ pub fn file_fingerprint(path: &Path, maximum: u64) -> Result<Value, String> {
     {
         return Err(value("Fingerprint input changed while reading"));
     }
-    Ok(json!({"name":basename(path),"bytes":total,"sha256":hex::encode(sha.finalize())}))
+    Ok((
+        json!({"name":basename(path),"bytes":total,"sha256":hex::encode(sha.finalize())}),
+        reader,
+        finished,
+    ))
 }
 
 struct Checked;
@@ -254,11 +316,17 @@ pub(crate) fn parse_json(bytes: &[u8], name: &str) -> Result<Value, String> {
     })
 }
 
+pub fn is_link_reparse(metadata: &fs::Metadata, _path: &Path) -> io::Result<bool> {
+    Ok(linked(metadata))
+}
+
 pub fn linked(m: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if m.file_attributes() & 1024 != 0 {
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        // OneDrive placeholders that retain a reparse point require a local copy.
+        if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return true;
         }
     }
@@ -441,6 +509,44 @@ mod tests {
             let result = read_json(&p, 512);
             assert!(
                 matches!(result,Err(e) if e.contains("invalid JSON") && !e.contains("private"))
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod artifact_tests {
+    use super::*;
+
+    #[test]
+    fn artifact_reads_refuse_links() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let target = root.path().join("target");
+        let link = root.path().join("artifact");
+        #[cfg(unix)]
+        {
+            fs::write(&target, b"data")?;
+            std::os::unix::fs::symlink(&target, &link)?;
+        }
+        #[cfg(windows)]
+        {
+            fs::create_dir(&target)?;
+            let output = std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(&link)
+                .arg(&target)
+                .output()?;
+            assert!(output.status.success(), "{:?}", output);
+        }
+        for result in [
+            read_limited(&link, 4).map(|_| ()),
+            file_fingerprint(&link, 4).map(|_| ()),
+        ] {
+            let error = result.unwrap_err();
+            assert!(
+                error.starts_with("ValueError:") && error.contains("symbolic links"),
+                "{error}"
             );
         }
         Ok(())

@@ -1,8 +1,8 @@
 # Verification scope
 
-## Automated checks for v3.0.5
+## Automated checks for v3.1.0
 
-Run these from the repository root with Rust `1.100.0`, `rustfmt`, and `clippy`:
+Run these from the repository root with Rust `1.100.1`, `rustfmt`, and `clippy`:
 
 ```text
 cargo fmt --all -- --check
@@ -24,7 +24,7 @@ The [CI workflow](../.github/workflows/ci.yml) runs on main pushes, pull request
 
 The Windows arm64 lane uses native ARM64 Rust binaries and the checksum-verified x64 FFmpeg through [Windows 11 application emulation](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation). It does not claim a native ARM64 FFmpeg build. Linux uses its host architecture's FFmpeg package. Media tests are required in all four lanes; an unavailable renderer is a failure.
 
-Linux x64 also runs formatting. Separate jobs check workflows, tracked files, and plugin manifest versions. Use the [Actions results](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions) for the exact commit under review. Check `CI required` and the individual jobs; a listed job or a build on another architecture does not establish a passing result. The [release workflow](../.github/workflows/release.yml) depends on validation and packages both binaries for each supported target. See [release signature verification](signing/README.md) before using a downloaded binary.
+Linux x64 also runs formatting. Separate jobs check workflows, tracked files, plugin and marketplace versions, and RustSec advisories and dependency licenses. Windows release signing checks that each signed binary's file and product versions match the release tag. Use the [Actions results](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions) for the exact commit under review. Check `CI required` and the individual jobs; a listed job or a build on another architecture does not establish a passing result. The [release workflow](../.github/workflows/release.yml) depends on validation and packages both binaries for each supported target. See [release signature verification](signing/README.md) before using a downloaded binary.
 
 The workspace suites check CLI contracts, subtitle parsing and preservation, Persian text mechanics, editorial state, installation recovery, process supervision, bounded rendering, sync, and no-clobber publication. PNG checks can show that a sample contains visible caption pixels and that a changed image invalidates its approval. They cannot judge what a cue means, whether a line reads naturally in Persian, or whether it sits in the right place over a particular shot.
 

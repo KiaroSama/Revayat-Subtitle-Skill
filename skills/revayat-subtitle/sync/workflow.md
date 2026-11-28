@@ -1,12 +1,7 @@
----
-name: revayat-subtitle-sync
-description: Use when existing SRT or ASS subtitles lead, lag, drift, or fall out of sync after an edit and a matching video or WAV is available.
----
-
 # Sync subtitles to audio
 
 1. Confirm the subtitle and audio come from the same episode and language track. Choose a new output path with the same subtitle format. Keep the source file unchanged.
-2. Run `revayat-subtitle sync` in process, add `--timeout 300` for a supervised whole-operation deadline, or use `subsync` directly. Video input automatically extracts the Front Center (`FC`) dialogue channel on 5.1/7.1 tracks, falling back to mono when that channel is unavailable or silent. PCM extraction preserves initial audio delay and timestamp gaps. If you need a different track, [probe and extract it](../ffmpeg/references/sync-and-probing.md) to a mono 16-bit PCM WAV and pass it with `--wav`.
+2. Run `revayat-subtitle sync` in process, add `--timeout 300` for a supervised whole-operation deadline, or use `subsync` directly. Video input automatically extracts the Front Center (`FC`) dialogue channel on 5.1/7.1 tracks, falling back to mono when that channel is unavailable or silent. PCM extraction preserves initial audio delay and timestamp gaps. For a different track, pass `--audio-stream a:1` or a language selector such as `a:m:language:jpn`. You can also [extract a mono 16-bit PCM WAV](../ffmpeg/references/sync-and-probing.md) and pass it with `--wav`.
 
    ```text
    revayat-subtitle sync --video "episode.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --timeout 300

@@ -313,13 +313,18 @@ pub fn unregister(root: &Path, journal: &Path, home: &Path) -> io::Result<()> {
 }
 
 pub fn refuse_pending(root: &Path, targets: &[&Path], home: &Path) -> io::Result<()> {
-    let registry = InstallRegistry::load(root)?;
-    for entry in registry.records.iter().filter(|row| row.active) {
+    let mut registry = InstallRegistry::load(root)?;
+    let mut completed = Vec::new();
+    for (index, entry) in registry
+        .records
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.active)
+    {
         let data = registry.load_journal(&entry.path, home)?;
         if data["state"] == "committed" || data["state"] == "restored" {
-            let complete = data["state"] == "committed" || !disposals_pending(&data)?;
-            if complete {
-                unregister(root, &entry.path, home)?;
+            if data["state"] == "committed" || !disposals_pending(&data)? {
+                completed.push(index);
             }
         } else {
             for record in records(&data)? {
@@ -333,7 +338,14 @@ pub fn refuse_pending(root: &Path, targets: &[&Path], home: &Path) -> io::Result
             }
         }
     }
-    Ok(())
+    if completed.is_empty() {
+        return Ok(());
+    }
+    for index in completed {
+        registry.records[index].active = false;
+    }
+    while registry.records.len() > CAPACITY && registry.evict_one(home, None) {}
+    registry.save(root)
 }
 
 pub(super) fn installed_manifest(

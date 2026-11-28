@@ -24,7 +24,7 @@ pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     .map_err(|code| io::Error::from_raw_os_error(code.raw() as i32))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     rustix::fs::renameat_with(
         rustix::fs::CWD,
@@ -36,7 +36,7 @@ pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     .map_err(Into::into)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn rename_noreplace(_source: &Path, _destination: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -57,7 +57,11 @@ fn sync_directory(_: &Path, _: Option<&fs::File>) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn create_dir_all_synced(path: &Path) -> io::Result<()> {
+pub fn sync_directory_path(path: &Path) -> io::Result<()> {
+    sync_directory(path, None)
+}
+
+pub fn create_dir_all_synced(path: &Path) -> io::Result<()> {
     create_dir_all_synced_with(path, |parent| sync_directory(parent, None))
 }
 
@@ -80,6 +84,30 @@ fn create_dir_all_synced_with(
         sync(parent)?;
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn file_identity(path: &Path) -> io::Result<(u32, u64)> {
+    use winsafe::co::{DISPOSITION, FILE_ATTRIBUTE, FILE_SHARE, GENERIC};
+    let path = std::path::absolute(path)?;
+    let path = path.to_str().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "Expected a UTF-8 staging path")
+    })?;
+    let win_error = |error: winsafe::co::ERROR| io::Error::from_raw_os_error(error.raw() as i32);
+    let (file, _) = winsafe::HFILE::CreateFile(
+        path,
+        GENERIC::READ,
+        Some(FILE_SHARE::READ | FILE_SHARE::WRITE | FILE_SHARE::DELETE),
+        None,
+        DISPOSITION::OPEN_EXISTING,
+        FILE_ATTRIBUTE::NORMAL,
+        None,
+        None,
+        None,
+    )
+    .map_err(win_error)?;
+    let info = file.GetFileInformationByHandle().map_err(win_error)?;
+    Ok((info.dwVolumeSerialNumber, info.nFileIndex()))
 }
 
 pub fn publish_bytes(destination: &Path, data: &[u8]) -> io::Result<()> {
@@ -119,14 +147,30 @@ fn publish_bytes_with_sync(
         .suffix(".tmp")
         .tempfile_in(parent)?
         .into_parts();
-    let owned = Handle::from_file(file.try_clone()?)?;
+    let mut owned = Some(Handle::from_file(file.try_clone()?)?);
     let stage = temporary.keep().map_err(|e| e.error)?;
+    #[cfg(windows)]
+    let mut identity = None;
     let result = (|| {
         file.write_all(data)?;
         file.sync_all()?;
+        drop(file);
         let mut verified = Vec::new();
+        #[cfg(not(windows))]
         let current = Handle::from_path(&stage)?;
-        if current != owned || fs::symlink_metadata(&stage)?.file_type().is_symlink() {
+        #[cfg(windows)]
+        let current = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ_WRITE: u32 = 0x0000_0003;
+            let guard = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ_WRITE)
+                .open(&stage)?;
+            Handle::from_file(guard)?
+        };
+        if owned.as_ref() != Some(&current)
+            || crate::runtime::files::linked(&fs::symlink_metadata(&stage)?)
+        {
             return Err(io::Error::other("Staged publication identity changed"));
         }
         current
@@ -136,6 +180,13 @@ fn publish_bytes_with_sync(
         if verified != data {
             return Err(io::Error::other("Staged publication bytes changed"));
         }
+        #[cfg(windows)]
+        {
+            // The verified handle denies DELETE sharing until we have the cleanup ID.
+            identity = Some(file_identity(&stage)?);
+            drop(owned.take());
+        }
+        drop(current);
         rename_noreplace(&stage, &destination)?;
         sync(parent, parent_handle.as_ref()).map_err(|e| {
             io::Error::new(
@@ -145,8 +196,20 @@ fn publish_bytes_with_sync(
         })?;
         Ok(())
     })();
-    if fs::symlink_metadata(&stage).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
-        && Handle::from_path(&stage).is_ok_and(|h| h == owned)
+    let still_owned = fs::symlink_metadata(&stage)
+        .is_ok_and(|m| m.is_file() && !crate::runtime::files::linked(&m))
+        && Handle::from_path(&stage).is_ok_and(|current| {
+            if let Some(owned) = &owned {
+                return &current == owned;
+            }
+            #[cfg(windows)]
+            if let Some(identity) = identity {
+                return file_identity(&stage).is_ok_and(|current| current == identity);
+            }
+            false
+        });
+    drop(owned.take());
+    if still_owned
         && let Err(e) = fs::remove_file(&stage)
         && e.kind() != io::ErrorKind::NotFound
     {

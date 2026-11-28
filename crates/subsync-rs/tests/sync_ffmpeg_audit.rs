@@ -76,3 +76,36 @@ fn times_out_on_real_ffmpeg_read_and_never_publishes() {
     assert!(!fixture.output.exists());
     assert!(!fixture.receipt.exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn times_out_on_blocked_decoder_and_never_publishes() {
+    let fixture = Fixture::new();
+    fixture.write_subtitle(
+        "
+",
+    );
+    let media = fixture.directory.path().join("media.mkv");
+    let decoder = fixture.directory.path().join("ffmpeg.cmd");
+    std::fs::write(&media, []).unwrap();
+    std::fs::write(
+        &decoder,
+        "@echo off
+
+ping -n 20 127.0.0.1 >nul
+
+",
+    )
+    .unwrap();
+    let mut command = fixture.command_for("--video", &media);
+    command
+        .arg("--ffmpeg")
+        .arg(decoder)
+        .args(["--ffmpeg-timeout", "1"]);
+    let result = run(command);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(error.contains("timed out"), "{error}");
+    assert!(!fixture.output.exists());
+    assert!(!fixture.receipt.exists());
+}

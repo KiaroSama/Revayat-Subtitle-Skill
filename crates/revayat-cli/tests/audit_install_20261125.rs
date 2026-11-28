@@ -1,5 +1,7 @@
 //! Installer discovery, execute-bit ownership, and bounded distribution regressions.
 
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
 use revayat_cli::install::{InstallArgs, distribution, files, install};
 #[cfg(unix)]
@@ -345,6 +347,42 @@ fn distribution_entry_budget_stops_before_opening_the_excess_file() -> Result<()
     ));
     let error = distribution::distribution_manifest(&payload).expect_err("aggregate entry cap");
     assert!(error.to_string().contains("entry limit"), "{error}");
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_install_refuses_a_junction_at_the_target_or_its_parent() -> Result<()> {
+    let fixture = Fixture::new(false)?;
+    let referent = fixture.root.join("owned directory");
+    let junction = fixture.root.join("junction link");
+    fs::create_dir(&referent)?;
+    fs::write(referent.join("keep.txt"), b"original")?;
+    let created =
+        std::process::Command::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()))
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&referent)
+            .output()?;
+    assert!(
+        created.status.success(),
+        "could not create NTFS junction: {created:?}"
+    );
+
+    for destination in [junction.clone(), junction.join("new skill")] {
+        let mut args = fixture.custom(false);
+        args.destination = Some(destination);
+        args.force = true;
+        let error = fixture.run(args).expect_err("junction should be refused");
+        assert!(
+            error.to_string().contains("links or junctions"),
+            "{error:#}"
+        );
+    }
+    assert_eq!(fs::read(referent.join("keep.txt"))?, b"original");
+    assert_eq!(fs::read_dir(&referent)?.count(), 1);
+    assert!(files::linked(&fs::symlink_metadata(&junction)?));
+    fs::remove_dir(&junction)?;
     Ok(())
 }
 

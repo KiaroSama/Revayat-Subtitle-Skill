@@ -4,11 +4,12 @@ use crate::workflow::contract::{item, items, iterable, python_type, truth, value
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-pub const SAMPLER_VERSION: i64 = 12;
+pub const SAMPLER_VERSION: i64 = 13;
 pub const MAX_RENDER_FRAMES: usize = 5000;
 
 pub fn animated(cue: &Cue, commands: &[(String, String)]) -> bool {
     cue.fields.get("effect").is_some_and(|effect| {
+        let effect = effect.trim_start_matches([' ', '\t']);
         ["Banner;", "Scroll up;", "Scroll down;"]
             .iter()
             .any(|prefix| effect.starts_with(prefix))
@@ -212,5 +213,25 @@ mod tests {
         );
         assert!(samples(&doc, false, &[3]).is_err());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod effect_tests {
+    use super::*;
+
+    #[test]
+    fn padded_ass_effects_are_animated() {
+        let mut cue = Cue::default();
+        for effect in [
+            "  Banner;20;0;0",
+            "\tScroll up;0;100;10",
+            " Scroll down;0;100;10",
+        ] {
+            cue.fields.insert("effect".into(), effect.into());
+            assert!(animated(&cue, &[]), "{effect:?}");
+        }
+        cue.fields.insert("effect".into(), "Plain".into());
+        assert!(!animated(&cue, &[]));
     }
 }

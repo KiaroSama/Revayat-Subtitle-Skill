@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## [3.1.0] - 2026-11-29
 
+- Add `--audio-stream` for dual-audio video, opt-in sync diagnostics without subtitle text, and `sync-batch` for matching season files. QA and packaging can verify optional per-episode sync receipts. (Plans 044, 045, 047, 048)
+- Reject untrusted links and Windows reparse points in artifact and installation paths. Use atomic no-replace publication on macOS source builds, close Windows handles before renames, and flush staged workspace changes. Installer recovery reports cleanup failures and retires completed registry entries together. (018, 027, 038)
+- Parse SRT font tags in linear time, handle tab-separated tags and comment boundaries, and share bidi balance checks. Validate URLs more strictly, recognize whitespace in ASS animation tags, and check Persian glyph coverage before rendering. (019, 021, 025, 039, 046)
+- Validate audio probes and WAV chunks, reject non-finite scores, and stream decoded PCM. Tighten standalone CLI argument handling and let library callers reset cancellation. Add property tests, Windows coverage, and a benchmark for deterministic parallel voice detection. (020, 023, 031, 034, 035, 049)
+- Fix CLI voice lookup and linting, accept negative values where supported, and emit errors once. Bound lookup inputs, redact credentials consistently, and use typed Rust errors at former Python boundaries. Cache repeated regexes and drop duplicate Persian text rules. (022, 024, 029, 040)
+- Reuse file hashes in rendering, render sample frames with bounded concurrency, and avoid an extra copy when publishing a ZIP. Split large source and test files. (028, 032, 033)
+- Add RustSec and license checks, bind manifest versions to the workspace version, and cache release builds. Consolidate dependency declarations, drop direct uses of `nix` and `winapi-util`, pin Rust `1.100.1`, update `zip` to `9.9.0`, and use FFmpeg `9.1` in Windows CI. (026, 030, 036, 037)
+- Update Git attributes and secret ignores, align plugin manifests, remove the duplicate sync skill name, and update the crate and workflow docs. Embed Windows PE version metadata and verify it after signing with an HTTPS timestamp. (041, 042, 043, 050)
 - Recover late cues and joined dialogue toward the onset of their own speech segment even when most of the authored window already contains speech. Keep the guards against unrelated onset jumps and continuous-wall drift.
 - Preserve separately recovered fricative and quiet/deep voiced onset evidence during backward snapping. Keep primary-onset hiss rejection, exact motion and neighbor limits, minimum reading time, format precision and worker replay checks.
 - Add real-waveform regressions for both repairs and correct the English README's description of the four native CI test targets. See the [3.0.5 source recheck](docs/audit-revayat-subtitle-305-2026-11-28.md).
@@ -28,7 +36,7 @@
 - Check the effective UAX #9 level before adding RTL or LTR wrappers. Respect the parity step and the first strong character in each FSI; use boundary marks if a wrapper would exceed level 125 (LTR-depth fix, H01).
 - Use generation recipe `18` and normalization recipe `15`. Keep earlier editions and require fresh render evidence. See the [Rust 3.0.3 recheck](docs/audit-rust-303-2026-11-27.md) and [issue #39](https://github.com/KiaroSama/Revayat-Subtitle-Skill/issues/39).
 
-## 3.0.3 (2026-11-27)
+## [3.0.3] - 2026-11-27
 
 - Filter nearby speech onsets by overlap quality before snapping. When replaying worker results, check the implied onset after accounting for the configured lead-in (PR #38, A01–A02).
 - Parse source ASS Default bold values as libass does. Expand abbreviated style schemas so generated columns survive conversion, including in mixed-source reviewed editions (PR #38, A03–A04).
@@ -36,7 +44,7 @@
 - Align each cue's start and end to speech. Search farther for drift in standalone cues while keeping joined dialogue together. Extend ends that cut off speech, aim for 900 ms of readable duration when space allows, and trim excess silence toward a 250 ms trail-out. Bound end changes with `--end-adjust-ms` (default `600`) and validate the reported `cues_end_adjusted` count during replay.
 - Wrap Persian RTL display lines in UAX #9 `RLM + RLI ... PDI` (`U+200F U+2067 ... U+2069`). Clean unbalanced bidi controls, replace intra-word `RLM` with ZWNJ, move reversed leading punctuation to the logical end, and keep commas from starting wrapped lines. Use generation recipe `17` and normalization recipe `14`.
 
-## 3.0.2 (2026-11-26)
+## [3.0.2] - 2026-11-26
 
 - Run Persian style and percent checks on inputs up to 16 MiB without exhausting the regex backtracking limit. Use a non-backtracking style matcher and a percent prepass that skips unrelated text (PR #36, F01).
 - Score FPS drift using sparse maximum cue coverage beyond the FFT window. Duplicate and overlapping ASS rows no longer inflate tail energy (PR #36, F02). See the [post-merge Rust recheck](docs/audit-rust-postmerge-2026-11-25.md).
@@ -44,7 +52,7 @@
 - Keep dialogue chains with gaps of 150 ms or less together. Penalize distant timing shifts and target a 50 ms speech lead-in by default, adjustable with `--lead-in-ms`.
 - Generate ASS with `B Koodak` at size `110`, outline and shadow `2`, and margins `10` on the left, right, and bottom. Default to non-bold, preserve a bold source ASS Default style, and allow `--bold`, `--no-bold`, and margin overrides. Bump the generation recipe to `15`.
 
-## 3.0.1 (2026-11-25)
+## [3.0.1] - 2026-11-25
 
 - Close the Rust audit's R01-R27 findings across subtitle processing, sync, installation, and output validation.
 - Keep status checks working when a build staging directory disappears mid-scan. Fix Persian lint failures on long subtitle files by scanning single-line rules one line at a time.
@@ -58,7 +66,7 @@
 - Recognize legitimate build staging in read-only status, apply PNG deadlines during incremental inflation, execute media tests on all four supported native Rust hosts, and require release tags to match package, manifest and binary versions.
 - Document public adapter signature corrections and evidence in the [Rust v3 audit](docs/audit-rust-2026-11-25.md).
 
-## 3.0.0 (2026-11-25)
+## [3.0.0] - 2026-11-25
 
 ### Runtime and distribution
 
@@ -76,14 +84,14 @@
 - Handle CR, LF, CRLF, and mixed subtitle line endings. Refuse ambiguous SRT cue boundaries and audio without timing anchors. Stage complete sync outputs before publishing them to new paths. Refuse occupied package destinations, including dangling symlinks.
 - Recover legacy installer registry overflow and authenticated interrupted transactions without discarding active records, journals, or backups. Cleanup retries leave later valid installations untouched.
 
-## 2.0.0 (2026-11-24)
+## [2.0.0] - 2026-11-24
 
 - Added all five plugin manifest formats matching the `cloudflare/skills` layout: Claude Code (`.claude-plugin/`), Cursor (`.cursor-plugin/` with marketplace), Codex (`.codex-plugin/` with `.agents/plugins/marketplace.json`), Antigravity (`.antigravity-plugin/`), and Agent Plugins 1.0.0 (`plugin.json`), with updated atomic multi-skill installation in `install/install.py`.
 - Made ASS (`v4.00+`) the default output format with bundled `B Koodak` (`assets/fonts/BKOODB.TTF`) passed to FFmpeg/libass via `fontsdir`, subtle black outline (`1.5`) and shadow (`0.8`) by default (user-overridable), preserved italics/bold/alignment/colors/effects, tag-aware Persian ZWNJ enforcement, deterministic fansub/credit watermark removal, balanced 2-line `\N` wrapping (`<=42` visible chars/line), per-subline RTL + trailing `U+200F` punctuation anchoring, and chronological Translator Mode (`translator-ass` / `--translator-mode`).
 - Ported the hot subtitle text/RTL/ZWNJ/wrapping/watermark/SRT-to-ASS pipeline (`rust/subcore-rs`), Persian typography linter (`rust/persian-lint-rs`), and subtitle markup/bidi core (`rust/markup-rs`) to pure Rust PyO3 crates via `rust-anything` through `gate`, and added a pure-Rust audio-to-subtitle synchronization engine and skill (`rust/subsync-rs`, `revayat-subtitle sync`, `skills/revayat-subtitle/sync/SKILL.md`, `skills/revayat-subtitle-sync/SKILL.md`, `commands/revayat-subtitle-sync.md`) combining FFmpeg 16 kHz PCM extraction, dual-feature VAD, FFT cross-correlation global/FPS sync, ALASS-style split-penalty DP alignment, and bounded per-cue boundary snapping.
 - Expanded manual GitHub Actions CI (`ci.yml`) to 16 jobs covering workflow lint (`actionlint`/`zizmor`), Python 3.11/3.14 on Linux/Windows/macOS, full pytest suites, all five plugin manifests, v2 ASS/RTL pipeline tests, Rust `subsync-rs`, all three PyO3 Rust crates, Windows/Linux FFmpeg/libass rendering, and repository hygiene checks, and refreshed English/Persian documentation with 16 shields.io flat-square badges.
 
-## 1.4.0 (2026-11-18)
+## [1.4.0] - 2026-11-18
 
 - Revayat bundles Persian, Russian and English voice skills. Subtitle editors use the selected output language to choose the guide; Persian remains the default.
 - The standalone installer and plugin ship the same guides, with pinned upstream sources and license notices.

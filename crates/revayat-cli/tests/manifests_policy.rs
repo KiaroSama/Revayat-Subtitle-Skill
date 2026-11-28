@@ -1,0 +1,355 @@
+#![forbid(unsafe_code)]
+
+use anyhow::{Result, anyhow};
+use revayat_cli::install::{distribution, transaction};
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use policy::{root, text};
+#[path = "support/policy.rs"]
+mod policy;
+
+const VERSION: &str = "3.1.0";
+const SKILL: &str = "skills/revayat-subtitle";
+const PLUGINS: &[&str] = &[
+    "plugin.json",
+    ".antigravity-plugin/plugin.json",
+    ".claude-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    ".cursor-plugin/plugin.json",
+];
+const CATALOGS: &[&str] = &[
+    ".agents/plugins/marketplace.json",
+    ".claude-plugin/marketplace.json",
+    ".cursor-plugin/marketplace.json",
+];
+fn manifest(relative: &str) -> Result<Value> {
+    Ok(serde_json::from_str(&text(relative)?)?)
+}
+
+fn release_metadata(data: &Value) {
+    assert_eq!(data["name"], "revayat-subtitle");
+    assert_eq!(data["version"], VERSION);
+    assert_eq!(data["license"], "GPL-3.0-or-later");
+    assert!(
+        data["repository"]
+            .as_str()
+            .is_some_and(|s| s.ends_with("/Revayat-Subtitle-Skill"))
+    );
+    assert!(data["description"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(
+        data["author"]["name"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert!(
+        data["author"]["email"]
+            .as_str()
+            .is_some_and(|s| s.contains('@'))
+    );
+}
+
+#[test]
+fn declared_schema_urls_follow_host_contracts() -> Result<()> {
+    let schemas = [
+        (
+            "plugin.json",
+            "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        ),
+        (
+            ".antigravity-plugin/plugin.json",
+            "https://antigravity.google/schemas/v1/plugin.json",
+        ),
+        (
+            ".claude-plugin/marketplace.json",
+            "https://code.claude.com/schemas/marketplace.json",
+        ),
+    ];
+    for path in PLUGINS.iter().chain(CATALOGS) {
+        let expected = schemas
+            .iter()
+            .find_map(|(candidate, schema)| (candidate == path).then_some(*schema));
+        assert_eq!(manifest(path)?["$schema"].as_str(), expected, "{path}");
+    }
+    Ok(())
+}
+
+macro_rules! manifests {
+    ($($name:ident => $path:literal),+ $(,)?) => {$(
+        #[test] fn $name() -> Result<()> { release_metadata(&manifest($path)?); Ok(()) }
+    )+};
+}
+manifests! {
+    portable_plugin_version => "plugin.json", antigravity_plugin_version => ".antigravity-plugin/plugin.json",
+    claude_plugin_version => ".claude-plugin/plugin.json", codex_plugin_version => ".codex-plugin/plugin.json",
+    cursor_plugin_version => ".cursor-plugin/plugin.json",
+}
+
+fn catalog(path: &str) -> Result<Value> {
+    let data = manifest(path)?;
+    let entries = data["plugins"].as_array().expect("marketplace entries");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["version"], VERSION);
+    assert_eq!(entries[0]["name"], "revayat-subtitle");
+    Ok(entries[0].clone())
+}
+
+#[test]
+fn claude_marketplace_points_to_local_release() -> Result<()> {
+    let item = catalog(".claude-plugin/marketplace.json")?;
+    release_metadata(&item);
+    assert_eq!(item["source"], "./");
+    Ok(())
+}
+
+#[test]
+fn cursor_marketplace_points_to_local_release() -> Result<()> {
+    let item = catalog(".cursor-plugin/marketplace.json")?;
+    release_metadata(&item);
+    assert_eq!(item["source"], "./");
+    Ok(())
+}
+
+#[test]
+fn agents_marketplace_points_to_git_release() -> Result<()> {
+    let item = catalog(".agents/plugins/marketplace.json")?;
+    assert_eq!(item["source"]["source"], "url");
+    assert!(item["source"]["url"].as_str().is_some_and(
+        |s| s.starts_with("https://github.com/") && s.ends_with("/Revayat-Subtitle-Skill.git")
+    ));
+    assert_eq!(item["policy"]["installation"], "AVAILABLE");
+    assert_eq!(item["policy"]["authentication"], "NONE");
+    Ok(())
+}
+
+fn registered(value: &Value) -> Vec<&str> {
+    match value {
+        Value::Null => Vec::new(),
+        Value::String(path) => vec![path],
+        Value::Array(list) => list
+            .iter()
+            .map(|v| v.as_str().expect("registered path"))
+            .collect(),
+        _ => panic!("invalid registration: {value}"),
+    }
+}
+
+#[test]
+fn every_registered_component_is_inside_checkout() -> Result<()> {
+    let checkout = fs::canonicalize(root())?;
+    for plugin in PLUGINS {
+        let data = manifest(plugin)?;
+        for path in registered(&data["skills"])
+            .into_iter()
+            .chain(registered(&data["commands"]))
+        {
+            let relative = path
+                .strip_prefix("./")
+                .ok_or_else(|| anyhow!("missing relative prefix: {path}"))?;
+            assert!(
+                !relative.contains(['\\', ':']) && !relative.split('/').any(|part| part == "..")
+            );
+            assert!(fs::canonicalize(checkout.join(relative))?.starts_with(&checkout));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn registered_skill_directories_contain_skill_documents() -> Result<()> {
+    for plugin in PLUGINS {
+        let data = manifest(plugin)?;
+        for path in registered(&data["skills"]) {
+            let base = root().join(path);
+            if path == "./skills/" {
+                for skill in ["revayat-subtitle", "revayat-subtitle-sync"] {
+                    assert!(base.join(skill).join("SKILL.md").is_file());
+                }
+            } else {
+                assert!(base.join("SKILL.md").is_file(), "{plugin}: {path}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn only_claude_and_cursor_register_slash_commands() -> Result<()> {
+    let expected = [
+        "./commands/translate-subtitles.md",
+        "./commands/revayat-subtitle-qa.md",
+        "./commands/revayat-subtitle-resume.md",
+        "./commands/revayat-subtitle-sync.md",
+    ];
+    for plugin in PLUGINS {
+        let data = manifest(plugin)?;
+        let commands = registered(&data["commands"]);
+        if [".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"].contains(plugin) {
+            assert_eq!(commands, expected);
+        } else {
+            assert!(commands.is_empty(), "{plugin}");
+        }
+        for relative in commands {
+            assert!(root().join(relative).is_file());
+        }
+    }
+    Ok(())
+}
+
+fn install_bundle(plugin: bool) -> Result<(tempfile::TempDir, PathBuf)> {
+    let temp = tempfile::tempdir()?;
+    let target = temp.path().join("project/skills/revayat-subtitle");
+    let plan = transaction::plan_install(
+        &root(),
+        std::slice::from_ref(&target),
+        plugin,
+        false,
+        Some(&temp.path().join("recovery")),
+        !plugin,
+    )?;
+    transaction::execute_plan(plan, temp.path())?;
+    Ok((temp, target))
+}
+
+#[test]
+fn standard_install_includes_both_skills_and_bundled_voice_and_ffmpeg_assets() -> Result<()> {
+    let (_temp, target) = install_bundle(false)?;
+    for asset in [
+        "SKILL.md",
+        "voice/humanizer/SKILL.md",
+        "voice/persian/SKILL.md",
+        "voice/great-russian/SKILL.md",
+        "ffmpeg/SKILL.md",
+        "ffmpeg/references/sync-and-probing.md",
+        "sync/workflow.md",
+    ] {
+        assert_eq!(
+            fs::read(target.join(asset))?,
+            fs::read(root().join(SKILL).join(asset))?,
+            "{asset}"
+        );
+    }
+    assert!(
+        target
+            .with_file_name("revayat-subtitle-sync")
+            .join("SKILL.md")
+            .is_file()
+    );
+    Ok(())
+}
+
+#[test]
+fn plugin_install_includes_all_manifests_commands_and_nested_skills() -> Result<()> {
+    let (_temp, target) = install_bundle(true)?;
+    for path in PLUGINS.iter().chain(CATALOGS) {
+        assert_eq!(fs::read(target.join(path))?, fs::read(root().join(path))?);
+    }
+    for path in [
+        "commands/translate-subtitles.md",
+        "commands/revayat-subtitle-qa.md",
+        "commands/revayat-subtitle-resume.md",
+        "commands/revayat-subtitle-sync.md",
+        "skills/revayat-subtitle/SKILL.md",
+        "skills/revayat-subtitle-sync/SKILL.md",
+        "skills/revayat-subtitle/ffmpeg/SKILL.md",
+        "skills/revayat-subtitle/voice/persian/SKILL.md",
+    ] {
+        assert_eq!(fs::read(target.join(path))?, fs::read(root().join(path))?);
+    }
+    Ok(())
+}
+
+#[test]
+fn sync_docs_require_individual_dialogue_alignment() -> Result<()> {
+    for path in ["sync/workflow.md", "references/audio-sync.md"] {
+        let doc = text(&format!("{SKILL}/{path}"))?;
+        assert!(doc.contains("cue-by-cue alignment"), "{path}");
+        assert!(
+            doc.contains("pan=mono|c0=FC,aresample=async=1:first_pts=0"),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+#[test]
+fn distribution_manifest_does_not_ship_language_wrappers() -> Result<()> {
+    let payloads = distribution::payloads(&root(), true, true)?;
+    let manifest = distribution::distribution_manifest(&payloads["revayat-subtitle"])?;
+    let files = manifest["files"].as_object().expect("distribution files");
+    assert!(files.contains_key("skills/revayat-subtitle/voice/humanizer/SKILL.md"));
+    assert!(!files.keys().any(|path| script(Path::new(path))));
+    Ok(())
+}
+
+#[test]
+fn main_skill_version_matches_the_workspace_release() -> Result<()> {
+    let skill = text(&format!("{SKILL}/SKILL.md"))?;
+    let front_matter = skill.split("---").nth(1).expect("skill front matter");
+    assert_eq!(VERSION, env!("CARGO_PKG_VERSION"));
+    assert!(
+        front_matter
+            .lines()
+            .any(|line| line.trim() == format!("version: \"{VERSION}\""))
+    );
+    Ok(())
+}
+
+#[test]
+fn skill_front_matter_names_are_unique() -> Result<()> {
+    let mut names = BTreeSet::new();
+    for entry in walkdir::WalkDir::new(root().join("skills")) {
+        let entry = entry?;
+        if !entry.file_type().is_file() || entry.file_name() != "SKILL.md" {
+            continue;
+        }
+        let contents = fs::read_to_string(entry.path())?;
+        let mut lines = contents.lines();
+        assert_eq!(lines.next(), Some("---"), "{}", entry.path().display());
+        let name = lines
+            .take_while(|line| *line != "---")
+            .find_map(|line| line.strip_prefix("name:"))
+            .map(|value| value.trim().trim_matches(['\'', '"']))
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| anyhow!("missing skill name: {}", entry.path().display()))?;
+        assert!(
+            names.insert(name.to_owned()),
+            "duplicate skill name: {name}"
+        );
+    }
+    Ok(())
+}
+
+fn script(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ["py", "ps1", "sh"]
+                .iter()
+                .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+        })
+}
+
+fn no_scripts(path: &str) -> Result<()> {
+    for entry in walkdir::WalkDir::new(root().join(path)) {
+        let entry = entry?;
+        assert!(
+            !entry.file_type().is_file() || !script(entry.path()),
+            "legacy script: {}",
+            entry.path().display()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn crates_have_no_python_or_shell_scripts() -> Result<()> {
+    no_scripts("crates")
+}
+#[test]
+fn imported_ffmpeg_skill_has_no_scripts() -> Result<()> {
+    no_scripts("skills/revayat-subtitle/ffmpeg")
+}

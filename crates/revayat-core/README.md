@@ -24,9 +24,16 @@ contracts; their marker objects are distinct from ordinary persisted JSON.
 - `effective_times` accepts only `ass` and `srt`, validates the supported interval,
   and refuses an ASS interval collapsed by centisecond quantization.
 
-Generation recipe `14` and normalization recipe `13` identify the corrected
+Generation recipe `20` and normalization recipe `17` (see [`RECIPE_VERSION`](src/workflow/workspace.rs)) identify the current
 generation behavior. Rebuilding keeps prior sources, decisions, editions, and
 image records intact; visual approval does not transfer to a new edition.
+
+## Typed Rust APIs
+
+Use `persian_lint::normalize_str`, `persian_lint::suggestions_str`, and
+`lookup::lookup_str` for borrowed text inputs and typed results. Keep marker
+objects at the compatibility boundary. When a new API needs errors that callers
+can act on, use a typed `CoreError` enum rather than branching on message text.
 
 ## Text encoding
 

@@ -32,7 +32,7 @@ pub fn open_bounded_regular_file(path: &Path, limit: u64) -> io::Result<File> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         // A FIFO substituted after metadata inspection must not block the open.
-        options.custom_flags(nix::libc::O_NONBLOCK);
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
     }
     let file = options.open(path)?;
     validate(&file.metadata()?)?;

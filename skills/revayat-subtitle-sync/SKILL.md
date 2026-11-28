@@ -5,7 +5,7 @@ description: Use when timing existing SRT or ASS subtitles against matching vide
 
 # Retiming subtitles
 
-If the Revayat Subtitle skill is installed beside this one, follow its [audio sync workflow](../revayat-subtitle/sync/SKILL.md). Otherwise install `subsync` on `PATH` and use it directly. Video input requires FFmpeg on `PATH`; `--wav` accepts local mono 16-bit PCM WAV without FFmpeg.
+If the Revayat Subtitle skill is installed beside this one, follow its [audio sync workflow](../revayat-subtitle/sync/workflow.md). Otherwise install `subsync` on `PATH` and use it directly. Video input requires FFmpeg on `PATH`; `--wav` accepts local mono 16-bit PCM WAV without FFmpeg.
 
 ```text
 subsync --video "episode.mkv" --in "original.srt" --out "aligned.srt" --json-report "sync-report.json"

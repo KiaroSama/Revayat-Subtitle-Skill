@@ -12,3 +12,33 @@ fn validates_reviewed_frame_without_echoing_note() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn glossary_urls_check_ports_and_dns_root_dot() {
+    let valid = |url: &str| {
+        glossary(
+            json!({"series":"Series","research":[{"url":url,"note":"Source"}]}),
+            "glossary".into(),
+        )
+        .is_ok()
+    };
+    for url in [
+        "https://example.com:0",
+        "https://example.com:00000",
+        "https://example.com:",
+        "https://example.com:65536",
+        "https://example.com..",
+        "https://example.com..../path",
+        "https://[::1]:0",
+    ] {
+        assert!(!valid(url), "{url}");
+    }
+    for url in [
+        "https://example.com.",
+        "https://example.com:443/path",
+        "https://example.com/path",
+        "https://[::1]:65535",
+    ] {
+        assert!(valid(url), "{url}");
+    }
+}

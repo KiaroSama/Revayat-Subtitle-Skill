@@ -26,33 +26,10 @@ pub(super) fn alignment(s: &str) -> Result<bool, String> {
 }
 pub(super) fn validate_donor(text: &str) -> Result<(), String> {
     for cap in re(&DONOR)?.captures_iter(text) {
-        let (Some(m), Some(body)) = (cap.get(0), cap.get(1)) else {
+        let Some(m) = cap.get(0) else {
             continue;
         };
-        if !crate::markup::srt_tag_fits(m.as_str().into())? {
-            continue;
-        }
-        let body = body.as_str();
-        let closing = body.starts_with('/');
-        let body = body.strip_prefix('/').unwrap_or(body);
-        let name = body.trim_start_matches(' ').split(' ').next().unwrap_or("");
-        let recognized = matches!(
-            name.to_ascii_lowercase().as_str(),
-            "b" | "i" | "s" | "u" | "font" | "br" | "br/"
-        ) || (!closing
-            && body
-                .get(..4)
-                .is_some_and(|s| s.eq_ignore_ascii_case("font"))
-            && body.get(4..).is_some_and(|suffix| {
-                suffix.starts_with(|ch: char| ch.is_ascii_whitespace())
-                    && !suffix.trim_ascii().is_empty()
-            }));
-        let likely = name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_/".contains(&b))
-            && !body.starts_with(' ')
-            && (closing || m.start() == 0 || text.as_bytes()[m.start() - 1] != b'<');
-        if (recognized || likely)
+        if crate::markup::is_decoder_active_srt_tag(text, m.start(), m.as_str())
             && !re(&BREAK)?.is_match(m.as_str())
             && !re(&COLOR)?.is_match(m.as_str())
             && !re(&SIMPLE)?.is_match(m.as_str())

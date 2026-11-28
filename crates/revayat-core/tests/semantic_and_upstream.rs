@@ -578,12 +578,10 @@ fn ffmpeg_decoder_corpus_preserves_literal_and_active_markup() -> Check {
     ];
     for name in ["i", "s", "font"] {
         for separator in ['\t', '\u{a0}', '\u{2009}'] {
-            // shortcut: bare font plus tab fails donor parity; restore it after the whitespace fix.
-            if (name, separator) != ("font", '\t') {
-                bodies.push(format!("A<{name}{separator}>B"));
-            }
+            bodies.push(format!("A<{name}{separator}>B"));
         }
     }
+    bodies.push("A<font\tcolor=\"#112233\">B".into());
     for tag in "bBiIsSuU".chars() {
         bodies.push(format!("A<{tag}>B</{tag}>C"));
     }

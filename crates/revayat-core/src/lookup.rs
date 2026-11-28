@@ -2,9 +2,16 @@
 
 #![forbid(unsafe_code)]
 
+use crate::workflow::contract::lookup_python_type as py_type;
 use fancy_regex::Regex;
 use serde_json::{Value, json};
-use std::{collections::HashSet, fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Read,
+    path::Path,
+    sync::{LazyLock, Mutex},
+};
 
 const DATA: &str = "voice/persian/scripts/data";
 const SUFFIX: &str = "(?:es|s|ed|ing|d)?";
@@ -21,23 +28,6 @@ fn trim(text: &str) -> &str {
 
 fn marker<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.as_object().filter(|map| map.len() == 1)?.get(key)
-}
-
-fn py_type(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "NoneType",
-        Value::Bool(_) => "bool",
-        Value::Number(n) if n.is_f64() => "float",
-        Value::Number(_) => "int",
-        Value::String(_) => "str",
-        Value::Array(_) => "list",
-        _ if marker(value, "$float").is_some() || marker(value, "$num").is_some() => "float",
-        _ if marker(value, "$int").is_some() => "int",
-        _ if marker(value, "$tuple").is_some() => "tuple",
-        _ if marker(value, "$bytes").is_some() => "bytes",
-        _ if marker(value, "$set").is_some() => "set",
-        _ => "dict",
-    }
 }
 
 fn items(value: &Value) -> Option<Vec<Value>> {
@@ -95,36 +85,75 @@ pub fn load(fname: serde_json::Value) -> Result<serde_json::Value, String> {
             "TypeError: join() argument must be str, bytes, or os.PathLike object, not '{kind}'"
         ),
     })?;
+    load_bank(fname).map(|entries| Value::Array(entries.iter().map(LookupEntry::marked).collect()))
+}
+
+fn load_bank(fname: &str) -> Result<Vec<LookupEntry>, String> {
     let path = if Path::new(fname).is_absolute() {
         Some(Path::new(fname).to_path_buf())
     } else {
         crate::runtime::assets::find_file(&Path::new(DATA).join(fname))
     };
     if let Some(path) = path.filter(|path| path.exists()) {
-        return fs::read_to_string(&path)
-            .map(|text| bank_rows(&text))
-            .map_err(|error| {
-                let (kind, errno, detail) = match error.kind() {
-                    std::io::ErrorKind::PermissionDenied => {
-                        ("PermissionError", 13, "Permission denied")
-                    }
-                    std::io::ErrorKind::IsADirectory => ("IsADirectoryError", 21, "Is a directory"),
-                    std::io::ErrorKind::NotFound => {
-                        ("FileNotFoundError", 2, "No such file or directory")
-                    }
-                    _ => return format!("OSError: {error}"),
-                };
-                let path = path.to_string_lossy();
-                let quote = if path.contains('\'') && !path.contains('"') {
-                    '"'
+        const MAX_BANK_BYTES: u64 = 16 * 1024 * 1024;
+        let read = || {
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+            }
+            let file = options.open(&path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::PermissionDenied && path.is_dir() {
+                    std::io::Error::from(std::io::ErrorKind::IsADirectory)
                 } else {
-                    '\''
-                };
-                let escaped = path
-                    .replace('\\', "\\\\")
-                    .replace(quote, &format!("\\{quote}"));
-                format!("{kind}: [Errno {errno}] {detail}: {quote}{escaped}{quote}")
-            });
+                    error
+                }
+            })?;
+            let meta = file.metadata()?;
+            if meta.is_dir() {
+                return Err(std::io::Error::from(std::io::ErrorKind::IsADirectory));
+            }
+            if !meta.is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Terminology bank must be a regular file",
+                ));
+            }
+            let mut bytes = Vec::new();
+            file.take(MAX_BANK_BYTES + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > MAX_BANK_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::FileTooLarge,
+                    "Terminology bank exceeds the 16 MiB limit",
+                ));
+            }
+            String::from_utf8(bytes).map_err(std::io::Error::other)
+        };
+        return read().map(|text| bank_rows(&text)).map_err(|error| {
+            let (kind, errno, detail) = match error.kind() {
+                std::io::ErrorKind::PermissionDenied => {
+                    ("PermissionError", 13, "Permission denied")
+                }
+                std::io::ErrorKind::IsADirectory => ("IsADirectoryError", 21, "Is a directory"),
+                std::io::ErrorKind::NotFound => {
+                    ("FileNotFoundError", 2, "No such file or directory")
+                }
+                std::io::ErrorKind::FileTooLarge => return format!("ValueError: {error}"),
+                _ => return format!("OSError: {error}"),
+            };
+            let path = path.to_string_lossy();
+            let quote = if path.contains('\'') && !path.contains('"') {
+                '"'
+            } else {
+                '\''
+            };
+            let escaped = path
+                .replace('\\', "\\\\")
+                .replace(quote, &format!("\\{quote}"));
+            format!("{kind}: [Errno {errno}] {detail}: {quote}{escaped}{quote}")
+        });
     }
     let built_in = match fname {
         "idioms.tsv" => {
@@ -138,42 +167,61 @@ pub fn load(fname: serde_json::Value) -> Result<serde_json::Value, String> {
     Ok(bank_rows(built_in))
 }
 
-fn bank_rows(content: &str) -> Value {
-    let rows: Vec<_> = content
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LookupEntry {
+    pub en: String,
+    pub fa: String,
+    pub note: String,
+}
+
+impl LookupEntry {
+    fn marked(&self) -> Value {
+        json!({"$tuple": [&self.en, &self.fa, &self.note]})
+    }
+}
+
+fn bank_rows(content: &str) -> Vec<LookupEntry> {
+    content
         .split(['\r', '\n'])
         .filter(|line| !line.trim_start_matches(space).starts_with('#'))
         .filter_map(|line| {
             let mut parts = line.split('\t').map(trim);
             let (en, fa) = (parts.next()?, parts.next()?);
-            (!en.is_empty() && !fa.is_empty())
-                .then(|| json!({"$tuple": [en, fa, parts.next().unwrap_or_default()]}))
+            (!en.is_empty() && !fa.is_empty()).then(|| LookupEntry {
+                en: en.to_owned(),
+                fa: fa.to_owned(),
+                note: parts.next().unwrap_or_default().to_owned(),
+            })
         })
-        .collect();
-    json!(rows)
+        .collect()
 }
 
-fn pattern_parts(phrase: &Value) -> Result<(Vec<&str>, bool, bool), String> {
-    let text = phrase.as_str().ok_or_else(|| {
+fn phrase_str(phrase: &Value) -> Result<&str, String> {
+    phrase.as_str().ok_or_else(|| {
         format!(
             "AttributeError: '{}' object has no attribute 'strip'",
             py_type(phrase)
         )
-    })?;
+    })
+}
+
+fn pattern_parts(text: &str) -> (Vec<&str>, bool, bool) {
     let words: Vec<_> = text.split(space).filter(|s| !s.is_empty()).collect();
     let last = words.last().copied().unwrap_or_default();
     let case_sensitive = last.chars().any(char::is_uppercase)
         && last
             .chars()
             .all(|c| c.is_uppercase() || (!c.is_lowercase() && c.to_lowercase().eq([c])));
-    Ok((
+    (
         words,
         case_sensitive,
         !case_sensitive && last.chars().count() > 2,
-    ))
+    )
 }
 
 pub fn en_pattern(phrase: serde_json::Value) -> Result<serde_json::Value, String> {
-    let (words, exact, inflect) = pattern_parts(&phrase)?;
+    let (words, exact, inflect) = pattern_parts(phrase_str(&phrase)?);
+    // Python re.escape and Rust regex::escape differ for this public pattern.
     let words: Vec<String> = words
         .into_iter()
         .map(|word| {
@@ -192,8 +240,15 @@ pub fn en_pattern(phrase: serde_json::Value) -> Result<serde_json::Value, String
     Ok(json!({"$pattern": [pattern, if exact { 0 } else { 2 }]}))
 }
 
-fn compile_matcher(phrase: &Value) -> Result<Regex, String> {
-    let (words, exact, inflect) = pattern_parts(phrase)?;
+fn compile_matcher(phrase: &str) -> Result<Regex, String> {
+    static CACHE: LazyLock<Mutex<HashMap<String, Regex>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = CACHE.lock()
+        && let Some(regex) = cache.get(phrase)
+    {
+        return Ok(regex.clone());
+    }
+    let (words, exact, inflect) = pattern_parts(phrase);
     let words: Vec<_> = words
         .into_iter()
         .map(|word| {
@@ -214,27 +269,27 @@ fn compile_matcher(phrase: &Value) -> Result<Regex, String> {
         String::new()
     };
     let flags = if exact { "" } else { "(?i)" };
-    Regex::new(&format!(
+    let regex = Regex::new(&format!(
         "{flags}{BOUNDARY}{}{suffix}{BOUNDARY}",
         words.join(" +")
     ))
-    .map_err(|error| format!("RuntimeError: {error}"))
+    .map_err(|error| format!("RuntimeError: {error}"))?;
+    if phrase.len() <= 1024
+        && let Ok(mut cache) = CACHE.lock()
+        && cache.len() < 1024
+    {
+        cache.insert(phrase.to_owned(), regex.clone());
+    }
+    Ok(regex)
 }
 
-pub fn find_en(
-    rows: serde_json::Value,
-    text: serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let text = text.as_str().ok_or_else(|| match py_type(&text) {
-        "bytes" => "TypeError: cannot use a string pattern on a bytes-like object".into(),
-        kind => format!("TypeError: expected string or bytes-like object, got '{kind}'"),
-    })?;
+fn english_input(text: &str) -> (String, Option<String>) {
     let normalized = text
         .split(space)
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    // shortcut: narrow ASCII literals only; widen after rechecking the regex fold and error bounds.
+    // Include the folds that can match ASCII letters in the regex.
     let folded = (normalized.len() <= 64 * 1024).then(|| {
         normalized
             .chars()
@@ -246,28 +301,42 @@ pub fn find_en(
             })
             .collect::<String>()
     });
+    (normalized, folded)
+}
+
+fn matches_english(phrase: &str, normalized: &str, folded: Option<&str>) -> Result<bool, String> {
+    if let Some(folded) = folded
+        && phrase.len() <= 128
+        && phrase
+            .trim_matches(space)
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte.is_ascii_whitespace())
+    {
+        let mut words = phrase.split(space).filter(|word| !word.is_empty());
+        if words.clone().count() <= 6
+            && words.any(|word| !folded.contains(&word.to_ascii_lowercase()))
+        {
+            return Ok(false);
+        }
+    }
+    compile_matcher(phrase)?
+        .is_match(normalized)
+        .map_err(|error| format!("RuntimeError: {error}"))
+}
+
+pub fn find_en(
+    rows: serde_json::Value,
+    text: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let text = text.as_str().ok_or_else(|| match py_type(&text) {
+        "bytes" => "TypeError: cannot use a string pattern on a bytes-like object".into(),
+        kind => format!("TypeError: expected string or bytes-like object, got '{kind}'"),
+    })?;
+    let (normalized, folded) = english_input(text);
     let mut hits = Vec::new();
     for row in iterable(&rows)? {
         let [en, fa, note] = triple(&row)?;
-        if let (Some(folded), Some(phrase)) = (&folded, en.as_str())
-            && phrase.len() <= 128
-            && phrase
-                .trim_matches(space)
-                .bytes()
-                .all(|byte| byte.is_ascii_graphic() || byte.is_ascii_whitespace())
-        {
-            // Normalization leaves only one space per separator, so there is no branching across words.
-            let mut words = phrase.split(space).filter(|word| !word.is_empty());
-            if words.clone().count() <= 6
-                && words.any(|word| !folded.contains(&word.to_ascii_lowercase()))
-            {
-                continue;
-            }
-        }
-        if compile_matcher(&en)?
-            .is_match(&normalized)
-            .map_err(|error| format!("RuntimeError: {error}"))?
-        {
+        if matches_english(phrase_str(&en)?, &normalized, folded.as_deref())? {
             hits.push(json!({"$tuple": [en, fa, note]}));
         }
     }
@@ -383,22 +452,43 @@ pub fn dedup(hits: serde_json::Value) -> Result<serde_json::Value, String> {
     Ok(json!(out))
 }
 
-/// Return both terminology banks in the CLI's JSON shape.
+/// Search a bundled terminology bank or an absolute UTF-8 TSV path.
+pub fn lookup_str(text: &str, reverse: bool, bank: &str) -> Result<Vec<LookupEntry>, String> {
+    let english = (!reverse).then(|| english_input(text));
+    let mut hits = Vec::new();
+    let mut seen = HashSet::new();
+    for row in load_bank(bank)? {
+        let found = if let Some((normalized, folded)) = &english {
+            matches_english(&row.en, normalized, folded.as_deref())?
+        } else {
+            let phrase = trim(
+                row.fa
+                    .split_once('/')
+                    .map_or(row.fa.as_str(), |(first, _)| first),
+            );
+            !phrase.is_empty() && text.contains(phrase)
+        };
+        if found && seen.insert(row.en.clone()) {
+            hits.push(row);
+        }
+    }
+    Ok(hits)
+}
+
+/// Return both bundled terminology banks in the CLI's JSON shape.
 pub fn lookup_text(text: &str, reverse: bool) -> Result<Value, String> {
     let mut result = serde_json::Map::new();
-    let find = if reverse { find_fa } else { find_en };
     for (label, filename) in [("idioms", "idioms.tsv"), ("glossary", "glossary.tsv")] {
-        let hits = dedup(find(load(json!(filename))?, json!(text))?)?;
-        let rows = hits
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|row| {
-                let fields = &row["$tuple"];
-                json!({"en": fields[0], "fa": fields[1], "note": fields[2]})
-            })
-            .collect();
-        result.insert(label.into(), Value::Array(rows));
+        let entries = lookup_str(text, reverse, filename)?;
+        result.insert(
+            label.into(),
+            Value::Array(
+                entries
+                    .into_iter()
+                    .map(|row| json!({"en":row.en,"fa":row.fa,"note":row.note}))
+                    .collect(),
+            ),
+        );
     }
     Ok(Value::Object(result))
 }
@@ -407,6 +497,20 @@ pub fn lookup_text(text: &str, reverse: bool) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn custom_bank_read_has_a_fixed_byte_budget() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("bank.tsv");
+        fs::File::create(&path)?.set_len(16 * 1024 * 1024 + 1)?;
+        let path = path.to_str().ok_or("UTF-8 fixture path")?;
+        assert!(
+            lookup_str("terms", false, path)
+                .unwrap_err()
+                .contains("16 MiB")
+        );
+        Ok(())
+    }
 
     #[test]
     fn finds_inflected_phrases_without_matching_inside_words() -> Result<(), String> {
@@ -448,7 +552,7 @@ mod tests {
                 .join(" ");
             let mut expected = Vec::new();
             for phrase in phrases {
-                if compile_matcher(&json!(phrase))?
+                if compile_matcher(phrase)?
                     .is_match(&normalized)
                     .map_err(|e| e.to_string())?
                 {

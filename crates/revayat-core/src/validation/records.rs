@@ -39,10 +39,11 @@ fn url(s: &str) -> bool {
         return false;
     }
     let valid_port = |port: &str| {
-        port.is_empty()
-            || (port.bytes().all(|b| b.is_ascii_digit())
-                && port.trim_start_matches('0').parse::<u16>().is_ok()
-                || port.bytes().all(|b| b == b'0'))
+        port.bytes().all(|b| b.is_ascii_digit())
+            && port
+                .trim_start_matches('0')
+                .parse::<u16>()
+                .is_ok_and(|port| port != 0)
     };
     if let Some(tail) = authority.strip_prefix('[') {
         let Some((host, rest)) = tail.split_once(']') else {
@@ -64,7 +65,7 @@ fn url(s: &str) -> bool {
         return false;
     };
     host.len() <= 253
-        && host.trim_end_matches('.').split('.').all(|p| {
+        && host.strip_suffix('.').unwrap_or(&host).split('.').all(|p| {
             !p.is_empty()
                 && p.len() <= 63
                 && !p.starts_with('-')

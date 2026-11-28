@@ -25,7 +25,7 @@ pub fn linked(m: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if m.file_attributes() & 0x400 != 0 {
+        if m.file_attributes() & winsafe::co::FILE_ATTRIBUTE::REPARSE_POINT.raw() != 0 {
             return true;
         }
     }
@@ -94,13 +94,27 @@ pub fn identity_numbers(path: &Path) -> io::Result<(u64, u64)> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::OpenOptionsExt;
-        let f = OpenOptions::new()
-            .access_mode(0)
-            .custom_flags(0x0220_0000)
-            .open(path)?;
-        let m = winapi_util::file::information(&f)?;
-        Ok((m.volume_serial_number(), m.file_index()))
+        use winsafe::co::{DISPOSITION, FILE_ATTRIBUTE, FILE_FLAG, FILE_SHARE, GENERIC};
+        let path = path
+            .to_str()
+            .filter(|s| !s.contains('\0'))
+            .ok_or_else(|| invalid("Installation state path is not valid UTF-8"))?;
+        let win_error =
+            |error: winsafe::co::ERROR| io::Error::from_raw_os_error(error.raw() as i32);
+        let (file, _) = winsafe::HFILE::CreateFile(
+            path,
+            GENERIC::default(),
+            Some(FILE_SHARE::READ | FILE_SHARE::WRITE | FILE_SHARE::DELETE),
+            None,
+            DISPOSITION::OPEN_EXISTING,
+            FILE_ATTRIBUTE::NORMAL,
+            Some(FILE_FLAG::BACKUP_SEMANTICS | FILE_FLAG::OPEN_REPARSE_POINT),
+            None,
+            None,
+        )
+        .map_err(win_error)?;
+        let info = file.GetFileInformationByHandle().map_err(win_error)?;
+        Ok((u64::from(info.dwVolumeSerialNumber), info.nFileIndex()))
     }
 }
 
@@ -171,8 +185,7 @@ fn refuse_follow(options: &mut OpenOptions) {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(OPEN_REPARSE_POINT);
+        options.custom_flags(winsafe::co::FILE_FLAG::OPEN_REPARSE_POINT.raw());
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     let _ = options;
@@ -234,32 +247,7 @@ pub fn move_owned(source: &Path, destination: &Path) -> io::Result<()> {
     if metadata(&destination)?.is_some() {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    #[cfg(target_os = "linux")]
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        &source,
-        rustix::fs::CWD,
-        &destination,
-        rustix::fs::RenameFlags::NOREPLACE,
-    )?;
-    #[cfg(windows)]
-    {
-        let a = source
-            .to_str()
-            .filter(|p| !p.contains('\0'))
-            .ok_or_else(|| invalid("Invalid source path"))?;
-        let b = destination
-            .to_str()
-            .filter(|p| !p.contains('\0'))
-            .ok_or_else(|| invalid("Invalid destination path"))?;
-        winsafe::MoveFileEx(a, Some(b), winsafe::co::MOVEFILE::WRITE_THROUGH)
-            .map_err(|e| io::Error::from_raw_os_error(e.raw() as i32))?;
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    return Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "Exclusive directory rename unavailable",
-    ));
+    revayat_core::publication::rename_noreplace(&source, &destination)?;
     if let Some(parent) = source.parent() {
         sync_directory(parent)?;
     }

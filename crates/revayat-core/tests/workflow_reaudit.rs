@@ -1,83 +1,23 @@
 use revayat_core::{
     markup,
-    publication::publish_bytes,
-    render::{delivery, sampling},
-    runtime::{assets, files},
+    render::sampling,
+    runtime::assets,
     subtitle_formats::{
         conversion::{self, Options},
         document::{self, Cue, Document},
         visible,
     },
     text_pipeline as text,
-    workflow::{
-        import::{self, ImportOptions},
-        review, workspace,
-    },
+    workflow::review,
 };
-use serde_json::{Value, json};
-use std::{
-    fs,
-    io::{Cursor, Write},
-    path::{Path, PathBuf},
-};
-use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
-
+use serde_json::json;
 type Check = Result<(), String>;
-const SRT: &str = "1\n00:00:01,001 --> 00:00:02,009\n<i>می روم.</i>\n\n2\n00:00:04,000 --> 00:00:05,000\nSubtitles by A\n";
+
 const RLE: char = '\u{202b}';
 const RLM: char = '\u{200f}';
 const PDF: char = '\u{202c}';
 const RTL: &str = "\u{200f}\u{2067}";
 const PDI: char = '\u{2069}';
-
-fn err<T: std::fmt::Debug>(result: Result<T, String>, expected: &str) {
-    let error = result.expect_err(expected);
-    assert!(
-        error.contains(expected),
-        "{error:?} must contain {expected:?}"
-    );
-}
-fn write(path: &Path, data: impl AsRef<[u8]>) -> Check {
-    fs::write(path, data).map_err(|e| e.to_string())
-}
-fn prepare(input: &Path, work: &Path) -> Result<Value, String> {
-    import::prepare(
-        &[input.to_owned()],
-        work,
-        &ImportOptions {
-            series: "Episode",
-            season: 1,
-            encoding: "utf-8",
-            glossary: None,
-            language: "fa",
-            output_format: "ass",
-        },
-    )
-}
-fn reviewed(root: &Path) -> Result<PathBuf, String> {
-    let input = root.join("input.srt");
-    let work = root.join("review work");
-    write(&input, SRT)?;
-    prepare(&input, &work)?;
-    let mut project = workspace::read_record(&work, "project.json")?;
-    project["episodes"] = json!([{"id":"S01E01","base":"s0001","comparison":"Only release"}]);
-    files::write_json(&work.join("project.json"), &project)?;
-    let sheet = "worksheets/s0001.json";
-    let mut rows = workspace::read_record(&work, sheet)?;
-    for row in rows.as_array_mut().ok_or("worksheet array")? {
-        row["reviewed"] = json!(true);
-        row["action"] = json!("preserve");
-    }
-    files::write_json(&work.join(sheet), &rows)?;
-    files::write_json(
-        &work.join("glossary.json"),
-        &json!({"series":"Episode","terms_reviewed":true,"terms":[],"research":[{"url":"https://example.invalid/episode","note":"Fixture series names"}]}),
-    )?;
-    Ok(work)
-}
-fn built_dir(result: &Value) -> Result<PathBuf, String> {
-    Ok(PathBuf::from(result["build"].as_str().ok_or("build path")?))
-}
 
 macro_rules! zwnj {
     ($($name:ident: ($source:literal,$expected:literal)),+ $(,)?) => {$ (
@@ -415,52 +355,6 @@ fn bundled_b_koodak_font_exists() -> Check {
 }
 
 #[test]
-fn defaults_to_ass_and_explicit_srt_remains_loadable() -> Check {
-    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let work = reviewed(root.path())?;
-    let ass = workspace::build(&work, None)?;
-    assert_eq!(ass["episodes"][0]["file"], "Sub/S01E01.ass");
-    assert_eq!(
-        ass["episodes"][0]["provenance"][0]["timing"]["conversion"],
-        "floor-centisecond"
-    );
-    let doc = delivery::load_build(&built_dir(&ass)?)?.1;
-    assert_eq!(doc["S01E01"].cues.len(), 1);
-    assert_eq!(
-        visible(doc["S01E01"].cues[0].text.clone(), "ass".into())?,
-        "می‌روم."
-    );
-    let srt = workspace::build(&work, Some("srt"))?;
-    assert_ne!(ass["identity"], srt["identity"]);
-    assert_eq!(srt["episodes"][0]["file"], "Sub/S01E01.srt");
-    assert_eq!(
-        delivery::load_build(&built_dir(&srt)?)?.1["S01E01"].kind,
-        "srt"
-    );
-    assert_eq!(
-        workspace::read_record(&work, "project.json")?["output_format"],
-        "ass"
-    );
-    Ok(())
-}
-
-macro_rules! physical_newlines {
-    ($($name:ident: $nl:literal),+ $(,)?) => {$ (
-        #[test]
-        fn $name() -> Check {
-            let doc=doc(&[("c000001",1000,2000,"original")]);
-            let row=json!({"id":"c000001","source_text":"original","text":format!("سلام{}دنیا",$nl),"reviewed":true,"action":"edit","start_ms":1000,"end_ms":2000});
-            let (cues,_)=review::reviewed_cues(&doc,&[row],"fa")?;
-            assert!(!cues[0].text.contains('\r'));
-            assert_eq!(cues[0].text.matches(RTL).count(),2);
-            assert_eq!(document::parse(&document::serialize(&doc,&cues,false)?,"srt")?.cues[0].text,cues[0].text);
-            Ok(())
-        }
-    )+};
-}
-physical_newlines! { review_lf: "\n", review_cr: "\r", review_crlf: "\r\n" }
-
-#[test]
 fn srt_donor_crlf_becomes_one_hard_ass_break() -> Check {
     let original = doc(&[("c000001", 1000, 2000, "<i>Hello</i>\r\nWorld")]);
     let cue = document::srt_to_ass(original.cues[0].clone())?;
@@ -501,145 +395,6 @@ fn timestamp_bounds_and_ascii_digits_match_the_parser() -> Check {
 }
 
 #[test]
-fn out_of_range_srt_refuses_without_publishing_work() -> Check {
-    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let input = root.path().join("large.srt");
-    let work = root.path().join("work");
-    let body = "1\n300000:00:00,000 --> 300000:00:01,000\nHello.\n";
-    write(&input, body)?;
-    err(prepare(&input, &work), "timestamp");
-    assert!(!work.exists());
-    assert_eq!(fs::read(input).map_err(|e| e.to_string())?, body.as_bytes());
-    Ok(())
-}
-
-#[test]
-fn changed_source_and_noncanonical_episode_are_refused() -> Check {
-    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let work = reviewed(root.path())?;
-    let old = workspace::read_record(&work, "project.json")?;
-    let mut invalid = old.clone();
-    invalid["episodes"][0]["id"] = json!("S01E001");
-    files::write_json(&work.join("project.json"), &invalid)?;
-    err(workspace::build(&work, None), "canonical");
-    files::write_json(&work.join("project.json"), &old)?;
-    write(&work.join("sources/s0001.srt"), format!("{SRT}changed"))?;
-    err(workspace::build(&work, None), "Source changed");
-    assert!(!work.join("builds").exists());
-    Ok(())
-}
-
-#[test]
-fn modified_existing_glossary_is_not_silently_replaced() -> Check {
-    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let work = reviewed(root.path())?;
-    let path = built_dir(&workspace::build(&work, None)?)?.join("glossary.json");
-    let changed = json!({"series":"Not the reviewed glossary"});
-    files::write_json(&path, &changed)?;
-    err(workspace::build(&work, None), "glossary");
-    assert_eq!(files::read_json(&path, 8192)?, changed);
-    Ok(())
-}
-
-fn archived(method: CompressionMethod) -> Result<Vec<u8>, String> {
-    if method == CompressionMethod::Lzma {
-        // ZIP method 14 is decoded by zip, but its writer cannot produce it.
-        return b"504b03043f0002000e00000021004ccc2adc59000000640000000b000000657069736f64652e737274090405005d00008000001882825c0c662cddc06df6d685aabae45913fcabbbbc374ce8fdf42f7bdad0ca2897c44c1717ca647dcb3027f5012b72f1935083a96796633351dc034ae8a1650256b1439d25b484ab8fff6570c000504b01023f003f0002000e00000021004ccc2adc59000000640000000b0000000000000000000000800100000000657069736f64652e737274504b0506000000000100010039000000820000000000"
-            .as_chunks::<2>().0.iter()
-            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).map_err(|e| e.to_string())?, 16).map_err(|e| e.to_string()))
-            .collect();
-    }
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    zip.start_file(
-        "episode.srt",
-        SimpleFileOptions::default().compression_method(method),
-    )
-    .map_err(|e| e.to_string())?;
-    zip.write_all(SRT.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
-}
-
-macro_rules! zip_methods {
-    ($($name:ident: $method:ident),+ $(,)?) => {$ (
-        #[test]
-        fn $name() -> Check {
-            let root=tempfile::tempdir().map_err(|e|e.to_string())?;
-            let archive=root.path().join("subtitle.zip");
-            let work=root.path().join("work");
-            let raw=archived(CompressionMethod::$method)?;
-            write(&archive,&raw)?;
-            let result=prepare(&archive,&work)?;
-            assert_eq!(result["sources"][0]["origin"]["member"],"episode.srt");
-            assert_eq!(fs::read(work.join("sources/s0001.srt")).map_err(|e|e.to_string())?,SRT.as_bytes());
-            assert_eq!(fs::read(&archive).map_err(|e|e.to_string())?,raw);
-            Ok(())
-        }
-    )+};
-}
-zip_methods! { stored_zip_imports: Stored, deflate_zip_imports: Deflated, bzip2_zip_imports: Bzip2, lzma_zip_imports: Lzma }
-
-macro_rules! invalid_streams {
-    ($($name:ident: ($method:ident, $offset:literal, $byte:literal)),+ $(,)?) => {$ (
-        #[test]
-        fn $name() -> Check {
-            let root = tempfile::tempdir().map_err(|e| e.to_string())?;
-            let mut bytes = archived(CompressionMethod::$method)?;
-            let data = 30
-                + usize::from(u16::from_le_bytes([bytes[26], bytes[27]]))
-                + usize::from(u16::from_le_bytes([bytes[28], bytes[29]]));
-            bytes[data + $offset] = $byte;
-            let archive = root.path().join("corrupt.zip");
-            let work = root.path().join("work");
-            write(&archive, &bytes)?;
-            let error = prepare(&archive,&work).expect_err("corrupt compressed stream");
-            assert!(error.contains("compressed stream") && !error.contains("Traceback"),"{error}");
-            assert!(!work.exists());
-            assert_eq!(fs::read(archive).map_err(|e| e.to_string())?, bytes);
-            Ok(())
-        }
-    )+};
-}
-invalid_streams! {
-    corrupt_deflate_member_leaves_no_workspace: (Deflated, 0, 7),
-    corrupt_bzip2_member_leaves_no_workspace: (Bzip2, 0, 0),
-    corrupt_lzma_member_leaves_no_workspace: (Lzma, 4, 255),
-}
-
-#[test]
-fn unsupported_zip_compression_is_reported_before_publication() -> Check {
-    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let path = root.path().join("unsupported.zip");
-    let work = root.path().join("work");
-    let mut bytes = archived(CompressionMethod::Stored)?;
-    let central = bytes
-        .windows(4)
-        .position(|s| s == b"PK\x01\x02")
-        .ok_or("central directory")?;
-    bytes[8..10].copy_from_slice(&98_u16.to_le_bytes());
-    bytes[central + 10..central + 12].copy_from_slice(&98_u16.to_le_bytes());
-    write(&path, &bytes)?;
-    err(prepare(&path, &work), "Unsupported ZIP compression");
-    assert!(!work.exists());
-    Ok(())
-}
-
-#[test]
-fn no_clobber_publication_is_retryable_after_destination_is_free() -> Check {
-    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let path = root.path().join("archive.zip");
-    write(&path, b"owned by caller")?;
-    assert!(publish_bytes(&path, b"complete").is_err());
-    assert_eq!(
-        fs::read(&path).map_err(|e| e.to_string())?,
-        b"owned by caller"
-    );
-    fs::remove_file(&path).map_err(|e| e.to_string())?;
-    publish_bytes(&path, b"complete").map_err(|e| e.to_string())?;
-    assert_eq!(fs::read(&path).map_err(|e| e.to_string())?, b"complete");
-    Ok(())
-}
-
-#[test]
 fn animation_is_sampled_at_each_repeated_event() -> Check {
     let mut track = doc(&[
         ("a", 1000, 2000, r"{\move(0,0,20,20)}Test"),
@@ -663,25 +418,7 @@ fn animation_is_sampled_at_each_repeated_event() -> Check {
             times
         );
     }
-    assert_eq!(sampling::SAMPLER_VERSION, 12);
-    Ok(())
-}
-
-#[test]
-fn out_of_range_ass_refuses_without_publishing_work() -> Check {
-    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let input = root.path().join("large.ass");
-    let work = root.path().join("work");
-    let body = format!(
-        "[Script Info]\nScriptType: v4.00+\n[V4+ Styles]\nFormat: {}\nStyle: {}\n[Events]\nFormat: {}\nDialogue: 0,300000:00:00.00,300000:00:01.00,Default,,0,0,0,,Hello.\n",
-        document::STYLE_FIELDS,
-        document::DEFAULT_STYLE,
-        document::ASS_FIELDS
-    );
-    write(&input, &body)?;
-    err(prepare(&input, &work), "timestamp");
-    assert!(!work.exists());
-    assert_eq!(fs::read(input).map_err(|e| e.to_string())?, body.as_bytes());
+    assert_eq!(sampling::SAMPLER_VERSION, 13);
     Ok(())
 }
 
@@ -725,3 +462,19 @@ fn sampled_animation_variants_cover_each_event() -> Check {
     }
     Ok(())
 }
+
+macro_rules! physical_newlines {
+    ($($name:ident: $nl:literal),+ $(,)?) => {$ (
+        #[test]
+        fn $name() -> Check {
+            let doc=doc(&[("c000001",1000,2000,"original")]);
+            let row=json!({"id":"c000001","source_text":"original","text":format!("سلام{}دنیا",$nl),"reviewed":true,"action":"edit","start_ms":1000,"end_ms":2000});
+            let (cues,_)=review::reviewed_cues(&doc,&[row],"fa")?;
+            assert!(!cues[0].text.contains('\r'));
+            assert_eq!(cues[0].text.matches(RTL).count(),2);
+            assert_eq!(document::parse(&document::serialize(&doc,&cues,false)?,"srt")?.cues[0].text,cues[0].text);
+            Ok(())
+        }
+    )+};
+}
+physical_newlines! { review_lf: "\n", review_cr: "\r", review_crlf: "\r\n" }

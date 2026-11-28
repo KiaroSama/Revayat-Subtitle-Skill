@@ -1,4 +1,5 @@
 use super::*;
+use subsync_rs::SyncReport;
 
 #[path = "sync_timing_tests.rs"]
 mod timing;
@@ -404,7 +405,10 @@ fn stages_both_files_before_declaring_a_worker_result() -> anyhow::Result<()> {
         Ok(())
     })?;
     fs::write(&output, b"independent winner")?;
-    assert!(staged.persist_noclobber(&output).is_err());
+    assert_eq!(
+        publish_stage(staged, &output).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
     assert_eq!(fs::read(&output)?, b"independent winner");
     Ok(())
 }

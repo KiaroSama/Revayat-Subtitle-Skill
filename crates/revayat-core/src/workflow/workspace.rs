@@ -1,6 +1,9 @@
 use super::contract::{io_error, items, linked, string, value_error};
 use super::review::{donor, reviewed_cues, verify_glossary};
-use crate::publication::{publish_bytes, rename_noreplace};
+pub use super::staging::{StagedDir, stage};
+use crate::publication::{
+    create_dir_all_synced, publish_bytes, rename_noreplace, sync_directory_path,
+};
 pub use crate::runtime::digest_bytes as digest;
 use crate::runtime::files::{local_path, read_json, read_limited, write_json};
 use crate::subtitle_formats::document::{
@@ -8,23 +11,16 @@ use crate::subtitle_formats::document::{
 };
 use crate::validation;
 use regex::Regex;
-#[cfg(unix)]
-use rustix::{
-    fd::OwnedFd,
-    fs::{AtFlags, CWD, Dir, Mode, OFlags, fstat, mkdirat, openat, statat, unlinkat},
-    io::{Errno, Result as UnixResult},
-};
-#[cfg(not(unix))]
-use same_file::Handle;
+
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 pub(super) const MAX_CUES: usize = 250_000;
 pub(super) const MAX_FILE: u64 = 16 * 1024 * 1024;
-pub(super) const MAX_TOTAL: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_TOTAL: u64 = 256 * 1024 * 1024;
 const MAX_JSON: u64 = 64 * 1024 * 1024;
 pub(super) const MAX_WORKSPACE: u64 = 512 * 1024 * 1024;
 
@@ -60,160 +56,16 @@ pub fn display_path(path: &Path) -> Result<std::borrow::Cow<'_, str>, String> {
     Ok(path.into())
 }
 
-#[derive(Debug)]
-pub struct StagedDir {
-    path: PathBuf,
-    #[cfg(unix)]
-    original: Option<(OwnedFd, OwnedFd)>,
-    #[cfg(not(unix))]
-    original: Option<Handle>,
-}
-
-impl StagedDir {
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub fn keep(mut self) -> PathBuf {
-        self.original = None;
-        std::mem::take(&mut self.path)
-    }
-}
-
-impl AsRef<Path> for StagedDir {
-    fn as_ref(&self) -> &Path {
-        self.path()
-    }
-}
-
-impl Drop for StagedDir {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some((parent, original)) = &self.original
-            && let Some(name) = self.path.file_name()
-        {
-            let _ = remove_staging(parent, name, original);
-        }
-        #[cfg(not(unix))]
-        if let Some(original) = &self.original
-            && fs::symlink_metadata(&self.path)
-                .is_ok_and(|metadata| metadata.is_dir() && !linked(&metadata))
-            && Handle::from_path(&self.path).is_ok_and(|current| &current == original)
-        {
-            // shortcut: cleanup uses the path after verification; use relative handles when available.
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
-}
-
-#[cfg(unix)]
-const DIR_FLAGS: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
-
-#[cfg(unix)]
-fn remove_staging(
-    parent: &OwnedFd,
-    name: impl rustix::path::Arg + Copy,
-    dir: &OwnedFd,
-) -> UnixResult<()> {
-    let owned = fstat(dir)?;
-    let unchanged = || {
-        statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)
-            .is_ok_and(|entry| (entry.st_dev, entry.st_ino) == (owned.st_dev, owned.st_ino))
-    };
-    if !unchanged() {
-        return Ok(());
-    }
-    for entry in Dir::read_from(dir)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if matches!(name.to_bytes(), b"." | b"..") {
-            continue;
-        }
-        match openat(dir, name, DIR_FLAGS, Mode::empty()) {
-            Ok(child) if fstat(&child)?.st_dev == owned.st_dev => {
-                remove_staging(dir, name, &child)?;
-            }
-            Ok(_) => return Err(Errno::XDEV),
-            Err(Errno::NOTDIR | Errno::LOOP) => unlinkat(dir, name, AtFlags::empty())?,
-            Err(error) => return Err(error),
-        }
-    }
-    if unchanged() {
-        unlinkat(parent, name, AtFlags::REMOVEDIR)?;
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn create_staging(
-    parent: &OwnedFd,
-    name: &std::ffi::OsStr,
-    open: impl FnOnce() -> UnixResult<OwnedFd>,
-) -> UnixResult<OwnedFd> {
-    mkdirat(parent, name, Mode::RWXU)?;
-    open().inspect_err(|_| {
-        let _ = unlinkat(parent, name, AtFlags::REMOVEDIR);
-    })
-}
-
-#[cfg(unix)]
-pub fn stage(parent: &Path, prefix: &str) -> Result<StagedDir, String> {
-    let parent = std::path::absolute(parent).map_err(io_error)?;
-    let parent_fd =
-        openat(CWD, &parent, DIR_FLAGS, Mode::empty()).map_err(|error| io_error(error.into()))?;
-    let stat = fstat(&parent_fd).map_err(|error| io_error(error.into()))?;
-    let uid = rustix::process::geteuid().as_raw();
-    // Trust owner-controlled parents, including root-owned sticky temporary directories.
-    if stat.st_uid != uid && stat.st_uid != 0
-        || stat.st_mode & 0o002 != 0 && stat.st_mode & 0o1000 == 0
-    {
-        return Err(value_error("Staging requires a protected parent directory"));
-    }
-    let temporary = tempfile::Builder::new()
-        .prefix(prefix)
-        .rand_bytes(6)
-        .disable_cleanup(true)
-        .make_in(&parent, |path| {
-            let name = path
-                .file_name()
-                .filter(|_| path.parent() == Some(parent.as_path()))
-                .ok_or(std::io::ErrorKind::InvalidInput)?;
-            Ok(create_staging(&parent_fd, name, || {
-                openat(&parent_fd, name, DIR_FLAGS, Mode::empty())
-            })?)
-        })
-        .map_err(io_error)?;
-    let (original, path) = temporary.keep().map_err(|error| io_error(error.error))?;
-    Ok(StagedDir {
-        path,
-        original: Some((parent_fd, original)),
-    })
-}
-
-#[cfg(not(unix))]
-pub fn stage(parent: &Path, prefix: &str) -> Result<StagedDir, String> {
-    let path = tempfile::Builder::new()
-        .prefix(prefix)
-        .rand_bytes(6)
-        .tempdir_in(parent)
-        .map_err(io_error)?
-        .keep();
-    let original = Handle::from_path(&path).map_err(io_error)?;
-    Ok(StagedDir {
-        path,
-        original: Some(original),
-    })
-}
-
 pub fn read_record(root: &Path, relative: &str) -> Result<Value, String> {
     read_json(&local_path(root, relative)?, MAX_JSON)
 }
 
-pub(super) fn matched<'a>(value: &'a Value, pattern: &str, at: &str) -> Result<&'a str, String> {
-    let regex = Regex::new(pattern).map_err(value_error)?;
+pub(super) fn matched<'a>(
+    value: &'a Value,
+    regex: &LazyLock<Result<Regex, regex::Error>>,
+    at: &str,
+) -> Result<&'a str, String> {
+    let regex = regex.as_ref().map_err(value_error)?;
     value
         .as_str()
         .filter(|s| regex.is_match(s))
@@ -286,7 +138,9 @@ pub fn load(work: &Path) -> Result<Workspace, String> {
     let (mut documents, mut sheets) = (Documents::new(), Sheets::new());
     let (mut source_bytes, mut expanded, mut cues) = (0, 0, 0);
     for source in sources {
-        let key = matched(&source["id"], r"\As[0-9]{4}\z", "source.id")?;
+        static SOURCE_ID: LazyLock<Result<Regex, regex::Error>> =
+            LazyLock::new(|| Regex::new(r"\As[0-9]{4}\z"));
+        let key = matched(&source["id"], &SOURCE_ID, "source.id")?;
         let kind = string(&source["kind"]);
         if documents.contains_key(key) {
             return Err(value_error("Invalid or duplicate source ID"));
@@ -628,44 +482,27 @@ pub fn build(work: &Path, output_format: Option<&str>) -> Result<Value, String> 
         let parent = destination
             .parent()
             .ok_or_else(|| value_error("Edition has no parent directory"))?;
-        fs::create_dir_all(parent).map_err(io_error)?;
+        create_dir_all_synced(parent).map_err(io_error)?;
         let staging = stage(parent, ".build-")?;
         let edition = staging.path().join("edition");
         let sub = edition.join("Sub");
-        fs::create_dir_all(&sub).map_err(io_error)?;
+        create_dir_all_synced(&sub).map_err(io_error)?;
         for (name, bytes) in files {
             publish_bytes(&sub.join(name), &bytes).map_err(io_error)?;
         }
         write_json(&edition.join("manifest.json"), &manifest)?;
         write_json(&edition.join("glossary.json"), &glossary)?;
         rename_noreplace(&edition, &destination).map_err(io_error)?;
+        sync_directory_path(parent).map_err(|e| {
+            io_error(std::io::Error::new(
+                e.kind(),
+                format!("Publication committed; directory synchronization failed: {e}"),
+            ))
+        })?;
     }
     let mut result = json!({"build": display_path(&destination)?});
     if let (Some(result), Value::Object(manifest)) = (result.as_object_mut(), manifest) {
         result.extend(manifest);
     }
     Ok(result)
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_staging_open_removes_the_empty_directory_and_preserves_the_error()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let root = tempfile::tempdir()?;
-        let parent = openat(CWD, root.path(), DIR_FLAGS, Mode::empty())?;
-        let name = std::ffi::OsStr::new("staging");
-        let result = create_staging(&parent, name, || {
-            assert!(root.path().join(name).is_dir());
-            Err(Errno::ACCESS)
-        });
-        assert!(matches!(result, Err(Errno::ACCESS)));
-        assert!(matches!(
-            statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW),
-            Err(Errno::NOENT)
-        ));
-        Ok(())
-    }
 }

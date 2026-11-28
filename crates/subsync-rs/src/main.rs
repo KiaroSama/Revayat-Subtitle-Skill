@@ -9,11 +9,12 @@ use std::{
     time::Duration,
 };
 use subsync_rs::{
-    SyncConfig, SyncError, audio::DEFAULT_FFMPEG_TIMEOUT, sync_file_to_video_with_timeout,
-    sync_file_to_wav_with_report,
+    SyncConfig, SyncDiagnostics, SyncError, audio::DEFAULT_FFMPEG_TIMEOUT,
+    sync_file_to_video_with_diagnostics, sync_file_to_wav_with_diagnostics, validate_audio_stream,
+    write_new_file,
 };
 
-const USAGE: &str = "Usage: subsync (--video PATH | --wav PATH) --in PATH --out PATH\n       [--ffmpeg PATH] [--ffmpeg-timeout 300] [--max-offset-sec 60]\n       [--max-split-offset-ms 15000] [--split-penalty 7.0] [--snap-ms 350] [--lead-in-ms 50] [--end-adjust-ms 600]\n       [--no-fps-search] [--json-report PATH]";
+const USAGE: &str = "Usage: subsync (--video PATH | --wav PATH) --in PATH --out PATH\n       [--ffmpeg PATH] [--ffmpeg-timeout 300] [--max-offset-sec 60]\n       [--max-split-offset-ms 15000] [--split-penalty 7.0] [--snap-ms 350] [--lead-in-ms 50] [--end-adjust-ms 600]\n       [--no-fps-search] [--json-report PATH] [--audio-stream SELECTOR] [--diagnostics PATH]";
 
 fn invalid(message: impl Into<String>) -> SyncError {
     SyncError::Config(message.into())
@@ -36,19 +37,24 @@ fn write_version(flag: &std::ffi::OsStr, mut output: impl Write) -> Result<bool,
 }
 
 fn run() -> Result<(), SyncError> {
-    let mut args = env::args_os().skip(1).peekable();
-    if let Some(flag) = args.peek()
-        && write_version(flag, io::stdout().lock())?
+    parse_args(env::args_os().skip(1))
+}
+
+fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
+    let mut args = args.collect::<Vec<_>>();
+    if let Some(flag) = args
+        .iter()
+        .find(|flag| *flag == "--version" || *flag == "-V")
     {
+        write_version(flag, io::stdout().lock())?;
         return Ok(());
     }
-    if args
-        .peek()
-        .is_some_and(|arg| arg == "--help" || arg == "-h")
-    {
-        writeln!(io::stdout().lock(), "{USAGE}").map_err(|e| SyncError::io("Write help", e))?;
-        return Ok(());
+    if args.iter().any(|flag| flag == "--help" || flag == "-h") {
+        return writeln!(io::stdout().lock(), "{USAGE}")
+            .map_err(|e| SyncError::io("Write help", e));
     }
+    let mut args = args.drain(..);
+    let mut diagnostics_path = None;
     let mut config = SyncConfig::default();
     let (mut video, mut wav, mut input, mut output, mut json_report) =
         (None, None, None, None, None);
@@ -58,16 +64,49 @@ fn run() -> Result<(), SyncError> {
         let flag = flag
             .to_str()
             .ok_or_else(|| invalid("option names must be UTF-8"))?;
-        if flag == "--no-fps-search" {
+        let (flag, inline) = flag
+            .split_once('=')
+            .map_or((flag, None), |(key, val)| (key, Some(val)));
+        if flag == "--no-fps-search" && inline.is_none() {
             config.fps_search = false;
             continue;
         }
         let mut value = || {
-            args.next()
-                .filter(|arg| !arg.to_string_lossy().starts_with("--"))
+            inline
+                .map(OsString::from)
+                .or_else(|| {
+                    args.next().filter(|arg| {
+                        !matches!(
+                            arg.to_str(),
+                            Some(
+                                "--video"
+                                    | "--wav"
+                                    | "--in"
+                                    | "--out"
+                                    | "--json-report"
+                                    | "--ffmpeg"
+                                    | "--ffmpeg-timeout"
+                                    | "--audio-stream"
+                                    | "--diagnostics"
+                                    | "--max-offset-sec"
+                                    | "--max-split-offset-ms"
+                                    | "--split-penalty"
+                                    | "--snap-ms"
+                                    | "--lead-in-ms"
+                                    | "--end-adjust-ms"
+                                    | "--no-fps-search"
+                            )
+                        )
+                    })
+                })
+                .filter(|arg| !arg.is_empty())
                 .ok_or_else(|| invalid(format!("{flag} requires a value")))
         };
         match flag {
+            "--diagnostics" => diagnostics_path = Some(PathBuf::from(value()?)),
+            "--audio-stream" => {
+                config.audio_stream = validate_audio_stream(&value()?.to_string_lossy())?
+            }
             "--video" => video = Some(PathBuf::from(value()?)),
             "--wav" => wav = Some(PathBuf::from(value()?)),
             "--in" => input = Some(PathBuf::from(value()?)),
@@ -133,8 +172,21 @@ fn run() -> Result<(), SyncError> {
         }
         parent(path)?;
     }
+    if let Some(path) = &diagnostics_path {
+        if path == &output
+            || json_report.as_ref() == Some(path)
+            || path
+                .try_exists()
+                .map_err(|e| SyncError::io("Check diagnostics path", e))?
+        {
+            return Err(invalid(
+                "--diagnostics must name a new file distinct from other outputs",
+            ));
+        }
+    }
+    let mut diagnostics = SyncDiagnostics::default();
     let report = match (video, wav) {
-        (Some(video), None) => sync_file_to_video_with_timeout(
+        (Some(video), None) => sync_file_to_video_with_diagnostics(
             &video,
             &input,
             &output,
@@ -142,18 +194,48 @@ fn run() -> Result<(), SyncError> {
             &config,
             json_report.as_deref(),
             ffmpeg_timeout,
+            diagnostics_path.as_ref().map(|_| &mut diagnostics),
         )?,
-        (None, Some(wav)) => {
-            sync_file_to_wav_with_report(&wav, &input, &output, &config, json_report.as_deref())?
-        }
+        (None, Some(wav)) => sync_file_to_wav_with_diagnostics(
+            &wav,
+            &input,
+            &output,
+            &config,
+            json_report.as_deref(),
+            diagnostics_path.as_ref().map(|_| &mut diagnostics),
+        )?,
         _ => return Err(invalid("choose exactly one of --video or --wav")),
     };
+    if let Some(path) = diagnostics_path {
+        let bytes = serde_json::to_vec_pretty(&diagnostics).map_err(SyncError::Json)?;
+        write_new_file(&path, &bytes)?;
+    }
     let mut json = serde_json::to_vec_pretty(&report).map_err(SyncError::Json)?;
     json.push(b'\n');
     io::stdout()
         .lock()
         .write_all(&json)
         .map_err(|e| SyncError::io("Write JSON report", e))
+}
+
+fn safe_error(message: &str) -> String {
+    let mut safe = String::new();
+    for (index, word) in message.split_whitespace().enumerate() {
+        if index != 0 {
+            safe.push(' ');
+        }
+        if let Some((scheme, rest)) = word.split_once("://") {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            if let Some((credentials, _)) = authority.rsplit_once('@') {
+                safe.push_str(scheme);
+                safe.push_str("://[redacted]@");
+                safe.push_str(&rest[credentials.len() + 1..]);
+                continue;
+            }
+        }
+        safe.push_str(word);
+    }
+    safe.chars().take(1024).collect()
 }
 
 fn main() -> ExitCode {
@@ -164,7 +246,11 @@ fn main() -> ExitCode {
         Ok(()) if subsync_rs::check_cancelled().is_err() => ExitCode::from(130),
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "subsync: {error}");
+            let _ = writeln!(
+                io::stderr().lock(),
+                "subsync: {}",
+                safe_error(&error.to_string())
+            );
             if subsync_rs::check_cancelled().is_err() {
                 ExitCode::from(130)
             } else {
@@ -183,7 +269,10 @@ mod tests {
         for flag in ["--version", "-V"] {
             let mut output = Vec::new();
             assert!(write_version(flag.as_ref(), &mut output)?);
-            assert_eq!(output, b"subsync 3.0.5\n");
+            assert_eq!(
+                output,
+                concat!("subsync ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+            );
         }
         let mut output = Vec::new();
         assert!(!write_version("-v".as_ref(), &mut output)?);

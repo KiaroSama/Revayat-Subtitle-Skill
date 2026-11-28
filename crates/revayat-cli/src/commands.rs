@@ -4,7 +4,7 @@ mod voice;
 
 use crate::{
     cli::{Command, ConvertArgs, PrepareArgs},
-    install, sync_bridge,
+    install, sync_batch, sync_bridge,
 };
 use anyhow::{Result, anyhow, ensure};
 use revayat_core::{
@@ -40,6 +40,7 @@ pub fn execute(command: Command) -> Result<i32> {
         } => return write_ready(convert(options, translator_mode)?),
         Command::TranslatorAss(options) => return write_ready(convert(options, true)?),
         Command::Sync(args) => return sync_bridge::run_sync(args).map(|()| 0),
+        Command::SyncBatch(args) => return sync_batch::run(args),
         Command::Render {
             build,
             episode,

@@ -2,10 +2,7 @@
 
 mod support;
 
-use nix::{
-    sys::signal::{Signal, kill, killpg},
-    unistd::Pid,
-};
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use std::{
     fs,
     io::{Read, Seek},
@@ -63,8 +60,10 @@ impl Drop for OwnedChild {
     fn drop(&mut self) {
         self.observe();
         for (pid, command) in &self.observed {
-            if fs::read(format!("/proc/{pid}/cmdline")).ok().as_ref() == Some(command) {
-                let _ = killpg(Pid::from_raw(*pid), Signal::SIGKILL);
+            if fs::read(format!("/proc/{pid}/cmdline")).ok().as_ref() == Some(command)
+                && let Some(group) = Pid::from_raw(*pid)
+            {
+                let _ = kill_process_group(group, Signal::KILL);
             }
         }
         let _ = self.child.kill();
@@ -84,7 +83,7 @@ fn interrupt_and_termination_clean_up_real_ffmpeg_before_exiting_130() {
     let positive = Fixture::new();
     positive.write_subtitle("\n");
     assert_eq!(report(run(positive.command()))["cues_total"], 4);
-    for signal in [Signal::SIGINT, Signal::SIGTERM] {
+    for signal in [Signal::INT, Signal::TERM] {
         let fixture = Fixture::new();
         fixture.write_subtitle("\n");
         let fifo = fixture.directory.path().join("blocked authored media.mkv");
@@ -114,7 +113,8 @@ fn interrupt_and_termination_clean_up_real_ffmpeg_before_exiting_130() {
             assert!(Instant::now() < deadline, "No FFmpeg process observed");
             thread::sleep(Duration::from_millis(10));
         }
-        kill(Pid::from_raw(owner.child.id() as i32), signal).unwrap();
+        let pid = Pid::from_raw(i32::try_from(owner.child.id()).unwrap()).unwrap();
+        kill_process(pid, signal).unwrap();
         let deadline = Instant::now() + Duration::from_secs(7);
         let status = loop {
             if let Some(status) = owner.child.try_wait().unwrap() {

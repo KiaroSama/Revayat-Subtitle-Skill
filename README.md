@@ -7,7 +7,7 @@
 [![Latest published release](https://img.shields.io/github/v/release/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ea580c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases)
 [![Latest Git tag](https://img.shields.io/github/v/tag/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&label=Tag&color=c2410c)](#releases-and-tags)
 [![Rust workspace tests](https://img.shields.io/badge/Tests-Rust%20Workspace-0d9488?style=flat-square)](#verification)
-[![Pinned Rust version](https://img.shields.io/badge/Rust-1.100.0-8b5cf6?style=flat-square)](rust-toolchain.toml)
+[![Pinned Rust version](https://img.shields.io/badge/Rust-1.100.1-8b5cf6?style=flat-square)](rust-toolchain.toml)
 [![64-bit Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(64--bit)-0891b2?style=flat-square)](docs/platforms.md#supported-platforms)
 [![Install with the Rust CLI](https://img.shields.io/badge/Install-Rust%20CLI-4f46e5?style=flat-square)](#install)
 [![English and Persian documentation](https://img.shields.io/badge/Docs-English%20%7C%20Persian-0284c7?style=flat-square)](#documentation)
@@ -24,7 +24,7 @@
 
 Revayat Subtitle is a skill for translating and reviewing subtitles, with tools to convert ASS and SRT, check rendered frames, and align cues to dialogue audio. Persian is the default translation language. The final ZIP contains the reviewed episode subtitles; the series glossary is delivered separately.
 
-Version `3.0.5` ships two standalone binaries written entirely in Rust: `revayat-subtitle` and `subsync`. The project uses Rust `1.100.0`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
+Version `3.1.0` ships two standalone binaries written entirely in Rust: `revayat-subtitle` and `subsync`. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
 
 ## Install
 
@@ -34,7 +34,7 @@ The binaries run directly. To install the agent skill, get a repository checkout
 
 ### Build from source
 
-From the repository root, with Rust `1.100.0` and the native target's linker available, build both binaries and copy Cargo's outputs into the project's `bin/` directory.
+From the repository root, with Rust `1.100.1` and the native target's linker available, build both binaries and copy Cargo's outputs into the project's `bin/` directory. macOS source builds support atomic publication, but macOS is outside CI and signed releases.
 
 Windows (PowerShell 7), producing `bin/revayat-subtitle.exe` and `bin/subsync.exe`:
 
@@ -76,7 +76,7 @@ For visual rendering and audio extraction, put `ffmpeg` and `ffprobe` on `PATH`.
 
 `revayat-subtitle sync` and `subsync` align each dialogue cue individually with the spoken audio. Back-to-back dialogue stays together, and eligible cues start 50 ms before speech by default (`--lead-in-ms 50`). End refinement defaults to `--end-adjust-ms 600` and targets about 250 ms after speech, with about 900 ms for reading when the gap allows. Video sync automatically selects the Front Center (`FC`) dialogue channel on 5.1/7.1 tracks and falls back to a mono downmix when needed.
 
-Use the [imported FFmpeg Skill guidance](skills/revayat-subtitle/ffmpeg/SKILL.md), adapted from `ffmpeg-skill` v4.7.1, to identify the matching release and dialogue track. If a video has several audio tracks, extract the selected track as 16 kHz mono PCM WAV and pass it with `--wav`. Keep the original subtitle and check results in playback near the beginning, middle, end, and any reported split.
+Use the [FFmpeg guide](skills/revayat-subtitle/ffmpeg/SKILL.md), adapted from `ffmpeg-skill` v4.7.1, to identify the matching release and dialogue track. Use `--audio-stream a:1` to select the second track, or pass a pre-extracted 16 kHz mono PCM WAV with `--wav`. Keep the original subtitle and check playback near the beginning, middle, end, and any reported split.
 
 ```text
 revayat-subtitle sync --video "Episode 01.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json"
@@ -95,6 +95,8 @@ revayat-subtitle translator-ass "base.ass" --donor "donor.srt" --source-comments
 Translator Mode keeps the primary release's overlap groups, fills uncovered timing slots from a donor release, and can store source text as non-display comments. For SRT delivery, choose `--output-format srt` at import so review and build use the same format. See [format and typography details](skills/revayat-subtitle/references/subtitle-formats.md) and the [font notice](skills/revayat-subtitle/assets/fonts/NOTICE.txt).
 
 ## Translation workflow
+
+The [nine-step skill checklist](skills/revayat-subtitle/SKILL.md) covers intake and guides these six editorial stages through rendering and packaging.
 
 The coordinator prepares a workspace from ASS, SRT, a folder, or a ZIP, checks the episode map, and locks the glossary before handing off the work. Original source files and cue IDs stay intact.
 
@@ -132,7 +134,7 @@ An unrun stage stays pending. If an edit changes the build, rerender it and rene
 
 ## Command reference
 
-`revayat-subtitle` has 16 subcommands. Run `revayat-subtitle <subcommand> --help` for its options. Both `revayat-subtitle` and `subsync` accept `--help` and `--version`.
+Run `revayat-subtitle <subcommand> --help` for command options. Both `revayat-subtitle` and `subsync` accept `--help` and `--version`.
 
 | Subcommand | Use |
 | --- | --- |
@@ -142,6 +144,7 @@ An unrun stage stays pending. If an edit changes the build, rerender it and rene
 | `convert` | Convert SRT or ASS to Persian-ready ASS. |
 | `translator-ass` | Run `convert --translator-mode` to make an ASS worksheet with donor slots. |
 | `sync` | Align ASS or SRT to matching video or WAV audio. |
+| `sync-batch` | Align matching subtitle and video files in a season. |
 | `render` | Render visual samples with FFmpeg and validate the PNGs. |
 | `qa` | Run read-only delivery checks against a reviewed build. |
 | `package` | Write a delivery ZIP without replacing an existing file. |

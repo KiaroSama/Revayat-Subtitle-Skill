@@ -2,12 +2,16 @@
 
 pub mod align;
 pub mod audio;
+pub mod diagnostics;
 mod error;
 pub mod formats;
 mod input;
 mod publication;
 pub mod vad;
 
+pub use align::validate_reported_timing;
+pub use audio::validate_audio_stream;
+pub use diagnostics::SyncDiagnostics;
 pub use error::SyncError;
 pub use formats::{SubtitleCue, SubtitleDocument, SubtitleFormat};
 pub use input::{MAX_SUBTITLE_BYTES, open_bounded_regular_file};
@@ -27,6 +31,11 @@ pub fn request_cancel() {
     CANCEL_REQUESTED.store(true, Ordering::Relaxed);
 }
 
+/// Clear a prior cancellation request before starting a new operation.
+pub fn reset_cancel() {
+    CANCEL_REQUESTED.store(false, Ordering::Relaxed);
+}
+
 /// Stop before additional work or publication after the CLI requests cancellation.
 pub fn check_cancelled() -> Result<(), SyncError> {
     if CANCEL_REQUESTED.load(Ordering::Relaxed) {
@@ -36,8 +45,9 @@ pub fn check_cancelled() -> Result<(), SyncError> {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct SyncConfig {
+    pub audio_stream: String,
     pub max_offset_ms: i64,
     pub max_split_offset_ms: i64,
     pub split_penalty: f64,
@@ -50,6 +60,7 @@ pub struct SyncConfig {
 impl Default for SyncConfig {
     fn default() -> Self {
         Self {
+            audio_stream: "a:0".to_owned(),
             max_offset_ms: 60_000,
             max_split_offset_ms: 15_000,
             split_penalty: 7.0,
@@ -63,6 +74,7 @@ impl Default for SyncConfig {
 
 impl SyncConfig {
     pub fn validate(&self) -> Result<(), SyncError> {
+        validate_audio_stream(&self.audio_stream)?;
         if !(0..=600_000).contains(&self.max_offset_ms)
             || !(0..=60_000).contains(&self.max_split_offset_ms)
         {
@@ -122,10 +134,19 @@ pub fn sync_subtitles_with_vad(
     vad: &VadResult,
     config: &SyncConfig,
 ) -> Result<SyncReport, SyncError> {
+    sync_subtitles_with_vad_diagnostics(doc, vad, config, None)
+}
+
+pub fn sync_subtitles_with_vad_diagnostics(
+    doc: &mut SubtitleDocument,
+    vad: &VadResult,
+    config: &SyncConfig,
+    diagnostics: Option<&mut SyncDiagnostics>,
+) -> Result<SyncReport, SyncError> {
     check_cancelled()?;
     config.validate()?;
     validate_vad(vad)?;
-    let alignment = align::align(&doc.cues, doc.format, vad, config)?;
+    let alignment = align::align(&doc.cues, doc.format, vad, config, diagnostics)?;
     check_cancelled()?;
     let mut deltas: Vec<_> = doc
         .cues
@@ -250,12 +271,46 @@ pub fn sync_file_to_video_with_timeout(
     json_report: Option<&Path>,
     timeout: Duration,
 ) -> Result<SyncReport, SyncError> {
-    let (bytes, mut report) = prepare_file(input, output, config, || {
-        Ok((
-            audio::VIDEO_SAMPLE_RATE,
-            audio::extract_pcm_via_ffmpeg_with_timeout(video, ffmpeg_bin, timeout)?,
-        ))
-    })?;
+    sync_file_to_video_with_diagnostics(
+        video,
+        input,
+        output,
+        ffmpeg_bin,
+        config,
+        json_report,
+        timeout,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sync_file_to_video_with_diagnostics(
+    video: &Path,
+    input: &Path,
+    output: &Path,
+    ffmpeg_bin: &str,
+    config: &SyncConfig,
+    json_report: Option<&Path>,
+    timeout: Duration,
+    mut diagnostics: Option<&mut SyncDiagnostics>,
+) -> Result<SyncReport, SyncError> {
+    let mut trace = None;
+    let (bytes, mut report) =
+        prepare_file(input, output, config, diagnostics.as_deref_mut(), || {
+            Ok((
+                audio::VIDEO_SAMPLE_RATE,
+                audio::extract_with_trace(
+                    video,
+                    ffmpeg_bin,
+                    timeout,
+                    &config.audio_stream,
+                    &mut trace,
+                )?,
+            ))
+        })?;
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.audio_probe = trace;
+    }
     report.video_path = Some(video.to_string_lossy().into_owned());
     publish_result(output, &bytes, &report, json_report)?;
     Ok(report)
@@ -278,7 +333,21 @@ pub fn sync_file_to_wav_with_report(
     config: &SyncConfig,
     json_report: Option<&Path>,
 ) -> Result<SyncReport, SyncError> {
-    let (bytes, mut report) = prepare_file(input, output, config, || audio::read_wav_pcm16(wav))?;
+    sync_file_to_wav_with_diagnostics(wav, input, output, config, json_report, None)
+}
+
+/// Synchronize from WAV and optionally record alignment decisions.
+pub fn sync_file_to_wav_with_diagnostics(
+    wav: &Path,
+    input: &Path,
+    output: &Path,
+    config: &SyncConfig,
+    json_report: Option<&Path>,
+    diagnostics: Option<&mut SyncDiagnostics>,
+) -> Result<SyncReport, SyncError> {
+    let (bytes, mut report) = prepare_file(input, output, config, diagnostics, || {
+        audio::read_wav_pcm16(wav)
+    })?;
     report.wav_path = Some(wav.to_string_lossy().into_owned());
     publish_result(output, &bytes, &report, json_report)?;
     Ok(report)
@@ -288,6 +357,7 @@ fn prepare_file(
     input: &Path,
     output: &Path,
     config: &SyncConfig,
+    diagnostics: Option<&mut SyncDiagnostics>,
     load_audio: impl FnOnce() -> Result<(u32, Vec<i16>), SyncError>,
 ) -> Result<(Vec<u8>, SyncReport), SyncError> {
     check_cancelled()?;
@@ -319,7 +389,7 @@ fn prepare_file(
     }
     let (rate, pcm) = load_audio()?;
     let vad = extract_speech_activity_cancellable(&pcm, rate, FRAME_MS)?;
-    let mut report = sync_subtitles_with_vad(&mut doc, &vad, config)?;
+    let mut report = sync_subtitles_with_vad_diagnostics(&mut doc, &vad, config, diagnostics)?;
     let bytes = doc.serialize()?.into_bytes();
     report.subtitle_in = Some(input.to_string_lossy().into_owned());
     report.subtitle_out = Some(output.to_string_lossy().into_owned());
@@ -347,4 +417,30 @@ fn publish_result(
         .transpose()?;
     // Both payloads are complete before either final name becomes visible.
     publication::publish_pair(subtitle, receipt)
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    #[test]
+    fn reset_cancel_isolated() {
+        const CHILD: &str = "SUBSYNC_RESET_CANCEL_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            assert!(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "cancel_tests::reset_cancel_isolated"])
+                    .env(CHILD, "1")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            return;
+        }
+        super::request_cancel();
+        assert!(matches!(
+            super::check_cancelled(),
+            Err(super::SyncError::Cancelled)
+        ));
+        super::reset_cancel();
+        assert!(super::check_cancelled().is_ok());
+    }
 }

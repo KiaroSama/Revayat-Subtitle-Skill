@@ -197,8 +197,9 @@ revayat-subtitle package --build "BUILD" --out "out/Sub.zip"
 
 The ZIP must not already exist. It contains only `Sub/SxxEyy.ass` or `.srt`, and
 OVA equivalents. Logs, source candidates, review JSON and glossary stay outside it.
-Attach `BUILD/glossary.json` separately for continuity. `sync_verified: false` is
-intentional: generated frames alone do not establish audiovisual synchronization.
+Attach `BUILD/glossary.json` separately for continuity. `sync_verified: true`
+means every episode has a matching [sync receipt](audio-sync.md#attach-sync-evidence-to-an-edition).
+Generated frames and sync receipts do not replace playback review.
 
 Run `revayat-subtitle qa --build "BUILD"` for the same checks without creating a ZIP.
 Every agent must also keep its own activity log beside the translated files,

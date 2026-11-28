@@ -6,6 +6,7 @@ pub mod contract;
 pub mod contract_json;
 pub mod import;
 pub mod review;
+mod staging;
 #[cfg(test)]
 mod tests;
 pub mod workspace;

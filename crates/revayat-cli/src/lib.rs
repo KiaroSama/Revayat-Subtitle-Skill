@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod commands;
 pub mod install;
+mod sync_batch;
 pub mod sync_bridge;
 
 use clap::Parser;
@@ -43,19 +44,29 @@ pub fn run_from(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> 
         Err(error) => return print_error(&error),
     };
     log.record(LogLevel::Info, &format!("Command={}", args.command.name()));
+    let started = std::time::Instant::now();
     let mut status = match commands::execute(args.command) {
         Ok(status) => status,
         Err(error) => {
             let message = bounded_error(&error.to_string());
-            let status = print_error(&message);
-            log.record(LogLevel::Error, &format!("Command failed: {message}"));
-            status
+            if log.path().is_some() {
+                log.record_file_only(LogLevel::Error, &format!("Command failed: {message}"));
+            }
+            print_error(&message)
         }
     };
     if revayat_core::process_control::cancel_requested() {
         status = 130;
     }
-    log.finish(status);
+    if status <= 1 {
+        log.finish(status);
+    } else if log.path().is_some() {
+        let elapsed = started.elapsed().as_secs_f64();
+        log.record_file_only(
+            LogLevel::Error,
+            &format!("Finished exit_code={status} elapsed_seconds={elapsed:.3}"),
+        );
+    }
     status
 }
 
@@ -67,7 +78,9 @@ fn print_error(error: &str) -> i32 {
 fn bounded_error(error: &str) -> String {
     // Redact before truncating so a cut credential cannot escape its matched value.
     let redacted = redact(error);
-    let mut chars = redacted.chars();
+    let mut chars = redacted
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch });
     let mut message: String = chars.by_ref().take(2048).collect();
     if chars.next().is_some() {
         message.push_str(" [truncated]");

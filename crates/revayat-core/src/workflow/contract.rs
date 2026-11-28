@@ -2,13 +2,51 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub fn python_type(value: &Value) -> &str {
-    match value {
+    legacy_python_type(value, false).unwrap_or_else(|| {
+        value
+            .get("$object")
+            .and_then(Value::as_str)
+            .unwrap_or("dict")
+    })
+}
+
+pub(crate) fn lookup_python_type(value: &Value) -> &str {
+    legacy_python_type(value, false).unwrap_or("dict")
+}
+
+pub(crate) fn lint_python_type(value: &Value) -> &str {
+    if value
+        .as_object()
+        .is_some_and(|map| map.len() == 1 && map.contains_key("$float"))
+    {
+        "dict"
+    } else {
+        lookup_python_type(value)
+    }
+}
+
+pub(crate) fn markup_python_type(value: &Value) -> &str {
+    legacy_python_type(value, true).unwrap_or("dict")
+}
+
+fn legacy_python_type(value: &Value, multi_key_markers: bool) -> Option<&'static str> {
+    Some(match value {
         Value::Null => "NoneType",
         Value::Bool(_) => "bool",
         Value::Number(n) if n.is_f64() => "float",
         Value::Number(_) => "int",
         Value::String(_) => "str",
         Value::Array(_) => "list",
+        Value::Object(map) if multi_key_markers => [
+            ("$int", "int"),
+            ("$num", "float"),
+            ("$set", "set"),
+            ("$tuple", "tuple"),
+            ("$bytes", "bytes"),
+        ]
+        .into_iter()
+        .find(|(key, _)| map.contains_key(*key))
+        .map_or("dict", |(_, kind)| kind),
         Value::Object(m) if m.len() == 1 => match m.keys().next().map(String::as_str) {
             Some("$tuple") => "tuple",
             Some("$set") => "set",
@@ -17,11 +55,9 @@ pub fn python_type(value: &Value) -> &str {
             Some("$bytes") => "bytes",
             _ => "dict",
         },
-        Value::Object(_) if value.get("attrs").is_some() => {
-            value["$object"].as_str().unwrap_or("dict")
-        }
+        Value::Object(_) if value.get("attrs").is_some() => return None,
         Value::Object(_) => "dict",
-    }
+    })
 }
 
 pub fn attribute_error(value: &Value, attr: &str) -> String {

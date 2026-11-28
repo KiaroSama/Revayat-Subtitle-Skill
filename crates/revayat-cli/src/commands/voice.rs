@@ -7,13 +7,17 @@ use revayat_core::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
 };
 
 fn read_text(path: &Path) -> Result<String> {
-    let bytes = if path == Path::new("-") {
+    if path != Path::new("-") {
+        return Ok(read_text_file(path)?.0);
+    }
+    let bytes = {
         let mut bytes = Vec::new();
         io::stdin()
             .lock()
@@ -24,10 +28,25 @@ fn read_text(path: &Path) -> Result<String> {
             "Stdin exceeds the supported byte limit"
         );
         bytes
-    } else {
-        files::read_limited(path, TEXT_LIMIT).map_err(core_error)?
     };
     Ok(String::from_utf8(bytes)?)
+}
+
+fn read_text_file(path: &Path) -> Result<(String, fs::Metadata)> {
+    let metadata = fs::symlink_metadata(path)?;
+    ensure!(
+        !files::is_link_reparse(&metadata, path)?,
+        "Text input must not be a link or reparse point: {}",
+        path.display()
+    );
+    ensure!(
+        !metadata.is_dir(),
+        "Text input is a directory: {}",
+        path.display()
+    );
+    let (bytes, metadata) =
+        files::read_limited_with_metadata(path, TEXT_LIMIT).map_err(core_error)?;
+    Ok((String::from_utf8(bytes)?, metadata))
 }
 
 fn replace_text(path: &Path, text: &str, permissions: fs::Permissions) -> Result<()> {
@@ -58,42 +77,29 @@ pub(super) fn lint(args: LintArgs) -> Result<i32> {
         inputs.iter().filter(|path| *path == &stdin).count() <= 1,
         "Stdin can be read only once"
     );
+    ensure!(
+        !(args.fix && !args.in_place && inputs.len() > 1),
+        "lint --fix with multiple files requires --in-place"
+    );
     let mut reports = Vec::new();
     let mut has_findings = false;
     for path in inputs {
-        let permissions = if args.in_place {
-            let metadata = fs::symlink_metadata(path)?;
-            ensure!(
-                metadata.is_file() && !files::linked(&metadata),
-                "--in-place requires a regular file, not a link"
-            );
-            Some(metadata.permissions())
+        let (text, permissions) = if path == &stdin {
+            (read_text(path)?, None)
         } else {
-            None
+            let (text, metadata) = read_text_file(path)?;
+            (text, args.in_place.then(|| metadata.permissions()))
         };
-        let text = read_text(path)?;
-        let normalized =
-            persian_lint::normalize(json!(text), args.digits.clone()).map_err(core_error)?;
-        let normalized = &normalized["$tuple"];
-        let fixed = normalized[0]
-            .as_str()
-            .ok_or_else(|| anyhow!("Linter returned an invalid normalization result"))?;
-        let stats = &normalized[1];
-        let total = stats
-            .as_object()
-            .into_iter()
-            .flat_map(|rules| rules.values())
-            .filter_map(Value::as_u64)
-            .sum::<u64>();
+        let normalized = persian_lint::normalize_str(&text, &args.digits).map_err(core_error)?;
+        let fixed = &normalized.text;
+        let stats = &normalized.stats;
+        let total = stats.values().sum::<usize>();
         let suggestions =
-            persian_lint::suggestions(json!(if args.fix { fixed } else { &text }), args.style)
+            persian_lint::suggestions_str(if args.fix { fixed } else { &text }, args.style)
                 .map_err(core_error)?;
-        let suggestions = suggestions
-            .as_array()
-            .ok_or_else(|| anyhow!("Linter returned invalid suggestions"))?;
         if args.fix {
             if let Some(permissions) = permissions {
-                if fixed != text {
+                if *fixed != text {
                     replace_text(path, fixed, permissions)?;
                 }
                 let _ = writeln!(
@@ -127,7 +133,7 @@ pub(super) fn lint(args: LintArgs) -> Result<i32> {
             if inputs.len() > 1 {
                 writeln!(stdout, "{}:", redact(&path.to_string_lossy()))?;
             }
-            lint_report(&mut stdout, stats, total, &changes, suggestions)?;
+            lint_report(&mut stdout, stats, total, &changes, &suggestions)?;
         }
     }
     if args.json {
@@ -147,8 +153,8 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a str {
 
 fn lint_report(
     out: &mut impl Write,
-    stats: &Value,
-    total: u64,
+    stats: &BTreeMap<String, usize>,
+    total: usize,
     changes: &Value,
     suggestions: &[Value],
 ) -> io::Result<()> {
@@ -161,14 +167,10 @@ fn lint_report(
         "persian_lint: {total} auto-fixable change(s) across {} line(s)\n",
         changes.len()
     )?;
-    let mut rules: Vec<_> = stats
-        .as_object()
-        .into_iter()
-        .flat_map(|stats| stats.iter())
-        .collect();
-    rules.sort_by_key(|(_, n)| std::cmp::Reverse(n.as_u64().unwrap_or(0)));
+    let mut rules: Vec<_> = stats.iter().collect();
+    rules.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
     for (rule, n) in rules {
-        writeln!(out, "  {:>4}  {rule}", n.as_u64().unwrap_or(0))?;
+        writeln!(out, "  {n:>4}  {rule}")?;
     }
     for change in changes.iter().take(40) {
         writeln!(
@@ -229,48 +231,50 @@ fn bundled_data() -> Option<PathBuf> {
         })
 }
 
-fn lookup_dir(text: &str, reverse: bool, path: &Path) -> Result<Value> {
-    let path = path.canonicalize()?;
-    ensure!(path.is_dir(), "--data-dir requires a directory");
-    let find = if reverse {
-        terminology::find_fa
-    } else {
-        terminology::find_en
-    };
+fn lookup_dir(text: &str, reverse: bool, directory: Option<&Path>) -> Result<Value> {
+    let directory = directory.map(Path::canonicalize).transpose()?;
+    if let Some(path) = &directory {
+        ensure!(path.is_dir(), "--data-dir requires a directory");
+    }
     let mut result = serde_json::Map::new();
     for (label, filename, _) in BANKS {
-        let path = path.join(filename);
-        let mut records = Vec::new();
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) => {
-                ensure!(
-                    metadata.is_file() && !files::linked(&metadata) && metadata.len() <= TEXT_LIMIT,
-                    "Lookup bank {filename} must be a regular file within the supported byte limit"
-                );
-                let path = path
-                    .to_str()
-                    .ok_or_else(|| anyhow!("Lookup data path is not valid UTF-8"))?;
-                let rows = terminology::load(json!(path)).map_err(core_error)?;
-                let hits = terminology::dedup(find(rows, json!(text)).map_err(core_error)?)
-                    .map_err(core_error)?;
-                for row in hits.as_array().into_iter().flatten() {
-                    let row = &row["$tuple"];
-                    records.push(json!({"en":row[0],"fa":row[1],"note":row[2]}));
+        let path = directory.as_ref().map(|path| path.join(filename));
+        let bank = match path.as_deref() {
+            None => Some(filename),
+            Some(path) => match fs::symlink_metadata(path) {
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+                Ok(metadata) => {
+                    ensure!(
+                        metadata.is_file() && !files::is_link_reparse(&metadata, path)?,
+                        "Lookup bank {filename} must be a regular file, not a link"
+                    );
+                    Some(
+                        path.to_str()
+                            .ok_or_else(|| anyhow!("Lookup data path is not valid UTF-8"))?,
+                    )
                 }
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => (),
-            Err(error) => return Err(error.into()),
-        }
+            },
+        };
+        let records = bank
+            .map(|bank| terminology::lookup_str(text, reverse, bank))
+            .transpose()
+            .map_err(core_error)?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| json!({"en": row.en, "fa": row.fa, "note": row.note}))
+            .collect();
         result.insert(label.into(), Value::Array(records));
     }
     Ok(Value::Object(result))
 }
 
 pub(super) fn lookup(args: LookupArgs) -> Result<i32> {
-    let text = match args.file_or_query {
-        None => read_text(Path::new("-"))?,
-        Some(input) if input == "-" => read_text(Path::new("-"))?,
-        Some(input) => match fs::metadata(&input) {
+    let text = match (args.file, args.file_or_query) {
+        (Some(path), _) => read_text(&path)?,
+        (None, None) => read_text(Path::new("-"))?,
+        (None, Some(input)) if input == "-" => read_text(Path::new("-"))?,
+        (None, Some(input)) => match fs::symlink_metadata(&input) {
             Ok(_) => read_text(Path::new(&input))?,
             Err(error)
                 if matches!(
@@ -283,10 +287,8 @@ pub(super) fn lookup(args: LookupArgs) -> Result<i32> {
             Err(error) => return Err(error.into()),
         },
     };
-    let report = match args.data_dir.or_else(bundled_data) {
-        Some(path) => lookup_dir(&text, args.reverse, &path)?,
-        None => terminology::lookup_text(&text, args.reverse).map_err(core_error)?,
-    };
+    let data_dir = args.data_dir.or_else(bundled_data);
+    let report = lookup_dir(&text, args.reverse, data_dir.as_deref())?;
     if args.json {
         write_json(&report)?;
         return Ok(0);

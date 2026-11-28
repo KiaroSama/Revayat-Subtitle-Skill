@@ -118,17 +118,23 @@ impl OperationalLog {
         if level < self.level {
             return;
         }
-        self.write_line(level, message);
+        self.write_line(level, message, true);
     }
 
-    fn write_line(&mut self, level: LogLevel, message: &str) {
+    pub fn record_file_only(&mut self, level: LogLevel, message: &str) {
+        if level >= self.level {
+            self.write_line(level, message, false);
+        }
+    }
+
+    fn write_line(&mut self, level: LogLevel, message: &str, mirror_errors: bool) {
         let entry = line(&self.component, &level.to_string(), message);
         if let Some((_, file)) = &mut self.file {
             if writeln!(file, "{entry}")
                 .and_then(|()| file.flush())
                 .is_ok()
             {
-                if level >= LogLevel::Error {
+                if mirror_errors && level >= LogLevel::Error {
                     stderr_line(&entry);
                 }
                 return;
@@ -199,10 +205,12 @@ mod tests {
         let path = first.path().ok_or("expected a log file")?.to_path_buf();
         assert!(path.to_string_lossy().contains("_UTC"));
         first.record(LogLevel::Debug, "token=fixture-value \u{0627}\u{0628}");
+        first.record_file_only(LogLevel::Error, "file-only entry");
         first.finish(0);
         let text = fs::read_to_string(path)?;
         assert!(text.contains("[DEBUG] [test] token=[REDACTED] \u{0627}\u{0628}"));
         assert!(text.contains("Finished exit_code=0"));
+        assert!(text.contains("[ERROR] [test] file-only entry"));
         assert!(!text.contains("fixture-value"));
         Ok(())
     }

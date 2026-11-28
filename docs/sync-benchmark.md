@@ -1,0 +1,13 @@
+# Offline sync benchmark
+
+Keep the manifest and media outside Git. Use local media you have permission to use. Each case lists one expected cue start in milliseconds per cue, in subtitle order. Paths are relative to the manifest directory.
+
+```json
+[{"video":"clip.mkv","subtitle":"clip.srt","expected_onsets_ms":[1200,3100]}]
+```
+
+With FFmpeg on `PATH`, run an already built `sync_bench` executable with the manifest path as its only argument. The Cargo example target is `sync_bench` in `subsync-rs`; use the approved GitHub build route to obtain the executable.
+
+The example prints extraction, VAD and alignment wall times in milliseconds. It reports mean absolute cue-onset error and the nearest-rank 95th percentile. Repeat the same cases on the same machine to compare changes. Use longer clips to measure the parallel FFT path.
+
+Measure CPU SIMD and up to four CPU workers first. Consider GPU offload only if profiling identifies FFT as a bottleneck and representative runs show a net win after initialization and transfers, with unchanged onset quality and a tested CPU fallback.

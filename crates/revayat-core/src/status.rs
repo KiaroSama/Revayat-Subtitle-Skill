@@ -273,15 +273,20 @@ fn report_with_metadata(
                         })
                         .count();
                 }
-                if !existing.is_empty() && (visual_pending != 0 || missing != 0) {
-                    delivery::check_delivery(&path, false, Some(&existing))?;
-                }
                 let edition_ready = visual_pending == 0 && missing == 0;
-                if edition_ready {
-                    delivery::check_delivery(&path, true, None)?;
+                let sync_verified = if edition_ready {
+                    let result = delivery::check_delivery(&path, true, None)?;
                     ready = true;
-                }
+                    result.sync_verified
+                } else if existing.is_empty() {
+                    !episodes.is_empty()
+                        && delivery::verified_sync_episodes(&path, episodes)?.len()
+                            == episodes.len()
+                } else {
+                    delivery::check_delivery(&path, false, Some(&existing))?.sync_verified
+                };
                 item["episodes"] = json!(episodes.len());
+                item["sync_verified"] = json!(sync_verified);
                 item["visual_pending"] = json!(visual_pending + missing);
                 item["state"] = json!(if edition_ready { "complete" } else { "pending" });
             }

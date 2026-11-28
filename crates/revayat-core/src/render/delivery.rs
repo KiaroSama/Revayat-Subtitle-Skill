@@ -2,19 +2,22 @@ use super::sampling::{
     MAX_RENDER_FRAMES, SAMPLER_VERSION, changed_indices, requested_fonts, samples,
 };
 use crate::png_validation::{MAX_PNG_BYTES, decode_dimensions};
-use crate::publication::{create_dir_all_synced, publish_bytes};
-use crate::runtime::files::{local_path, parse_json, read_limited, read_limited_with_metadata};
+use crate::publication::{create_dir_all_synced, rename_noreplace, sync_directory_path};
+use crate::runtime::files::{
+    fingerprint_with_handle, local_path, open_artifact, parse_json, read_limited,
+    read_limited_with_metadata, unchanged,
+};
 use crate::subtitle_formats::document::parse;
 use crate::validation;
 use crate::workflow::contract::{io_error, item, items, string, value_error};
 #[cfg(windows)]
 use crate::workflow::workspace::utf8_path;
 use crate::workflow::workspace::{
-    self, Documents, Edition, digest, display_path, read_record, stage,
+    self, Documents, Edition, MAX_TOTAL, digest, display_path, read_record,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::io::{ErrorKind, Read};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -140,11 +143,50 @@ pub fn load_build(build: &Path) -> Result<(Value, Documents), String> {
     Ok((manifest, docs))
 }
 
+pub(crate) fn verified_sync_episodes(
+    build: &Path,
+    episodes: &[Value],
+) -> Result<Vec<String>, String> {
+    const MAX_SYNC_RECEIPT_BYTES: u64 = 16 * 1024 * 1024;
+    let directory = local_path(build, "sync")?;
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.is_dir() => (),
+        Ok(_) => return Err(value_error("Sync receipts must be in a sync directory")),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(io_error(error)),
+    }
+    let mut verified = Vec::new();
+    for episode in episodes {
+        let id = string(&episode["id"]);
+        let path = local_path(build, &format!("sync/{id}.json"))?;
+        match fs::symlink_metadata(&path) {
+            Ok(_) => (),
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(io_error(error)),
+        }
+        let receipt = crate::runtime::files::read_json(&path, MAX_SYNC_RECEIPT_BYTES)?;
+        if receipt["receipt_version"].as_u64() != Some(1) {
+            return Err(value_error(format!(
+                "Invalid sync receipt version for {id}; expected 1"
+            )));
+        }
+        if receipt["subtitle_out_sha256"] != episode["sha256"] {
+            return Err(value_error(format!(
+                "Stale sync receipt for {id}: subtitle SHA-256 differs from this edition"
+            )));
+        }
+        verified.push(id.to_owned());
+    }
+    Ok(verified)
+}
+
 pub struct Delivery {
     pub manifest: Value,
     pub names: Vec<String>,
     pub backgrounds: BTreeSet<String>,
     pub frame_count: usize,
+    pub sync_verified: bool,
+    pub sync_verified_episodes: Vec<String>,
 }
 
 pub fn check_delivery(
@@ -153,6 +195,10 @@ pub fn check_delivery(
     selected: Option<&HashSet<&str>>,
 ) -> Result<Delivery, String> {
     let (manifest, docs) = load_build(build)?;
+    let all_episodes = items(&manifest["episodes"]);
+    let sync_verified_episodes = verified_sync_episodes(build, all_episodes)?;
+    let sync_verified =
+        !all_episodes.is_empty() && sync_verified_episodes.len() == all_episodes.len();
     let episodes: Vec<_> = items(&manifest["episodes"])
         .iter()
         .filter(|episode| selected.is_none_or(|ids| ids.contains(string(&episode["id"]))))
@@ -388,6 +434,8 @@ pub fn check_delivery(
         names,
         backgrounds,
         frame_count,
+        sync_verified,
+        sync_verified_episodes,
     })
 }
 
@@ -397,9 +445,11 @@ pub fn qa(build: &Path) -> Result<Value, String> {
         names,
         backgrounds,
         frame_count,
+        sync_verified,
+        sync_verified_episodes,
     } = check_delivery(build, true, None)?;
     Ok(
-        json!({"ok": true,"identity":manifest["identity"],"episodes":names.len(),"reviewed_cues":manifest["reviewed_cues"],"reviewed_frames":frame_count,"font_policy":manifest["font_policy"],"backgrounds":backgrounds,"sync_verified":false}),
+        json!({"ok": true,"identity":manifest["identity"],"episodes":names.len(),"reviewed_cues":manifest["reviewed_cues"],"reviewed_frames":frame_count,"font_policy":manifest["font_policy"],"backgrounds":backgrounds,"sync_verified":sync_verified,"sync_verified_episodes":sync_verified_episodes}),
     )
 }
 
@@ -425,6 +475,8 @@ pub fn package(build: &Path, output: &Path) -> Result<Value, String> {
         manifest,
         names,
         backgrounds,
+        sync_verified,
+        sync_verified_episodes,
         ..
     } = check_delivery(build, true, None)?;
     check_output(output)?;
@@ -433,9 +485,12 @@ pub fn package(build: &Path, output: &Path) -> Result<Value, String> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     create_dir_all_synced(parent).map_err(io_error)?;
-    let temporary = stage(parent, ".package-")?;
-    let path = temporary.path().join("edition.zip");
-    let mut archive = ZipWriter::new(File::create_new(&path).map_err(io_error)?);
+    let (file, mut path) = tempfile::Builder::new()
+        .prefix(".package-")
+        .tempfile_in(parent)
+        .map_err(io_error)?
+        .into_parts();
+    let mut archive = ZipWriter::new(file);
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .unix_permissions(0o644);
@@ -447,8 +502,14 @@ pub fn package(build: &Path, output: &Path) -> Result<Value, String> {
             .write_all(&subtitle_snapshot(build, episode)?)
             .map_err(io_error)?;
     }
-    drop(archive.finish().map_err(value_error)?);
-    let mut archive = ZipArchive::new(File::open(&path).map_err(io_error)?).map_err(value_error)?;
+    archive
+        .finish()
+        .map_err(value_error)?
+        .sync_all()
+        .map_err(io_error)?;
+    let (zip_hash, zip_handle, metadata) = fingerprint_with_handle(&path, 2 * MAX_TOTAL)?;
+    let mut archive = ZipArchive::new(zip_handle.as_file().try_clone().map_err(io_error)?)
+        .map_err(value_error)?;
     if archive.len() != names.len() {
         return Err(value_error("ZIP content validation failed"));
     }
@@ -468,10 +529,27 @@ pub fn package(build: &Path, output: &Path) -> Result<Value, String> {
             ));
         }
     }
-    let bytes = fs::read(path).map_err(io_error)?;
-    publish_bytes(output, &bytes).map_err(io_error)?;
+    drop(archive);
+    let current =
+        same_file::Handle::from_file(open_artifact(&path).map_err(io_error)?).map_err(io_error)?;
+    if zip_handle != current
+        || !unchanged(&metadata, &current.as_file().metadata().map_err(io_error)?)
+    {
+        return Err(value_error("Staged ZIP changed during validation"));
+    }
+    drop(current);
+    drop(zip_handle);
+    check_output(output)?;
+    rename_noreplace(&path, output).map_err(io_error)?;
+    path.disable_cleanup(true);
+    sync_directory_path(parent).map_err(|e| {
+        io_error(std::io::Error::new(
+            e.kind(),
+            format!("Publication committed; directory synchronization failed: {e}"),
+        ))
+    })?;
     Ok(
-        json!({"zip":display_path(output)?,"sha256":digest(&bytes),"episodes":names.len(),"glossary":display_path(&build.join("glossary.json"))?,"backgrounds":backgrounds,"sync_verified":false}),
+        json!({"zip":display_path(output)?,"sha256":zip_hash["sha256"],"episodes":names.len(),"glossary":display_path(&build.join("glossary.json"))?,"backgrounds":backgrounds,"sync_verified":sync_verified,"sync_verified_episodes":sync_verified_episodes}),
     )
 }
 
@@ -487,6 +565,41 @@ mod tests {
         std::os::unix::fs::symlink(&target, &output).map_err(io_error)?;
         assert!(check_output(&output).is_err());
         assert_eq!(fs::read_link(output).map_err(io_error)?, target);
+        Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn check_output_refuses_existing_zip_and_junction() -> Result<(), String> {
+        let root = tempfile::tempdir().map_err(io_error)?;
+        let file = root.path().join("file.zip");
+        let target = root.path().join("target");
+        let junction = root.path().join("junction.zip");
+        fs::write(&file, b"existing").map_err(io_error)?;
+        fs::create_dir(&target).map_err(io_error)?;
+        let output = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .output()
+            .map_err(io_error)?;
+        assert!(output.status.success(), "{:?}", output);
+        assert!(
+            check_output(&file)
+                .unwrap_err()
+                .contains("Output already exists")
+        );
+        assert!(
+            check_output(&junction)
+                .unwrap_err()
+                .contains("Output already exists")
+        );
+        assert_eq!(fs::read(file).map_err(io_error)?, b"existing");
+        assert!(target.is_dir());
         Ok(())
     }
 }

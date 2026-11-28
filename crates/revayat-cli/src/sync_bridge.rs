@@ -1,7 +1,14 @@
 //! In-process subtitle synchronization and supervised executable fallback.
 
+mod worker_report;
+use worker_report::{parse_report, validate_worker_output};
+
 use clap::Args;
-use revayat_core::process_control::{RunOptions, duration, run_owned};
+use revayat_core::{
+    process_control::{RunOptions, duration, run_owned},
+    publication::{rename_noreplace, sync_directory_path},
+    runtime::{digest_bytes, files::open_artifact},
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -9,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use subsync_rs::{SubtitleDocument, SubtitleFormat, SyncConfig, SyncError, SyncReport, audio};
+use subsync_rs::{SubtitleDocument, SubtitleFormat, SyncConfig, SyncDiagnostics, SyncError, audio};
 
 pub const SYNC_TIMEOUT: f64 = 300.0;
 const AUDIO_LIMIT: u64 = audio::MAX_WAV_BYTES;
@@ -30,11 +37,11 @@ pub struct SyncArgs {
     pub output: PathBuf,
     #[arg(long, default_value = "ffmpeg")]
     pub ffmpeg: PathBuf,
-    #[arg(long, default_value_t = 60.0)]
+    #[arg(long, default_value_t = 60.0, allow_negative_numbers = true)]
     pub max_offset_sec: f64,
-    #[arg(long, default_value_t = 15000)]
+    #[arg(long, default_value_t = 15000, allow_negative_numbers = true)]
     pub max_split_offset_ms: i64,
-    #[arg(long, default_value_t = 7.0)]
+    #[arg(long, default_value_t = 7.0, allow_negative_numbers = true)]
     pub split_penalty: f64,
     #[arg(long, default_value_t = 350)]
     pub snap_ms: u64,
@@ -48,6 +55,16 @@ pub struct SyncArgs {
     pub json_report: Option<PathBuf>,
     #[arg(
         long,
+        default_value = "a:0",
+        value_name = "SPEC",
+        conflicts_with = "wav"
+    )]
+    pub audio_stream: String,
+    #[arg(long, value_name = "PATH")]
+    pub diagnostics: Option<PathBuf>,
+    #[arg(
+        long,
+        allow_negative_numbers = true,
         help = "Whole-operation deadline in seconds (default FFmpeg timeout: 300)"
     )]
     pub timeout: Option<f64>,
@@ -84,6 +101,8 @@ pub struct SyncOptions<'a> {
     pub end_adjust_ms: u64,
     pub fps_search: bool,
     pub json_report: Option<&'a Path>,
+    pub audio_stream: &'a str,
+    pub diagnostics: Option<&'a Path>,
     pub timeout: f64,
     pub backend: Backend<'a>,
 }
@@ -100,6 +119,8 @@ impl Default for SyncOptions<'_> {
             end_adjust_ms: 600,
             fps_search: true,
             json_report: None,
+            audio_stream: "a:0",
+            diagnostics: None,
             timeout: SYNC_TIMEOUT,
             backend: Backend::InProcess,
         }
@@ -133,6 +154,8 @@ pub fn run_sync(args: SyncArgs) -> anyhow::Result<()> {
             end_adjust_ms: args.end_adjust_ms,
             fps_search: !args.no_fps_search,
             json_report: args.json_report.as_deref(),
+            audio_stream: &args.audio_stream,
+            diagnostics: args.diagnostics.as_deref(),
             timeout: args.timeout.unwrap_or(SYNC_TIMEOUT),
             backend: if args.worker {
                 Backend::InProcess
@@ -221,81 +244,210 @@ pub fn sync_subtitle_to_video(
         lead_in_ms: options.lead_in_ms,
         end_adjust_ms: options.end_adjust_ms,
         fps_search: options.fps_search,
+        audio_stream: subsync_rs::validate_audio_stream(options.audio_stream)?,
     };
     config.validate()?;
     let input = std::path::absolute(input)?;
     let output = std::path::absolute(output)?;
-    let report = options.json_report.map(std::path::absolute).transpose()?;
     let checked_output = new_destination(&output)?;
-    let output_format = match output
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("srt") => Some(subsync_rs::SubtitleFormat::Srt),
-        Some("ass" | "ssa") => Some(subsync_rs::SubtitleFormat::Ass),
-        _ => None,
-    };
-    if let Some(path) = &report {
-        let checked_report = new_destination(path)?;
-        let mut same = checked_output == checked_report;
-        if cfg!(windows) {
-            same |= checked_output.to_string_lossy().to_lowercase()
-                == checked_report.to_string_lossy().to_lowercase();
-        }
+    let report = checked_destination(options.json_report)?;
+    let diagnostics = checked_destination(options.diagnostics)?;
+    for (first, second) in [
+        (Some(checked_output.as_path()), report.as_deref()),
+        (Some(checked_output.as_path()), diagnostics.as_deref()),
+        (report.as_deref(), diagnostics.as_deref()),
+    ] {
         anyhow::ensure!(
-            !same,
-            "Sync subtitle and JSON report must use different output files"
+            first
+                .zip(second)
+                .is_none_or(|(a, b)| !same_destination(a, b)),
+            "Sync subtitle, JSON report and diagnostics must use different output files"
         );
     }
-    bounded_file(&input, SUBTITLE_LIMIT)?;
+    let text = String::from_utf8(read_subtitle(&input, false)?)?;
+    let original = SubtitleDocument::parse(&text, Some(&input))?;
+    let format = original.format;
+    anyhow::ensure!(
+        output
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .and_then(|ext| match ext.to_ascii_lowercase().as_str() {
+                "srt" => Some(SubtitleFormat::Srt),
+                "ass" | "ssa" => Some(SubtitleFormat::Ass),
+                _ => None,
+            })
+            .is_none_or(|output| output == format),
+        "Sync output extension does not match the input subtitle format"
+    );
+    let input_digest = digest_bytes(text.as_bytes());
     let (is_video, media) = match source {
         Source::Video(path) => (true, std::path::absolute(path)?),
         Source::Wav(path) => {
             let path = std::path::absolute(path)?;
             bounded_file(&path, AUDIO_LIMIT)?;
+            anyhow::ensure!(
+                config.audio_stream == "a:0",
+                "--audio-stream requires video input"
+            );
             (false, path)
         }
     };
     let ffmpeg = path_text(options.ffmpeg)?;
-    if matches!(options.backend, Backend::InProcess) {
+    let scratch = tempfile::tempdir()?;
+    let extension = match format {
+        SubtitleFormat::Ass => "ass",
+        SubtitleFormat::Srt => "srt",
+    };
+    let snapshot = scratch.path().join(format!("input.{extension}"));
+    fs::write(&snapshot, text.as_bytes())?;
+    drop(text);
+    let staged_output = scratch.path().join(format!("output.{extension}"));
+    let read_trace = diagnostics.is_some();
+    let (mut data, bytes, trace) = if matches!(options.backend, Backend::InProcess) {
+        let mut trace = SyncDiagnostics::default();
+        let trace_slot = read_trace.then_some(&mut trace);
         let data = if is_video {
-            subsync_rs::sync_file_to_video_with_timeout(
+            subsync_rs::sync_file_to_video_with_diagnostics(
                 &media,
-                &input,
-                &output,
+                &snapshot,
+                &staged_output,
                 ffmpeg,
                 &config,
-                report.as_deref(),
+                None,
                 timeout,
+                trace_slot,
             )?
         } else {
-            subsync_rs::sync_file_to_wav_with_report(
+            subsync_rs::sync_file_to_wav_with_diagnostics(
                 &media,
-                &input,
-                &output,
+                &snapshot,
+                &staged_output,
                 &config,
-                report.as_deref(),
+                None,
+                trace_slot,
             )?
         };
-        return Ok(serde_json::to_value(data)?);
+        (
+            serde_json::to_value(data)?,
+            read_subtitle(&staged_output, true)?,
+            read_trace
+                .then(|| serde_json::to_value(trace))
+                .transpose()?,
+        )
+    } else {
+        run_worker(
+            source_for(is_video, &media),
+            &original,
+            &snapshot,
+            &staged_output,
+            options,
+            &config,
+            began,
+            timeout,
+        )?
+    };
+    data["video_path"] = if is_video { json!(media) } else { Value::Null };
+    data["wav_path"] = if is_video { Value::Null } else { json!(media) };
+    data["subtitle_in"] = json!(input);
+    data["subtitle_out"] = json!(output);
+    data["receipt_version"] = json!(1);
+    data["subtitle_in_sha256"] = json!(input_digest);
+    data["subtitle_out_sha256"] = json!(digest_bytes(&bytes));
+    let subtitle = stage_file(&checked_output, |file| {
+        file.write_all(&bytes).map_err(Into::into)
+    })?;
+    let receipt = report
+        .as_deref()
+        .map(|path| stage_json(path, &data))
+        .transpose()?;
+    let diagnostic = diagnostics
+        .as_deref()
+        .zip(trace.as_ref())
+        .map(|(path, trace)| stage_json(path, trace))
+        .transpose()?;
+    if !matches!(options.backend, Backend::InProcess) {
+        deadline_remaining(began, timeout, options.timeout)?;
     }
-    let mut text = String::new();
-    bounded_file(&input, SUBTITLE_LIMIT)?
-        .take(SUBTITLE_LIMIT + 1)
-        .read_to_string(&mut text)?;
+    subsync_rs::check_cancelled()?;
+    publish_stage(subtitle, &checked_output)?;
+    for (stage, destination) in [receipt.zip(report), diagnostic.zip(diagnostics)]
+        .into_iter()
+        .flatten()
+    {
+        subsync_rs::check_cancelled().map_err(|source| SyncError::ReportPublication {
+            subtitle_path: output.clone(),
+            source: Box::new(source),
+        })?;
+        publish_stage(stage, &destination).map_err(|e| SyncError::ReportPublication {
+            subtitle_path: output.clone(),
+            source: Box::new(SyncError::io("Publish sync JSON", e)),
+        })?;
+    }
+    Ok(data)
+}
+
+fn source_for(is_video: bool, path: &Path) -> Source<'_> {
+    if is_video {
+        Source::Video(path)
+    } else {
+        Source::Wav(path)
+    }
+}
+
+fn checked_destination(path: Option<&Path>) -> anyhow::Result<Option<PathBuf>> {
+    path.map(|path| new_destination(&std::path::absolute(path)?))
+        .transpose()
+}
+
+fn same_destination(a: &Path, b: &Path) -> bool {
+    a == b
+        || (cfg!(windows)
+            && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
+}
+
+fn read_subtitle(path: &Path, artifact: bool) -> anyhow::Result<Vec<u8>> {
+    let file = if artifact {
+        open_artifact(path)?
+    } else {
+        bounded_file(path, SUBTITLE_LIMIT)?
+    };
+    let mut bytes = Vec::new();
+    file.take(SUBTITLE_LIMIT + 1).read_to_end(&mut bytes)?;
     anyhow::ensure!(
-        text.len() as u64 <= SUBTITLE_LIMIT,
-        "Sync subtitle input exceeds its size limit"
+        bytes.len() as u64 <= SUBTITLE_LIMIT,
+        "Sync subtitle exceeds its size limit"
     );
-    let original = SubtitleDocument::parse(&text, Some(&input))?;
-    let format = original.format;
-    anyhow::ensure!(
-        output_format.is_none_or(|output| output == format),
-        "Output extension does not match the input subtitle format"
-    );
-    drop(text);
+    Ok(bytes)
+}
+
+fn deadline_remaining(
+    began: Instant,
+    timeout: std::time::Duration,
+    seconds: f64,
+) -> anyhow::Result<std::time::Duration> {
+    timeout
+        .checked_sub(began.elapsed())
+        .filter(|d| !d.is_zero())
+        .ok_or_else(|| {
+            anyhow::anyhow!("Could not sync subtitles: timed out after {seconds} seconds")
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_worker(
+    source: Source<'_>,
+    original: &SubtitleDocument,
+    snapshot: &Path,
+    staged_output: &Path,
+    options: &SyncOptions<'_>,
+    config: &SyncConfig,
+    began: Instant,
+    timeout: std::time::Duration,
+) -> anyhow::Result<(Value, Vec<u8>, Option<Value>)> {
+    let remaining = || deadline_remaining(began, timeout, options.timeout);
+    let scratch = staged_output
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("Missing sync scratch directory"))?;
     let current = std::env::current_exe()?;
     let binary = match options.backend {
         Backend::Supervised => current.clone(),
@@ -307,31 +459,23 @@ pub fn sync_subtitle_to_video(
         )?,
         Backend::InProcess => unreachable!(),
     };
-    let remaining = || {
-        timeout
-            .checked_sub(began.elapsed())
-            .filter(|d| !d.is_zero())
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Could not sync subtitles: timed out after {} seconds",
-                    options.timeout
-                )
-            })
+    let mut probe = None;
+    let wav = match source {
+        Source::Video(video) => {
+            let pcm = audio::extract_with_trace(
+                video,
+                path_text(options.ffmpeg)?,
+                remaining()?,
+                &config.audio_stream,
+                &mut probe,
+            )?;
+            let wav = scratch.join("audio.wav");
+            audio::write_wav_pcm16(&wav, audio::VIDEO_SAMPLE_RATE, &pcm)?;
+            wav
+        }
+        Source::Wav(wav) => wav.to_owned(),
     };
-    let scratch = tempfile::tempdir()?;
-    let wav = if is_video {
-        // FFmpeg owns a separate process group; finish and reap it before starting the timed worker.
-        let pcm = audio::extract_pcm_via_ffmpeg_with_timeout(&media, ffmpeg, remaining()?)?;
-        let wav = scratch.path().join("audio.wav");
-        audio::write_wav_pcm16(&wav, audio::VIDEO_SAMPLE_RATE, &pcm)?;
-        wav
-    } else {
-        media.clone()
-    };
-    let staged_output = scratch.path().join(match format {
-        subsync_rs::SubtitleFormat::Ass => "subtitle.ass",
-        subsync_rs::SubtitleFormat::Srt => "subtitle.srt",
-    });
+    let diagnostic = options.diagnostics.map(|_| scratch.join("diagnostic.json"));
     let mut command = vec![path_text(&binary)?.to_owned()];
     if matches!(options.backend, Backend::Supervised) {
         command.extend(["sync".into(), WORKER_FLAG.into()]);
@@ -340,9 +484,9 @@ pub fn sync_subtitle_to_video(
         "--wav".into(),
         path_text(&wav)?.into(),
         "--in".into(),
-        path_text(&input)?.into(),
+        path_text(snapshot)?.into(),
         "--out".into(),
-        path_text(&staged_output)?.into(),
+        path_text(staged_output)?.into(),
         "--max-offset-sec".into(),
         options.max_offset_sec.to_string(),
         "--max-split-offset-ms".into(),
@@ -356,6 +500,9 @@ pub fn sync_subtitle_to_video(
         "--end-adjust-ms".into(),
         options.end_adjust_ms.to_string(),
     ]);
+    if let Some(path) = &diagnostic {
+        command.extend(["--diagnostics".into(), path_text(path)?.into()]);
+    }
     if !options.fps_search {
         command.push("--no-fps-search".into());
     }
@@ -369,52 +516,93 @@ pub fn sync_subtitle_to_video(
     )
     .map_err(|e| anyhow::anyhow!("Could not sync subtitles: {e}"))?;
     let stdout = std::str::from_utf8(&result.stdout)?;
-    let (mut data, worker_report) = parse_report(stdout)?;
-    let worker_output = fs::symlink_metadata(&staged_output)?;
-    anyhow::ensure!(
-        worker_output.is_file() && !worker_output.file_type().is_symlink(),
-        "Sync worker did not produce a regular subtitle file"
-    );
-    let mut bytes = Vec::new();
-    bounded_file(&staged_output, SUBTITLE_LIMIT)?
-        .take(SUBTITLE_LIMIT + 1)
-        .read_to_end(&mut bytes)?;
-    validate_worker_output(&bytes, &original, &worker_report, &config)?;
-    data["video_path"] = if is_video { json!(media) } else { Value::Null };
-    data["wav_path"] = if is_video { Value::Null } else { json!(media) };
-    data["subtitle_in"] = json!(input);
-    data["subtitle_out"] = json!(output);
-    let subtitle = stage_file(&checked_output, |file| {
-        file.write_all(&bytes)?;
-        Ok(())
-    })?;
-    let receipt = report
-        .as_deref()
+    let (data, worker_report) = parse_report(stdout)?;
+    let bytes = read_subtitle(staged_output, true)?;
+    validate_worker_output(&bytes, original, &worker_report, config)?;
+    let trace = diagnostic
         .map(|path| {
-            let path = new_destination(path)?;
-            let file = stage_file(&path, |file| {
-                serde_json::to_writer_pretty(&mut *file, &data)?;
-                writeln!(file)?;
-                Ok(())
-            })?;
-            Ok::<_, anyhow::Error>((path, file))
+            let file = open_artifact(&path)?;
+            let mut bytes = Vec::new();
+            file.take(REPORT_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+            anyhow::ensure!(
+                bytes.len() <= REPORT_LIMIT,
+                "Sync diagnostics exceed the byte limit"
+            );
+            let mut value: Value = serde_json::from_slice(&bytes)?;
+            validate_diagnostics(&value)?;
+            value["audio_probe"] = serde_json::to_value(probe)?;
+            Ok::<_, anyhow::Error>(value)
         })
         .transpose()?;
-    remaining()?;
-    subsync_rs::check_cancelled()?;
-    subtitle.persist_noclobber(&checked_output)?;
-    if let Some((path, file)) = receipt {
-        subsync_rs::check_cancelled().map_err(|source| SyncError::ReportPublication {
-            subtitle_path: output.clone(),
-            source: Box::new(source),
-        })?;
-        file.persist_noclobber(path)
-            .map_err(|e| SyncError::ReportPublication {
-                subtitle_path: output,
-                source: Box::new(SyncError::io("Publish JSON report", e.error)),
-            })?;
+    Ok((data, bytes, trace))
+}
+
+fn validate_diagnostics(value: &Value) -> anyhow::Result<()> {
+    // A worker may return timing data, but its arbitrary strings must stay private.
+    let fields = value
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("Invalid sync diagnostics"))?;
+    anyhow::ensure!(
+        fields.len() == 4 && fields.get("audio_probe") == Some(&Value::Null),
+        "Invalid sync diagnostics header"
+    );
+    for (name, allowed) in [
+        (
+            "global_candidates",
+            &["fps_ratio", "offset_ms", "score"][..],
+        ),
+        ("split_segments", &["start_cue", "end_cue", "shift_ms"][..]),
+        (
+            "cue_decisions",
+            &[
+                "cue_index",
+                "start_before_ms",
+                "end_before_ms",
+                "start_after_ms",
+                "end_after_ms",
+            ][..],
+        ),
+    ] {
+        let entries = fields
+            .get(name)
+            .and_then(Value::as_array)
+            .ok_or_else(|| anyhow::anyhow!("Missing sync diagnostics field {name}"))?;
+        anyhow::ensure!(
+            entries
+                .iter()
+                .all(|item| item.as_object().is_some_and(|fields| {
+                    fields.len() == allowed.len()
+                        && fields.iter().all(|(key, value)| {
+                            allowed.contains(&key.as_str()) && value.is_number()
+                        })
+                })),
+            "Invalid sync diagnostics field {name}"
+        );
     }
-    Ok(data)
+    Ok(())
+}
+
+fn stage_json(destination: &Path, data: &Value) -> anyhow::Result<tempfile::NamedTempFile> {
+    stage_file(destination, |file| {
+        serde_json::to_writer_pretty(&mut *file, data)?;
+        writeln!(file)?;
+        Ok(())
+    })
+}
+
+fn publish_stage(stage: tempfile::NamedTempFile, destination: &Path) -> io::Result<()> {
+    let mut temporary = stage.into_temp_path();
+    rename_noreplace(&temporary, destination)?;
+    temporary.disable_cleanup(true);
+    if let Some(parent) = destination.parent() {
+        sync_directory_path(parent).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("Output committed; directory synchronization failed: {error}"),
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn stage_file(
@@ -429,101 +617,6 @@ fn stage_file(
     write(file.as_file_mut())?;
     file.as_file().sync_all()?;
     Ok(file)
-}
-
-fn parse_report(stdout: &str) -> anyhow::Result<(Value, SyncReport)> {
-    let data: Value = serde_json::from_str(stdout.trim_start_matches('\u{feff}'))?;
-    let report: SyncReport = serde_json::from_value(data.clone())?;
-    anyhow::ensure!(
-        report.audio_duration_ms > 0
-            && report.audio_duration_ms <= subsync_rs::align::MAX_TIMELINE_FRAMES as u64 * 10
-            && report.speech_segments_count > 0
-            && report.speech_segments_count as u64 <= report.audio_duration_ms.div_ceil(10)
-            && report.cues_total > 0
-            && report.cues_snapped <= report.cues_total
-            && report.fps_ratio.is_finite()
-            && report.fps_ratio > 0.0
-            && (0.0..=1.0).contains(&report.overlap_score_before)
-            && (0.0..=1.0).contains(&report.overlap_score_after)
-            && report.median_cue_delta_ms.is_finite()
-            && (0.0..=report.max_cue_delta_ms as f64).contains(&report.median_cue_delta_ms),
-        "Sync worker returned invalid report values"
-    );
-    let mut end = 0_usize;
-    for segment in &report.split_segments {
-        anyhow::ensure!(
-            end.checked_add(1) == Some(segment.start_cue)
-                && segment.end_cue >= segment.start_cue
-                && segment.end_cue <= report.cues_total,
-            "Sync worker returned invalid split segment coverage"
-        );
-        end = segment.end_cue;
-    }
-    anyhow::ensure!(
-        end == report.cues_total,
-        "Sync worker split segments do not cover every cue"
-    );
-    Ok((data, report))
-}
-
-fn validate_worker_output(
-    bytes: &[u8],
-    original: &SubtitleDocument,
-    report: &SyncReport,
-    config: &SyncConfig,
-) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        (1..=SUBTITLE_LIMIT).contains(&(bytes.len() as u64)),
-        "Sync worker returned invalid subtitle size"
-    );
-    let path = Path::new(match original.format {
-        SubtitleFormat::Srt => "worker.srt",
-        SubtitleFormat::Ass => "worker.ass",
-    });
-    let output = SubtitleDocument::parse(std::str::from_utf8(bytes)?, Some(path))?;
-    anyhow::ensure!(
-        original.cues.len() == report.cues_total && output.cues.len() == report.cues_total,
-        "Sync worker cue counts do not match its input, output and report"
-    );
-    anyhow::ensure!(
-        original.has_same_untimed_content(&output),
-        "Sync worker changed subtitle content outside timestamp fields"
-    );
-    subsync_rs::align::validate_reported_timing(
-        &original.cues,
-        &output.cues,
-        original.format,
-        report,
-        config,
-    )?;
-    if original.format == SubtitleFormat::Srt {
-        anyhow::ensure!(
-            output
-                .cues
-                .windows(2)
-                .all(|pair| pair[0].end_ms <= pair[1].start_ms),
-            "Sync worker returned unordered or overlapping SRT cues"
-        );
-    }
-    let mut deltas: Vec<_> = original
-        .cues
-        .iter()
-        .zip(&output.cues)
-        .map(|(before, after)| before.start_ms.abs_diff(after.start_ms))
-        .collect();
-    deltas.sort_unstable();
-    let mid = deltas.len() / 2;
-    let median = if deltas.len().is_multiple_of(2) {
-        (deltas[mid - 1] as f64 + deltas[mid] as f64) / 2.0
-    } else {
-        deltas[mid] as f64
-    };
-    anyhow::ensure!(
-        report.max_cue_delta_ms == *deltas.last().expect("parsed subtitle has cues")
-            && (report.median_cue_delta_ms - median).abs() <= 1e-9,
-        "Sync worker timing changes do not match its reported delta statistics"
-    );
-    Ok(())
 }
 
 #[cfg(test)]

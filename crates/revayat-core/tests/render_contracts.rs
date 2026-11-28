@@ -1,147 +1,25 @@
-use flate2::read::DeflateDecoder;
 use revayat_core::{
     png_validation::decode_dimensions,
     process_control::{RunOptions, run_owned},
-    render::{delivery, renderer, sampling},
+    render::{delivery, renderer},
     runtime::files::write_json,
     subtitle_formats::{
         conversion::{self, Options},
-        document::{ASS_FIELDS, STYLE_FIELDS, parse, serialize},
+        document::{parse, serialize},
     },
-    workflow::{
-        import::{ImportOptions, prepare},
-        workspace::{build, digest, read_record},
-    },
+    workflow::workspace::{digest, read_record},
 };
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeSet,
-    fs::{self, File},
-    io::{self as std_io, Read},
-    path::{Path, PathBuf},
-    time::Duration,
+use std::{collections::BTreeSet, fs, path::Path, time::Duration};
+#[path = "support/render_fixture.rs"]
+mod fixture;
+use fixture::{
+    EPISODE, FIXTURE_STYLE, ass, edition, episode, event, inspect, io, one_edition, paint, path,
+    receipt, refuses, source, workspace,
 };
 
-const EPISODE: &str = "S01E01";
 const STYLE: &str = "Default,Arial,42,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,35,1";
-// This authored style fits the fixture's 320×180 canvas, not the generated 1920×1080 canvas.
-const FIXTURE_STYLE: &str = "Default,B Koodak,52,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,1.5,0.8,2,20,20,24,1";
 const SRT: &str = "1\n00:00:01,001 --> 00:00:02,009\nx < 5 and y > 2\n";
-
-fn ass(style: &str, headers: &str, events: &str) -> String {
-    format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n{headers}\n[V4+ Styles]\nFormat: {STYLE_FIELDS}\nStyle: {style}\n[Events]\nFormat: {ASS_FIELDS}\n{events}\n"
-    )
-}
-
-fn event(start: u32, end: u32, text: &str) -> String {
-    format!("Dialogue: 0,0:00:{start:02}.00,0:00:{end:02}.00,Default,,0,0,0,,{text}")
-}
-
-fn source(text: &str) -> String {
-    ass(FIXTURE_STYLE, "", &event(1, 3, text))
-}
-
-fn workspace(
-    inputs: &[(&str, &str)],
-    language: &str,
-) -> Result<(tempfile::TempDir, PathBuf), String> {
-    let root = tempfile::tempdir().map_err(io)?;
-    let work = root.path().join("فضای کار subtitle tests");
-    let mut paths = Vec::new();
-    for (name, text) in inputs {
-        let path = root.path().join(name);
-        fs::write(&path, text).map_err(io)?;
-        paths.push(path);
-    }
-    prepare(
-        &paths,
-        &work,
-        &ImportOptions {
-            series: "Render fixture",
-            season: 1,
-            encoding: "utf-8",
-            glossary: None,
-            language,
-            output_format: if inputs[0].0.ends_with(".srt") {
-                "srt"
-            } else {
-                "ass"
-            },
-        },
-    )?;
-    let mut project = read_record(&work, "project.json")?;
-    project["episodes"] = json!([{"id":EPISODE,"base":"s0001","alternates":[],"comparison":"Authored render fixture"}]);
-    write_json(&work.join("project.json"), &project)?;
-    write_json(
-        &work.join("glossary.json"),
-        &json!({"series":"Render fixture","terms_reviewed":true,"terms":[],"research":[{"url":"https://example.org/fixture","note":"Authored fixture, no media or terminology claims"}]}),
-    )?;
-    for index in 1..=paths.len() {
-        let sheet = format!("worksheets/s{index:04}.json");
-        let mut rows = read_record(&work, &sheet)?;
-        for row in rows.as_array_mut().ok_or("expected worksheet rows")? {
-            row["action"] = json!("preserve");
-            row["reviewed"] = json!(true);
-        }
-        write_json(&work.join(sheet), &rows)?;
-    }
-    Ok((root, work))
-}
-
-fn io(error: std::io::Error) -> String {
-    error.to_string()
-}
-
-fn path(value: &Value) -> Result<&Path, String> {
-    value
-        .as_str()
-        .map(Path::new)
-        .ok_or_else(|| format!("Expected a path, got {value}"))
-}
-
-fn edition(work: &Path) -> Result<PathBuf, String> {
-    Ok(path(&build(work, None)?["build"])?.to_owned())
-}
-
-fn one_edition() -> Result<(tempfile::TempDir, PathBuf, PathBuf), String> {
-    let (root, work) = workspace(&[("S01E01.ass", &source("VISIBLE AVAVAV"))], "en")?;
-    let output = edition(&work)?;
-    Ok((root, work, output))
-}
-
-fn episode(output: &Path) -> Result<Value, String> {
-    Ok(read_record(output, "manifest.json")?["episodes"][0].clone())
-}
-
-fn paint(output: &Path, all: bool) -> Result<Value, String> {
-    renderer::render(output, EPISODE, None, None, None, all)
-}
-
-fn inspect(output: &Path) -> Result<Value, String> {
-    let mut review = read_record(output, "renders/S01E01.json")?;
-    for frame in review["frames"].as_array_mut().ok_or("expected frames")? {
-        frame["reviewed"] = json!(true);
-        frame["note"] = json!("Mechanical pixel check; no human visual or language approval.");
-    }
-    write_json(&output.join("renders/S01E01.json"), &review)?;
-    Ok(review)
-}
-
-fn receipt(output: &Path, evidence: &Value) -> Result<Value, String> {
-    let review = read_record(output, "renders/S01E01.json")?;
-    assert_eq!(evidence["frames"], review["frames"]);
-    let relative = path(&review["receipt_file"])?;
-    let raw = fs::read(output.join(relative)).map_err(io)?;
-    assert_eq!(review["receipt_sha256"], digest(&raw));
-    serde_json::from_slice(&raw).map_err(|error| error.to_string())
-}
-
-fn refuses<T>(result: Result<T, String>, reason: &str) -> String {
-    let error = result.err().expect("expected refusal");
-    assert!(error.contains(reason), "expected {reason:?}, got {error:?}");
-    error
-}
 
 #[test]
 fn reports_missing_ffmpeg_with_actionable_diagnostic() -> Result<(), String> {
@@ -162,36 +40,6 @@ fn ffmpeg_provides_real_ass_subtitles_and_color_filters() -> Result<(), String> 
     let report = renderer::doctor(None)?;
     assert_eq!(report["ready"], true, "{report}");
     assert_eq!(report["libass"], true, "{report}");
-    Ok(())
-}
-
-#[test]
-fn rejects_invalid_episode_without_publishing_render_evidence() -> Result<(), String> {
-    let (_root, _work, output) = one_edition()?;
-    for invalid in ["S01E99", "../S01E01", "s01e01"] {
-        refuses(
-            renderer::render(&output, invalid, None, None, None, false),
-            "Episode ID is not in this build",
-        );
-    }
-    assert!(!output.join("renders").exists());
-    Ok(())
-}
-
-#[test]
-fn rejects_legacy_and_modified_builds_before_rendering() -> Result<(), String> {
-    let (_root, _work, output) = one_edition()?;
-    let manifest_path = output.join("manifest.json");
-    let manifest = read_record(&output, "manifest.json")?;
-    let mut legacy = manifest.clone();
-    legacy["version"] = json!(1);
-    write_json(&manifest_path, &legacy)?;
-    refuses(paint(&output, false), "Legacy build");
-    write_json(&manifest_path, &manifest)?;
-    let file = output.join(path(&manifest["episodes"][0]["file"])?);
-    fs::write(file, "Changed!").map_err(io)?;
-    refuses(paint(&output, false), "Built subtitle changed");
-    assert!(!output.join("renders").exists());
     Ok(())
 }
 
@@ -569,163 +417,21 @@ fn native_unicode_kerning_padding_changes_libass_pixels() -> Result<(), String> 
 }
 
 #[test]
-fn rejects_oversized_fonts_without_replacing_the_review() -> Result<(), String> {
-    let (root, _work, output) = one_edition()?;
-    paint(&output, false)?;
-    inspect(&output)?;
-    let review = output.join("renders/S01E01.json");
-    let previous = fs::read(&review).map_err(io)?;
-    let fonts = root.path().join("fonts");
-    fs::create_dir(&fonts).map_err(io)?;
-    let font = fonts.join("oversized.ttf");
-    let size = delivery::MAX_FONT_BYTES + 1;
-    File::create(&font)
-        .and_then(|f| f.set_len(size))
-        .map_err(io)?;
-    refuses(
-        renderer::render(&output, EPISODE, None, None, Some(&fonts), false),
-        "file-size limit",
-    );
-    assert_eq!(fs::metadata(font).map_err(io)?.len(), size);
-    assert_eq!(fs::read(&review).map_err(io)?, previous);
-    assert_eq!(delivery::qa(&output)?["ok"], true);
-    Ok(())
-}
-
-#[test]
-fn failed_render_preserves_review_and_retry_requires_fresh_inspection() -> Result<(), String> {
-    let (_root, _work, output) = one_edition()?;
-    let initial = paint(&output, false)?;
-    let record = inspect(&output)?;
-    let frame = path(&initial["frames"][0]["file"])?;
-    let before = [
-        Path::new("renders/S01E01.json"),
-        path(&record["receipt_file"])?,
-        frame,
-    ]
-    .map(|p| (output.join(p), fs::read(output.join(p))));
-    let subtitle = output.join(path(&episode(&output)?["file"])?);
-    let original = fs::read(&subtitle).map_err(io)?;
-    let mut changed = original.clone();
-    changed[0] ^= 1;
-    fs::write(&subtitle, changed).map_err(io)?;
-    refuses(paint(&output, false), "Built subtitle changed");
-    for (file, bytes) in before {
-        assert_eq!(fs::read(file).map_err(io)?, bytes.map_err(io)?);
+fn multi_frame_render_publishes_frames_in_sample_order() -> Result<(), String> {
+    let (_root, work) = workspace(
+        &[(
+            "S01E01.srt",
+            "1\n00:00:01,000 --> 00:00:02,000\nFirst\n\n2\n00:00:03,000 --> 00:00:04,000\nSecond\n\n3\n00:00:05,000 --> 00:00:06,000\nThird\n",
+        )],
+        "en",
+    )?;
+    let edition = edition(&work)?;
+    let evidence = paint(&edition, true)?;
+    let frames = evidence["frames"].as_array().ok_or("Expected frames")?;
+    assert_eq!(frames.len(), 3);
+    for (i, (frame, time)) in frames.iter().zip([1.5, 3.5, 5.5]).enumerate() {
+        assert_eq!(frame["time_seconds"], time);
+        assert!(path(&frame["file"])?.ends_with(format!("frame-{:04}.png", i + 1)));
     }
-    fs::write(subtitle, original).map_err(io)?;
-    assert_eq!(delivery::qa(&output)?["ok"], true);
-    let fresh = paint(&output, false)?;
-    assert_ne!(fresh["frames"][0]["file"], initial["frames"][0]["file"]);
-    assert!(
-        fresh["frames"]
-            .as_array()
-            .ok_or("expected frames")?
-            .iter()
-            .all(|f| f["reviewed"] == false)
-    );
-    refuses(delivery::qa(&output), "Inspect every");
-    Ok(())
-}
-
-#[test]
-fn old_sampler_requires_rerender_without_editing_sources_or_worksheets() -> Result<(), String> {
-    let (_root, work, output) = one_edition()?;
-    let files = [
-        work.join("sources/s0001.ass"),
-        work.join("worksheets/s0001.json"),
-    ];
-    let before = files.each_ref().map(fs::read);
-    let evidence = paint(&output, false)?;
-    let mut receipt = receipt(&output, &evidence)?;
-    let mut review = inspect(&output)?;
-    let receipt_file = output.join(path(&review["receipt_file"])?);
-    receipt["recipe"]["sampler"] = json!(sampling::SAMPLER_VERSION - 1);
-    write_json(&receipt_file, &receipt)?;
-    review["receipt_sha256"] = json!(digest(&fs::read(receipt_file).map_err(io)?));
-    write_json(&output.join("renders/S01E01.json"), &review)?;
-    refuses(delivery::qa(&output), "recipe changed");
-    assert_eq!(edition(&work)?, output);
-    paint(&output, false)?;
-    inspect(&output)?;
-    assert_eq!(delivery::qa(&output)?["ok"], true);
-    for (file, bytes) in files.into_iter().zip(before) {
-        assert_eq!(fs::read(file).map_err(io)?, bytes.map_err(io)?);
-    }
-    Ok(())
-}
-
-#[test]
-fn rejects_corrupted_frame_and_refuses_to_package_tampered_subtitles() -> Result<(), String> {
-    let (root, _work, output) = one_edition()?;
-    let evidence = paint(&output, false)?;
-    let frame = &evidence["frames"][0];
-    frame_pixels(&output, frame)?;
-    inspect(&output)?;
-    let image = output.join(path(&frame["file"])?);
-    let mut damaged = fs::read(&image).map_err(io)?;
-    damaged[30] ^= 1;
-    fs::write(image, damaged).map_err(io)?;
-    refuses(delivery::qa(&output), "Rendered image changed");
-    paint(&output, false)?;
-    inspect(&output)?;
-    let zip = root.path().join("verified.zip");
-    let episode = episode(&output)?;
-    let subtitle = output.join(path(&episode["file"])?);
-    let original = delivery::subtitle_snapshot(&output, &episode)?;
-    fs::write(&subtitle, b"changed subtitle").map_err(io)?;
-    refuses(delivery::package(&output, &zip), "Built subtitle changed");
-    assert!(!zip.exists());
-    fs::write(subtitle, &original).map_err(io)?;
-    let packaged = delivery::package(&output, &zip)?;
-    let archive = fs::read(zip).map_err(io)?;
-    assert_eq!(packaged["sha256"], digest(&archive));
-    assert_eq!(packaged["episodes"], 1);
-    assert_single_zip_entry(
-        &archive,
-        episode["file"].as_str().ok_or("expected subtitle file")?,
-        &original,
-    )
-    .map_err(io)?;
-    Ok(())
-}
-
-fn le_u16(bytes: &[u8]) -> u16 {
-    u16::from_le_bytes(bytes[..2].try_into().expect("ZIP 16-bit field"))
-}
-
-fn le_u32(bytes: &[u8]) -> usize {
-    u32::from_le_bytes(bytes[..4].try_into().expect("ZIP 32-bit field")) as usize
-}
-
-fn assert_single_zip_entry(archive: &[u8], filename: &str, expected: &[u8]) -> std_io::Result<()> {
-    assert_eq!(&archive[..4], b"PK\x03\x04");
-    let end = &archive[archive.len() - 22..];
-    assert_eq!(
-        &end[..4],
-        b"PK\x05\x06",
-        "fixture archive has no ZIP comment"
-    );
-    assert_eq!(le_u16(&end[8..]), 1);
-    assert_eq!(le_u16(&end[10..]), 1);
-    let offset = le_u32(&end[16..]);
-    let central = &archive[offset..archive.len() - 22];
-    assert_eq!(central.len(), le_u32(&end[12..]));
-    assert_eq!(&central[..4], b"PK\x01\x02");
-    assert_eq!(le_u32(&central[42..]), 0);
-    let central_name = usize::from(le_u16(&central[28..]));
-    assert_eq!(&central[46..46 + central_name], filename.as_bytes());
-    assert_eq!(le_u32(&central[24..]), expected.len());
-    assert_eq!(le_u32(&central[16..]), crc32fast::hash(expected) as usize);
-    let local_name = usize::from(le_u16(&archive[26..]));
-    assert_eq!(&archive[30..30 + local_name], filename.as_bytes());
-    let start = 30 + local_name + usize::from(le_u16(&archive[28..]));
-    let payload = &archive[start..start + le_u32(&central[20..])];
-    assert_eq!(le_u16(&central[10..]), 8);
-    let mut unpacked = Vec::new();
-    DeflateDecoder::new(payload)
-        .take(expected.len() as u64 + 1)
-        .read_to_end(&mut unpacked)?;
-    assert_eq!(unpacked, expected);
     Ok(())
 }

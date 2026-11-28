@@ -70,7 +70,7 @@ pub(super) fn has_ltr_with_classes(
     })
 }
 
-pub(super) fn validate(text: &str, kind: &str) -> Result<(), String> {
+pub(crate) fn validate(text: &str, kind: &str) -> Result<(), String> {
     let mut stack = Vec::new();
     pieces(text, kind, |piece, value| {
         if piece != Text {

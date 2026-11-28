@@ -141,7 +141,7 @@ impl SubtitleDocument {
             if value.trim().is_empty() {
                 continue;
             }
-            let (line, base, value) = if value.trim().bytes().all(|byte| byte.is_ascii_digit()) {
+            let (line, base, value) = if value.trim().chars().all(char::is_numeric) {
                 lines
                     .next()
                     .ok_or_else(|| invalid_line(line, "missing cue timing"))?

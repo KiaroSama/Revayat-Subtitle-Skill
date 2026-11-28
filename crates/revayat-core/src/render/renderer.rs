@@ -3,19 +3,21 @@ use super::delivery::{
     load_build, subtitle_snapshot,
 };
 use super::sampling::{SAMPLER_VERSION, changed_indices, requested_fonts, samples};
-use crate::png_validation::{MAX_PNG_BYTES, decode_dimensions};
+use crate::markup::font::check_persian_glyphs;
 use crate::process_control::{RunError, RunOptions, run_owned};
 use crate::publication::{publish_bytes, rename_noreplace};
 use crate::runtime::files::{
-    file_fingerprint, local_path, output_directory, read_limited, write_json,
-    write_json_with_commit,
+    file_fingerprint, fingerprint_with_handle, local_path, open_artifact, output_directory,
+    read_limited, unchanged, write_json, write_json_with_commit,
 };
 use crate::subtitle_formats::document::Document;
 use crate::workflow::contract::{io_error, item, items, linked, string, value_error};
 use crate::workflow::workspace::{digest, display_path, stage, utf8_path};
+use same_file::Handle;
 use serde_json::{Value, json};
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -89,7 +91,11 @@ fn absolute(path: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn run(args: &[String], cwd: Option<&Path>, timeout: Duration) -> Result<Vec<u8>, String> {
+pub(super) fn run(
+    args: &[String],
+    cwd: Option<&Path>,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     run_owned(
         args,
         &RunOptions {
@@ -107,6 +113,7 @@ fn run(args: &[String], cwd: Option<&Path>, timeout: Duration) -> Result<Vec<u8>
 }
 
 pub fn doctor(override_path: Option<&str>) -> Result<Value, String> {
+    let bundled = bundled_fonts_dir().map(|dir| dir.join("BKOODB.TTF"));
     let attempt: Result<Value, String> = (|| {
         let executable = ffmpeg_path(override_path)?;
         let name = utf8_path(&executable)?;
@@ -135,7 +142,16 @@ pub fn doctor(override_path: Option<&str>) -> Result<Value, String> {
         )
     })();
     match attempt {
-        Ok(report) => Ok(report),
+        Ok(mut report) => {
+            if let Some(path) = bundled.filter(|path| path.exists()) {
+                let ok = read_limited(&path, MAX_FONT_BYTES).is_ok_and(|data| {
+                    check_persian_glyphs(&data, 0)
+                        .is_ok_and(|report| report.missing_codepoints.is_empty())
+                });
+                report["bundled_font_ok"] = json!(ok);
+            }
+            Ok(report)
+        }
         Err(error) if error.starts_with("subprocess.TimeoutExpired: ") => Err(error),
         Err(error) => Ok(
             json!({"ready": false, "error": error.split_once(": ").map_or(error.as_str(), |(_, msg)| msg)}),
@@ -279,25 +295,38 @@ fn stage_fonts(fonts: &Path, stage: &Path) -> Result<Vec<Value>, String> {
         {
             continue;
         }
-        let info = file_fingerprint(&path, MAX_FONT_BYTES)?;
-        bytes += info["bytes"]
-            .as_u64()
-            .ok_or_else(|| value_error("Invalid font fingerprint size"))?;
+        let file = open_artifact(&path).map_err(io_error)?;
+        let before = file.metadata().map_err(io_error)?;
+        if before.len() > MAX_FONT_BYTES {
+            return Err(value_error("Font exceeds the supported file-size limit"));
+        }
+        bytes += before.len();
         if bytes > 64 * 1024 * 1024 || found.len() >= 128 {
             return Err(value_error(
                 "Selected fonts exceed the 64 MiB/128-file budget",
             ));
         }
-        let raw = read_limited(&path, MAX_FONT_BYTES)?;
-        if info["bytes"] != raw.len() || info["sha256"] != digest(&raw) {
+        let owned = Handle::from_file(file).map_err(io_error)?;
+        let mut raw = Vec::new();
+        owned
+            .as_file()
+            .take(MAX_FONT_BYTES + 1)
+            .read_to_end(&mut raw)
+            .map_err(io_error)?;
+        if raw.len() as u64 != before.len()
+            || !unchanged(&before, &owned.as_file().metadata().map_err(io_error)?)
+        {
             return Err(value_error("Font changed during render staging"));
         }
         let name = path
             .file_name()
             .ok_or_else(|| value_error("Font has no filename"))?;
-        let staged = target.join(name);
-        publish_bytes(&staged, &raw).map_err(io_error)?;
-        if file_fingerprint(&staged, MAX_FONT_BYTES)? != info {
+        let glyphs = check_persian_glyphs(&raw, 0).map_err(|error| {
+            value_error(format!("Invalid font {}: {error}", name.to_string_lossy()))
+        })?;
+        let info = json!({"name":name.to_string_lossy(),"bytes":raw.len(),"sha256":digest(&raw),"persian_glyphs_missing":glyphs.missing_codepoints.len()});
+        publish_bytes(&target.join(name), &raw).map_err(io_error)?;
+        if !identity_matches(&path, &owned, &before)? {
             return Err(value_error("Font changed during render staging"));
         }
         found.push(info);
@@ -308,61 +337,23 @@ fn stage_fonts(fonts: &Path, stage: &Path) -> Result<Vec<Value>, String> {
     Ok(found)
 }
 
-fn args_at(
-    executable: &str,
-    video: Option<&str>,
-    seconds: &Value,
-    filter: &str,
-    filename: &str,
-) -> Vec<String> {
-    let mut command: Vec<_> = [
-        executable,
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        "-y",
-        "-threads",
-        "1",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    let seconds = seconds.to_string();
-    if let Some(video) = video {
-        command.extend(
-            ["-ss", &seconds, "-i", video]
-                .into_iter()
-                .map(str::to_owned),
-        );
-    } else {
-        command.extend(
-            ["-f", "lavfi", "-i", "color=c=0x202020:s=1280x720:r=1:d=1"]
-                .into_iter()
-                .map(str::to_owned),
-        );
+fn identity_matches(path: &Path, initial: &Handle, before: &fs::Metadata) -> Result<bool, String> {
+    let file = open_artifact(path).map_err(io_error)?;
+    let now = file.metadata().map_err(io_error)?;
+    Ok(unchanged(&now, before) && Handle::from_file(file).map_err(io_error)? == *initial)
+}
+
+fn verify_render_input(
+    path: &Path,
+    initial: &(Value, Handle, fs::Metadata),
+    maximum: u64,
+) -> Result<bool, String> {
+    const REHASH_LIMIT: u64 = 16 * 1024 * 1024;
+    let (expected, handle, metadata) = initial;
+    if !identity_matches(path, handle, metadata)? {
+        return Ok(false);
     }
-    let filters = format!("settb=AVTB,setpts=PTS-STARTPTS+{seconds}/TB,{filter}");
-    command.extend(
-        [
-            "-filter_threads",
-            "1",
-            "-vf",
-            &filters,
-            "-frames:v",
-            "1",
-            "-update",
-            "1",
-            "-pix_fmt",
-            "rgb24",
-            "-threads",
-            "1",
-            filename,
-        ]
-        .into_iter()
-        .map(str::to_owned),
-    );
-    command
+    Ok(metadata.len() > REHASH_LIMIT || file_fingerprint(path, maximum)? == *expected)
 }
 
 pub fn render(
@@ -386,31 +377,16 @@ pub fn render(
         .ok_or_else(|| value_error("Episode ID is not in this build"))?;
     let required = samples(doc, all_cues, &changed_indices(episode)?)?;
     let deadline = Instant::now() + Duration::from_secs(900);
-    let fingerprint = file_fingerprint(&ffmpeg, MAX_RENDERER_BYTES)?;
-    let bytes = run(
-        &[executable.into(), "-hide_banner".into(), "-version".into()],
-        None,
-        Duration::from_secs(15),
-    )?;
-    let version = std::str::from_utf8(&bytes)
-        .map_err(value_error)?
-        .lines()
-        .next()
-        .ok_or_else(|| "IndexError: list index out of range".to_owned())?
-        .chars()
-        .take(500)
-        .collect::<String>();
-    let mut renderer = fingerprint.clone();
-    renderer["version"] = json!(version);
+    let fingerprint = fingerprint_with_handle(&ffmpeg, MAX_RENDERER_BYTES)?;
     let video_path = video.map(absolute).transpose()?;
     let video = video_path.as_deref();
     let video_fingerprint = video
-        .map(|path| file_fingerprint(path, MAX_VIDEO_BYTES))
+        .map(|path| fingerprint_with_handle(path, MAX_VIDEO_BYTES))
         .transpose()?;
     let video_arg = video.map(utf8_path).transpose()?;
     let default_fonts = fonts.is_none().then(bundled_fonts_dir).flatten();
     let fonts = fonts.or(default_fonts.as_deref());
-    let mut recipe = json!({"sampler":SAMPLER_VERSION,"profile":"rgb24-v1","renderer":renderer,"fonts":[],"requested_fonts":requested_fonts(doc)?,"font_resolution":"system fallback requires visual inspection; selected system font files are not attested","video":video_fingerprint});
+    let mut recipe = json!({"sampler":SAMPLER_VERSION,"profile":"rgb24-v1","renderer":null,"fonts":[],"requested_fonts":requested_fonts(doc)?,"font_resolution":"system fallback requires visual inspection; selected system font files are not attested","video":video_fingerprint.as_ref().map(|info| &info.0)});
     let staging = stage(build, ".render-")?;
     let stage = staging.path();
     let staged_frames = output_directory(stage, &format!("{episode_id}-"))?;
@@ -425,59 +401,37 @@ pub fn render(
         recipe["fonts"] = json!(stage_fonts(fonts, stage)?);
         filter.push_str(":fontsdir=fonts");
     }
-    let relative = staged_frames
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| value_error("Render directory has no filename"))?;
-    let mut frames = Vec::new();
-    let mut bytes = 0;
-    for (i, mut sample) in required.into_iter().enumerate() {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(value_error(
-                "Render exceeded its 900-second episode budget; existing evidence remains intact",
-            ));
-        }
-        let filename = format!("frame-{:04}.png", i + 1);
-        let command = args_at(
-            executable,
-            video_arg,
-            &sample["time_seconds"],
-            &filter,
-            &filename,
-        );
-        run(
-            &command,
-            Some(stage),
-            remaining.min(Duration::from_secs(45)),
-        )?;
-        let path = stage.join(&filename);
-        if !fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() >= 100) {
-            return Err(value_error(
-                "FFmpeg produced no image at the requested time",
-            ));
-        }
-        let raw = read_limited(&path, MAX_PNG_BYTES as u64)?;
-        let (width, height) = decode_dimensions(&raw)?;
-        bytes += raw.len() as u64;
-        if bytes > 2 * 1024 * 1024 * 1024 {
-            return Err(value_error(
-                "Render exceeded its 2 GiB episode artifact budget",
-            ));
-        }
-        publish_bytes(&staged_frames.join(&filename), &raw).map_err(io_error)?;
-        sample["file"] = json!(format!("renders/{relative}/{filename}"));
-        sample["sha256"] = json!(digest(&raw));
-        sample["width"] = json!(width);
-        sample["height"] = json!(height);
-        frames.push(sample);
+    let bytes = run(
+        &[executable.into(), "-hide_banner".into(), "-version".into()],
+        None,
+        Duration::from_secs(15),
+    )?;
+    let version = std::str::from_utf8(&bytes)
+        .map_err(value_error)?
+        .lines()
+        .next()
+        .ok_or_else(|| value_error("FFmpeg -version produced empty output"))?
+        .chars()
+        .take(500)
+        .collect::<String>();
+    let mut renderer = fingerprint.0.clone();
+    renderer["version"] = json!(version);
+    recipe["renderer"] = renderer;
+    let frames = super::frames::FrameJob {
+        stage,
+        staged_frames: &staged_frames,
+        executable,
+        video: video_arg,
+        filter: &filter,
+        deadline,
     }
-    if let Some(path) = video
-        && file_fingerprint(path, MAX_VIDEO_BYTES)? != recipe["video"]
+    .render(&required)?;
+    if let (Some(path), Some(initial)) = (video, video_fingerprint.as_ref())
+        && !verify_render_input(path, initial, MAX_VIDEO_BYTES)?
     {
         return Err(value_error("Video changed during rendering"));
     }
-    if file_fingerprint(&ffmpeg, MAX_RENDERER_BYTES)? != fingerprint {
+    if !verify_render_input(&ffmpeg, &fingerprint, MAX_RENDERER_BYTES)? {
         return Err(value_error("Renderer changed during rendering"));
     }
     if Instant::now() > deadline {

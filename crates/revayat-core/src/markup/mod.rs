@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::workflow::contract::markup_python_type as python_type;
 use fancy_regex::Regex as FancyRegex;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -18,11 +19,11 @@ macro_rules! pattern {
 
 pub(crate) mod bidi;
 pub(crate) mod bidi_prose;
-mod font;
+pub mod font;
 mod tokens;
 
 pub use crate::text_pipeline::anchor_rtl_line;
-pub use font::{FontMetrics, font_metrics};
+pub use font::{FontMetrics, PersianGlyphReport, check_persian_glyphs, font_metrics};
 pub(crate) use tokens::drawing_in;
 use tokens::{
     Piece::{Drawing, Tag, Text},
@@ -111,6 +112,40 @@ pub fn ass_commands(block: &str) -> Result<Vec<(String, String)>, String> {
     Ok(out)
 }
 
+pub(crate) fn is_decoder_active_srt_tag(full_text: &str, tag_start: usize, tag_str: &str) -> bool {
+    if !tag_fits(tag_str) {
+        return false;
+    }
+    let Some(body) = tag_str
+        .strip_prefix('<')
+        .and_then(|tag| tag.strip_suffix('>'))
+    else {
+        return false;
+    };
+    let closing = body.starts_with('/');
+    let body = body.strip_prefix('/').unwrap_or(body);
+    let name = body
+        .trim_start_matches(' ')
+        .split(' ')
+        .next()
+        .unwrap_or_default();
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "font" | "b" | "i" | "u" | "s" | "br" | "br/"
+    ) || (name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"_/".contains(&b))
+        && !body.starts_with(' ')
+        && (closing || tag_start == 0 || full_text.as_bytes().get(tag_start - 1) != Some(&b'<')))
+}
+
+fn starts_tab_font(tag: &str) -> bool {
+    // FFmpeg keeps these literal; refuse to join them across a removed comment.
+    tag.get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("<font"))
+        && tag.as_bytes().get(5) == Some(&b'\t')
+}
+
 pub fn uncomment(text: String, kind: String) -> Result<String, String> {
     let (mut result, mut cursor, mut drawing) = (String::with_capacity(text.len()), 0, false);
     let (mut boundaries, mut active) = (Vec::new(), Vec::new());
@@ -150,23 +185,9 @@ pub fn uncomment(text: String, kind: String) -> Result<String, String> {
             if boundaries.peek().is_none_or(|&p| p >= tag.end()) || !tag_fits(tag.as_str()) {
                 continue;
             }
-            let closing = tag.as_str().starts_with("</");
-            let body = &tag.as_str()[if closing { 2 } else { 1 }..tag.as_str().len() - 1];
-            let name = body
-                .trim_start_matches(' ')
-                .split(' ')
-                .next()
-                .unwrap_or_default();
-            let known = matches!(
-                name.to_ascii_lowercase().as_str(),
-                "font" | "b" | "i" | "u" | "s" | "br" | "br/"
-            );
-            let likely = name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'/'))
-                && !body.starts_with(' ')
-                && (closing || tag.start() == 0 || result.as_bytes()[tag.start() - 1] != b'<');
-            if known || likely {
+            if is_decoder_active_srt_tag(&result, tag.start(), tag.as_str())
+                || starts_tab_font(tag.as_str())
+            {
                 return Err(ACTIVATED.into());
             }
         }
@@ -215,23 +236,6 @@ pub fn remap_resets(text: String, mapping: Value) -> Result<String, String> {
     }
     result.push_str(&text[cursor..]);
     Ok(result)
-}
-
-fn python_type(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "NoneType",
-        Value::Bool(_) => "bool",
-        Value::Number(n) if n.is_f64() => "float",
-        Value::Number(_) => "int",
-        Value::String(_) => "str",
-        Value::Array(_) => "list",
-        Value::Object(map) if map.contains_key("$int") => "int",
-        Value::Object(map) if map.contains_key("$num") => "float",
-        Value::Object(map) if map.contains_key("$set") => "set",
-        Value::Object(map) if map.contains_key("$tuple") => "tuple",
-        Value::Object(map) if map.contains_key("$bytes") => "bytes",
-        Value::Object(_) => "dict",
-    }
 }
 
 pub fn validate_bidi(text: String, kind: String) -> Result<(), String> {

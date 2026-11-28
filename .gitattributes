@@ -1,10 +1,18 @@
 * text=auto
-*.py text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
 *.md text eol=lf
 *.json text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
-*.sh text eol=lf
-*.ps1 text eol=lf
+*.tsv text eol=lf
+*.txt text eol=lf
+*.pem text eol=lf
 *.ass text eol=lf
 *.srt text eol=lf
+*.ttf binary
+*.TTF binary
+*.otf binary
+*.cer binary
+*.png binary

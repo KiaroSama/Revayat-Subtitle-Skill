@@ -279,45 +279,7 @@ pub(super) fn wrap_with_context(
 }
 
 fn balanced(text: &str, kind: &str) -> bool {
-    let mut stack = Vec::new();
-    let mut feed = |prose: &str| {
-        for c in prose.chars() {
-            match c {
-                '\u{202a}' | '\u{202b}' | '\u{202d}' | '\u{202e}' => stack.push(false),
-                '\u{2066}'..='\u{2068}' => stack.push(true),
-                PDF if stack.pop() != Some(false) => return false,
-                '\u{2069}' => {
-                    while stack.last() == Some(&false) {
-                        stack.pop();
-                    }
-                    if stack.pop().is_none() {
-                        return false;
-                    }
-                }
-                _ => {}
-            }
-            if stack.len() > 125 {
-                return false;
-            }
-        }
-        true
-    };
-    let Ok(tokens) = tokens::segments(text, kind) else {
-        return false;
-    };
-    let mut drawing = false;
-    for (prose, tag) in tokens {
-        if !drawing && !feed(prose) {
-            return false;
-        }
-        if kind == "ass" {
-            let Ok(next) = drawing_mode(tag, drawing) else {
-                return false;
-            };
-            drawing = next;
-        }
-    }
-    stack.is_empty()
+    crate::markup::bidi::validate(text, kind).is_ok()
 }
 
 fn repair_unbalanced_scopes(mut text: String, kind: &str) -> Result<String, String> {

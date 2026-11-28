@@ -5,10 +5,12 @@
     reason = "Preserve the Python bridge signatures"
 )]
 use serde_json::{Value, json};
+mod ass;
 pub mod conversion;
 pub mod document;
 mod markup;
 mod model;
+mod srt;
 #[cfg(test)]
 mod tests;
 mod timing;

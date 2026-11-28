@@ -12,6 +12,7 @@ use std::{
 pub const VIDEO_SAMPLE_RATE: u32 = 16_000;
 pub const DEFAULT_FFMPEG_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_FFMPEG_TIMEOUT: Duration = Duration::from_secs(86_400);
+const BYTE_LIMIT: &str = "output exceeded its byte limit";
 const POLL: Duration = Duration::from_millis(10);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 // Longer decoded audio cannot fit in the aligner's 2^22 10 ms frames.
@@ -56,7 +57,49 @@ pub fn extract_pcm_via_ffmpeg_with_timeout(
     ffmpeg_bin: &str,
     timeout: Duration,
 ) -> Result<Vec<i16>, SyncError> {
+    extract_pcm_via_ffmpeg_with_stream(video_path, ffmpeg_bin, timeout, "a:0")
+}
+
+pub fn validate_audio_stream(spec: &str) -> Result<String, SyncError> {
+    let index = spec.strip_prefix("a:").unwrap_or(spec);
+    if let Ok(number) = index.parse::<u8>()
+        && number <= 64
+        && index == number.to_string()
+    {
+        return Ok(format!("a:{number}"));
+    }
+    if spec.strip_prefix("a:m:language:").is_some_and(|language| {
+        (2..=3).contains(&language.len()) && language.bytes().all(|b| b.is_ascii_lowercase())
+    }) {
+        return Ok(spec.to_owned());
+    }
+    Err(SyncError::Config("invalid audio stream selector".into()))
+}
+
+pub fn extract_pcm_via_ffmpeg_with_stream(
+    video_path: &Path,
+    ffmpeg_bin: &str,
+    timeout: Duration,
+    stream: &str,
+) -> Result<Vec<i16>, SyncError> {
+    extract_with_trace(video_path, ffmpeg_bin, timeout, stream, &mut None)
+}
+
+#[doc(hidden)]
+pub fn extract_with_trace(
+    video_path: &Path,
+    ffmpeg_bin: &str,
+    timeout: Duration,
+    stream: &str,
+    trace: &mut Option<crate::diagnostics::AudioProbeTrace>,
+) -> Result<Vec<i16>, SyncError> {
     check_cancelled()?;
+    if ffmpeg_bin.trim().is_empty() {
+        return Err(SyncError::Config(
+            "FFmpeg executable must not be empty".into(),
+        ));
+    }
+    let stream = validate_audio_stream(stream)?;
     if timeout.is_zero() || timeout > MAX_FFMPEG_TIMEOUT {
         return Err(SyncError::Config(
             "FFmpeg timeout must be greater than 0 and at most 86400 seconds".into(),
@@ -68,18 +111,34 @@ pub fn extract_pcm_via_ffmpeg_with_timeout(
         timeout: timeout.min(Duration::from_secs(15)),
         ..deadline
     };
-    if probe_front_center(&video, ffmpeg_bin, probe_deadline) {
-        match extract_stream(&video, ffmpeg_bin, deadline, true) {
+    let has_center = probe_front_center(&video, ffmpeg_bin, probe_deadline, &stream)?;
+    deadline.remaining()?;
+
+    if has_center {
+        match extract_stream(&video, ffmpeg_bin, deadline, true, &stream) {
             Ok(pcm) if audible_center(&pcm) => {
                 deadline.remaining()?;
+                *trace = Some(crate::diagnostics::AudioProbeTrace {
+                    has_center,
+                    mode: crate::diagnostics::AudioMix::Center,
+                });
                 return Ok(pcm);
             }
             Err(SyncError::Cancelled) => return Err(SyncError::Cancelled),
-            _ => {}
+            Err(SyncError::Ffmpeg(message)) if message.starts_with(BYTE_LIMIT) => {
+                return Err(SyncError::Ffmpeg(message));
+            }
+            _ => {
+                deadline.remaining()?;
+            }
         }
     }
-    let pcm = extract_stream(&video, ffmpeg_bin, deadline, false)?;
+    let pcm = extract_stream(&video, ffmpeg_bin, deadline, false, &stream)?;
     deadline.remaining()?;
+    *trace = Some(crate::diagnostics::AudioProbeTrace {
+        has_center,
+        mode: crate::diagnostics::AudioMix::Downmix,
+    });
     Ok(pcm)
 }
 
@@ -140,7 +199,12 @@ fn audible_center(pcm: &[i16]) -> bool {
             >= 400.0 * pcm.len() as f64
 }
 
-fn probe_front_center(video: &Path, ffmpeg_bin: &str, deadline: FfmpegDeadline) -> bool {
+fn probe_front_center(
+    video: &Path,
+    ffmpeg_bin: &str,
+    deadline: FfmpegDeadline,
+    stream: &str,
+) -> Result<bool, SyncError> {
     let ffmpeg = Path::new(ffmpeg_bin);
     let probe = ffmpeg.with_file_name(
         if ffmpeg
@@ -152,25 +216,41 @@ fn probe_front_center(video: &Path, ffmpeg_bin: &str, deadline: FfmpegDeadline) 
             "ffprobe"
         },
     );
-    query_front_center(Command::new(probe), video, deadline)
+    query_front_center(Command::new(probe), video, deadline, stream)
 }
 
-fn query_front_center(mut command: Command, video: &Path, deadline: FfmpegDeadline) -> bool {
+fn query_front_center(
+    mut command: Command,
+    video: &Path,
+    deadline: FfmpegDeadline,
+    stream: &str,
+) -> Result<bool, SyncError> {
     command
         .args([
             "-v",
             "error",
             "-select_streams",
-            "a:0",
+            stream,
             "-show_entries",
             "stream=channels,channel_layout",
             "-of",
             "json",
         ])
         .arg(video);
-    let Ok((status, stdout, _)) = run_ffmpeg(command, deadline) else {
-        return false;
+    let (status, mut stdout, _) = match run_ffmpeg_to_files(command, deadline) {
+        Ok(files) => files,
+        Err(SyncError::Cancelled) => return Err(SyncError::Cancelled),
+        Err(_) => return Ok(false),
     };
+    let mut bytes = Vec::new();
+    if Read::by_ref(&mut stdout)
+        .take(65_537)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() > 65_536
+    {
+        return Ok(false);
+    }
     #[derive(serde::Deserialize)]
     struct Probe {
         streams: [AudioStream; 1],
@@ -180,11 +260,11 @@ fn query_front_center(mut command: Command, video: &Path, deadline: FfmpegDeadli
         channels: u32,
         channel_layout: String,
     }
-    status.success()
-        && serde_json::from_slice::<Probe>(&stdout).is_ok_and(|probe| {
+    Ok(status.success()
+        && serde_json::from_slice::<Probe>(&bytes).is_ok_and(|probe| {
             let [stream] = probe.streams;
             has_front_center_channel(stream.channels, &stream.channel_layout)
-        })
+        }))
 }
 
 fn extract_stream(
@@ -192,12 +272,13 @@ fn extract_stream(
     ffmpeg_bin: &str,
     deadline: FfmpegDeadline,
     center: bool,
+    stream: &str,
 ) -> Result<Vec<i16>, SyncError> {
     let mut command = Command::new(ffmpeg_bin);
     command
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(video)
-        .args(["-map", "0:a:0", "-vn", "-ar", "16000"]);
+        .args(["-map", &format!("0:{stream}"), "-vn", "-ar", "16000"]);
     let filter = if center {
         "pan=mono|c0=FC,aresample=async=1:first_pts=0"
     } else {
@@ -205,19 +286,23 @@ fn extract_stream(
         "aresample=async=1:first_pts=0"
     };
     command.args(["-af", filter, "-f", "s16le", "-"]);
-    let (status, stdout, stderr) = run_ffmpeg(command, deadline)?;
+    let (status, mut stdout, stderr) = run_ffmpeg_to_files(command, deadline)?;
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr);
         let message = stderr.lines().next().unwrap_or("no error output");
         return Err(SyncError::Ffmpeg(format!("{status}: {message}")));
     }
-    decode_pcm(&stdout)
+    let len = stdout
+        .metadata()
+        .map_err(|error| SyncError::io("Read FFmpeg PCM", error))?
+        .len();
+    decode_pcm_reader(&mut stdout, len)
 }
 
-fn run_ffmpeg(
+fn run_ffmpeg_to_files(
     mut command: Command,
     deadline: FfmpegDeadline,
-) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), SyncError> {
+) -> Result<(ExitStatus, File, Vec<u8>), SyncError> {
     // Capture in anonymous files so inherited pipe handles cannot hang a reader during cleanup.
     let capture = |error| SyncError::io("Capture FFmpeg output", error);
     let (mut stdout, mut stderr) = (
@@ -257,20 +342,16 @@ fn run_ffmpeg(
     if stdout.metadata().map_err(capture)?.len() > MAX_PCM_BYTES
         || stderr.metadata().map_err(capture)?.len() > MAX_DIAGNOSTIC_BYTES
     {
-        return Err(SyncError::Ffmpeg("output exceeded its byte limit".into()));
+        return Err(SyncError::Ffmpeg(BYTE_LIMIT.into()));
     }
     stdout.rewind().map_err(capture)?;
     stderr.rewind().map_err(capture)?;
-    let (mut pcm, mut diagnostic) = (Vec::new(), Vec::new());
-    stdout
-        .take(MAX_PCM_BYTES + 1)
-        .read_to_end(&mut pcm)
-        .map_err(capture)?;
+    let mut diagnostic = Vec::new();
     stderr
         .take(8192)
         .read_to_end(&mut diagnostic)
         .map_err(capture)?;
-    Ok((status, pcm, diagnostic))
+    Ok((status, stdout, diagnostic))
 }
 
 fn await_ffmpeg(
@@ -293,7 +374,7 @@ fn await_ffmpeg(
                 .len()
                 > limit
             {
-                return Err(SyncError::Ffmpeg("output exceeded its byte limit".into()));
+                return Err(SyncError::Ffmpeg(BYTE_LIMIT.into()));
             }
         }
         thread::sleep(POLL.min(remaining));
@@ -301,21 +382,28 @@ fn await_ffmpeg(
 }
 
 #[cfg(unix)]
+fn child_pid(child: &dyn ChildWrapper) -> io::Result<rustix::process::Pid> {
+    i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .ok_or_else(|| io::Error::other("invalid child PID"))
+}
+
+#[cfg(unix)]
 fn leader_exited(child: &mut dyn ChildWrapper) -> io::Result<bool> {
-    use nix::{
-        errno::Errno,
-        sys::wait::{Id, WaitPidFlag, WaitStatus, waitid},
-        unistd::Pid,
+    use rustix::{
+        io::Errno,
+        process::{WaitId, WaitIdOptions, waitid},
     };
 
-    let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
-    // Keep the leader unreaped until the group is killed so its PID cannot be reused first.
+    let pid = child_pid(child)?;
+    // Do not reap the leader before terminating its process group.
     match waitid(
-        Id::Pid(Pid::from_raw(pid)),
-        WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG | WaitPidFlag::WNOWAIT,
+        WaitId::Pid(pid),
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
     ) {
-        Ok(status) => Ok(status != WaitStatus::StillAlive),
-        Err(Errno::EINTR) => Ok(false),
+        Ok(status) => Ok(status.is_some()),
+        Err(Errno::INTR) => Ok(false),
         Err(error) => Err(error.into()),
     }
 }
@@ -327,10 +415,9 @@ fn leader_exited(child: &mut dyn ChildWrapper) -> io::Result<bool> {
 
 fn terminate(child: &mut dyn ChildWrapper) -> io::Result<ExitStatus> {
     #[cfg(unix)]
-    match child.start_kill() {
-        Ok(()) => (),
-        Err(error) if error.raw_os_error() == Some(nix::errno::Errno::ESRCH as i32) => (),
-        Err(error) => return Err(error),
+    match rustix::process::kill_process_group(child_pid(child)?, rustix::process::Signal::KILL) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => (),
+        Err(error) => return Err(error.into()),
     }
     #[cfg(windows)]
     if let Err(error) = child.start_kill() {
@@ -381,8 +468,11 @@ pub fn read_wav_pcm16(path: &Path) -> Result<(u32, Vec<i16>), SyncError> {
             .ok_or_else(|| SyncError::Audio("truncated WAV chunk".into()))?;
         match &header[..4] {
             b"fmt " => {
+                if rate.is_some() {
+                    return Err(SyncError::Audio("duplicate WAV format chunk".into()));
+                }
                 if chunk.len() < 16
-                    || u16_at(chunk, 0)? != 1
+                    || !pcm_format(chunk)?
                     || u16_at(chunk, 2)? != 1
                     || u16_at(chunk, 14)? != 16
                     || u16_at(chunk, 12)? != 2
@@ -457,6 +547,52 @@ fn u32_at(bytes: &[u8], offset: usize) -> Result<u32, SyncError> {
         .ok_or_else(|| SyncError::Audio("truncated 32-bit WAV field".into()))
 }
 
+fn pcm_format(chunk: &[u8]) -> Result<bool, SyncError> {
+    const PCM_GUID: [u8; 16] = [1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113];
+    Ok(match u16_at(chunk, 0)? {
+        1 => true,
+        0xfffe if chunk.len() >= 40 => {
+            matches!(u16_at(chunk, 18)?, 0 | 16) && chunk[24..40] == PCM_GUID
+        }
+        _ => false,
+    })
+}
+
+fn decode_pcm_reader(reader: &mut impl Read, expected_len: u64) -> Result<Vec<i16>, SyncError> {
+    if expected_len > MAX_PCM_BYTES {
+        return Err(SyncError::Ffmpeg(BYTE_LIMIT.into()));
+    }
+    let mut out = Vec::with_capacity((expected_len / 2) as usize);
+    let mut buffer = [0; 65536];
+    let mut carry = 0;
+    let mut remaining = expected_len;
+    while remaining > 0 {
+        check_cancelled()?;
+        let limit = buffer.len().min(remaining as usize + carry);
+        let count = reader
+            .read(&mut buffer[carry..limit])
+            .map_err(|error| SyncError::io("Read FFmpeg PCM", error))?;
+        if count == 0 {
+            break;
+        }
+        remaining -= count as u64;
+        let end = count + carry;
+        out.extend(
+            buffer[..end]
+                .chunks_exact(2)
+                .map(|pair| i16::from_le_bytes([pair[0], pair[1]])),
+        );
+        carry = end % 2;
+        if carry != 0 {
+            buffer[0] = buffer[end - 1];
+        }
+    }
+    if remaining != 0 || carry != 0 || out.is_empty() {
+        return Err(SyncError::Audio("invalid PCM sample length".into()));
+    }
+    Ok(out)
+}
+
 fn decode_pcm(data: &[u8]) -> Result<Vec<i16>, SyncError> {
     if data.is_empty() || !data.len().is_multiple_of(2) {
         return Err(SyncError::Audio(
@@ -473,151 +609,5 @@ fn decode_pcm(data: &[u8]) -> Result<Vec<i16>, SyncError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{env, fs::OpenOptions};
-
-    fn probe_labeled_channels(layout: &str) -> bool {
-        let mut probe = Command::new("ffprobe");
-        probe.args(["-f", "lavfi"]);
-        let source = format!("anullsrc=cl={layout}:r=16000");
-        query_front_center(
-            probe,
-            Path::new(&source),
-            FfmpegDeadline::new(Duration::from_secs(5)),
-        )
-    }
-
-    #[test]
-    fn comma_in_a_channel_name_preserves_the_physical_center() {
-        for layout in [r"FC@A\,B+FL+FR", r"FL@A\,B+FR+FC"] {
-            assert!(probe_labeled_channels(layout), "{layout}");
-        }
-    }
-
-    #[test]
-    fn plus_in_a_channel_name_does_not_create_a_physical_center() {
-        // Four backslashes pass one escaped plus through both lavfi option parsers.
-        assert!(!probe_labeled_channels(r"FL+FR+BC@X\\\\+FC"));
-    }
-
-    fn owned_fixture(directory: &Path, role: &str, finish: bool) -> Command {
-        let mut command = Command::new(env::current_exe().unwrap());
-        command
-            .args([
-                "--exact",
-                "audio::tests::ffmpeg_timeout_kills_descendants_and_reaps_leader",
-            ])
-            .env("SUBSYNC_FFMPEG_FIXTURE_DIR", directory)
-            .env("SUBSYNC_FFMPEG_FIXTURE_ROLE", role)
-            .env(
-                "SUBSYNC_FFMPEG_FIXTURE_FINISH",
-                if finish { "1" } else { "0" },
-            );
-        command
-    }
-
-    fn marker(directory: &Path, role: &str) -> File {
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(directory.join(role))
-            .unwrap()
-    }
-
-    #[test]
-    #[expect(
-        clippy::zombie_processes,
-        reason = "The fixture intentionally exits before its descendant to verify owner cleanup"
-    )]
-    fn ffmpeg_timeout_kills_descendants_and_reaps_leader() {
-        if let Some(directory) = env::var_os("SUBSYNC_FFMPEG_FIXTURE_DIR") {
-            let directory = Path::new(&directory);
-            let role = env::var("SUBSYNC_FFMPEG_FIXTURE_ROLE").unwrap();
-            let finish = env::var("SUBSYNC_FFMPEG_FIXTURE_FINISH").unwrap() == "1";
-            let lock = marker(directory, &role);
-            lock.lock().unwrap();
-            fs::write(directory.join(format!("{role}.ready")), b"ready").unwrap();
-            if role == "leader" {
-                let mut descendant = owned_fixture(directory, "descendant", finish)
-                    .spawn()
-                    .unwrap();
-                let deadline = Instant::now() + Duration::from_secs(3);
-                while !directory.join("descendant.ready").is_file() {
-                    if let Some(status) = descendant.try_wait().unwrap() {
-                        panic!("descendant exited before it was ready: {status}");
-                    }
-                    assert!(Instant::now() < deadline, "descendant never started");
-                    thread::sleep(POLL);
-                }
-                if finish {
-                    return;
-                }
-            }
-            // Bound the fixture independently so a broken supervisor cannot leave it running.
-            thread::sleep(Duration::from_secs(9));
-            return;
-        }
-
-        for finish in [true, false] {
-            let directory = tempfile::tempdir().unwrap();
-            let before = Instant::now();
-            let outcome = run_ffmpeg(
-                owned_fixture(directory.path(), "leader", finish),
-                FfmpegDeadline::new(Duration::from_secs(3)),
-            );
-            if finish {
-                assert!(outcome.unwrap().0.success());
-            } else {
-                let error = outcome.unwrap_err().to_string();
-                assert!(error.contains("timed out"), "{error}");
-                assert!(!error.contains("cleanup failed"), "{error}");
-            }
-            assert!(before.elapsed() < Duration::from_secs(8));
-            for role in ["leader", "descendant"] {
-                assert!(directory.path().join(format!("{role}.ready")).is_file());
-                let file = marker(directory.path(), role);
-                let deadline = Instant::now() + Duration::from_secs(1);
-                while file.try_lock().is_err() {
-                    assert!(Instant::now() < deadline, "{role} is still running");
-                    thread::sleep(POLL);
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn front_center_requires_a_supported_layout_and_audible_pcm() {
-    for (channels, layout) in [
-        (6, "5.1"),
-        (6, "5.1(side)"),
-        (8, "7.1"),
-        (3, "3.0"),
-        (4, "4.0"),
-        (5, "5.0(side)"),
-        (6, "6.0"),
-        (8, "7.1(wide-side)"),
-        (3, "3 channels (FC@Voice+LFE+BC)"),
-    ] {
-        assert!(has_front_center_channel(channels, layout));
-    }
-    for (channels, layout) in [
-        (1, "mono"),
-        (2, "stereo"),
-        (4, "quad"),
-        (3, "2.1"),
-        (3, "3 channels (FL+FR+TFC)"),
-        (3, "FL+FR+BFC"),
-        (3, "FL+FR+BC@FC"),
-        (6, "6.0(front)"),
-    ] {
-        assert!(!has_front_center_channel(channels, layout));
-    }
-    assert!(!audible_center(&[]));
-    assert!(!audible_center(&[0, 19, -19]));
-    assert!(audible_center(&[20, -20]));
-}
+#[path = "audio_tests.rs"]
+mod tests;

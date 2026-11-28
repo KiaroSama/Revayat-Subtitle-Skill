@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod delivery;
+mod frames;
 pub mod renderer;
 pub mod sampling;
 
@@ -168,6 +169,7 @@ pub fn check_delivery(
         names,
         backgrounds,
         frame_count,
+        ..
     } = delivery::check_delivery(&build, require_review, ids.as_ref())?;
     Ok(json!({"$tuple": [manifest, names, {"$set": backgrounds}, frame_count]}))
 }

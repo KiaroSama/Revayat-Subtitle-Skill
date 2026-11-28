@@ -22,31 +22,124 @@ pub fn font_metrics(
     })
 }
 
-use super::{FancyRegex, Regex, python_space, regex_error};
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PersianGlyphReport {
+    pub valid_face: bool,
+    pub missing_codepoints: Vec<char>,
+}
 
-const TAG: &str = r"[a-zA-Z][^\t\n\r\x0c />]*";
-const GAP: &str = r"[\t\n\r\x0c /]";
-const SPACE: &str = r"[\t\n\r\x0c ]";
-const ATTR: &str = r#"(?<=['"\t\n\r\x0c /])[^\t\n\r\x0c />][^\t\n\r\x0c /=>]*"#;
-const VALUE: &str = r#"'[^']*'|"[^"]*"|(?!['"])[^>\t\n\r\x0c ]*"#;
+/// Check cmap coverage only; render and inspect the subtitle to verify shaping.
+pub fn check_persian_glyphs(
+    data: &[u8],
+    face_index: u32,
+) -> Result<PersianGlyphReport, ttf_parser::FaceParsingError> {
+    const PERSIAN: &str = "آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی۰۱۲۳۴۵۶۷۸۹«»،؟";
+    let face = ttf_parser::Face::parse(data, face_index)?;
+    let missing_codepoints = PERSIAN
+        .chars()
+        .filter(|&ch| face.glyph_index(ch).is_none_or(|glyph| glyph.0 == 0))
+        .collect();
+    Ok(PersianGlyphReport {
+        valid_face: true,
+        missing_codepoints,
+    })
+}
 
-fn tag_end(input: &str) -> Result<Option<usize>, String> {
-    let end = pattern!(
-        FancyRegex,
-        &format!(r"\A{TAG}{GAP}*(?:{ATTR}(?:{SPACE}*={SPACE}*(?:{VALUE}))?{GAP}*)*>?")
-    );
-    let matched = end.find(input).map_err(regex_error)?;
-    Ok(matched
-        .filter(|m| m.start() == 0 && m.as_str().ends_with('>'))
-        .map(|m| m.end()))
+use super::{Regex, python_space};
+
+struct StartTag<'a> {
+    name: &'a str,
+    values: Vec<(&'a str, &'a str)>,
+    end: usize,
+    self_closing: bool,
+}
+
+fn html_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+}
+
+fn scan_start_tag(input: &str) -> Option<StartTag<'_>> {
+    let bytes = input.as_bytes();
+    if !bytes.first()?.is_ascii_alphabetic() {
+        return None;
+    }
+    let mut pos = 1;
+    while bytes
+        .get(pos)
+        .is_some_and(|&b| !html_space(b) && !b"/>".contains(&b))
+    {
+        pos += 1;
+    }
+    let name = &input[..pos];
+    let mut values = Vec::new();
+    loop {
+        let self_closing = loop {
+            match *bytes.get(pos)? {
+                b'>' => break Some(false),
+                b'/' if bytes.get(pos + 1) == Some(&b'>') => break Some(true),
+                b if html_space(b) || b == b'/' => pos += 1,
+                _ => break None,
+            }
+        };
+        if let Some(self_closing) = self_closing {
+            return Some(StartTag {
+                name,
+                values,
+                end: pos + 1 + usize::from(self_closing),
+                self_closing,
+            });
+        }
+        if !html_space(bytes[pos - 1]) && !b"/'\"".contains(&bytes[pos - 1]) {
+            return None;
+        }
+        let start = pos;
+        pos += 1;
+        while bytes
+            .get(pos)
+            .is_some_and(|&b| !html_space(b) && !b"/=>".contains(&b))
+        {
+            pos += 1;
+        }
+        let key = &input[start..pos];
+        let delimiter = pos;
+        while bytes.get(pos).copied().is_some_and(html_space) {
+            pos += 1;
+        }
+        if bytes.get(pos) != Some(&b'=') {
+            continue;
+        }
+        let mut value = pos + 1;
+        while bytes.get(value).copied().is_some_and(html_space) {
+            value += 1;
+        }
+        if let Some(quote @ (b'\'' | b'"')) = bytes.get(value).copied() {
+            // A missing closing quote can scan the remainder only once per quote kind.
+            if let Some(close) = bytes[value + 1..].iter().position(|&b| b == quote) {
+                let end = value + 1 + close;
+                values.push((key, &input[value + 1..end]));
+                pos = end + 1;
+            } else if delimiter < pos {
+                // A separated equals sign can start its own attribute.
+                pos += 1;
+            } else {
+                return None;
+            }
+        } else {
+            let mut end = value;
+            while bytes.get(end).is_some_and(|&b| !html_space(b) && b != b'>') {
+                end += 1;
+            }
+            values.push((key, &input[value..end]));
+            pos = end;
+        }
+    }
 }
 
 fn numeric_reference(digits: &str, radix: u32) -> Result<Option<char>, String> {
     if radix == 10 && digits.len() > 4300 {
-        return Err(format!(
-            "ValueError: Exceeds the limit (4300 digits) for integer string conversion: value has {} digits; use sys.set_int_max_str_digits() to increase the limit",
-            digits.len()
-        ));
+        return Err(
+            "ValueError: HTML numeric character reference exceeds the 4300-digit limit".into(),
+        );
     }
     let code = u32::from_str_radix(digits.trim_start_matches('0'), radix).unwrap_or(
         if digits.bytes().all(|c| c == b'0') {
@@ -133,66 +226,6 @@ fn attribute_value(value: &str, legacy_attributes: bool) -> Result<String, Strin
     Ok(output)
 }
 
-fn start_tag(
-    tag: &str,
-    cursor: usize,
-    names: &mut BTreeSet<String>,
-    legacy_attributes: bool,
-) -> Result<Option<String>, String> {
-    let finder = pattern!(FancyRegex, &format!(r"\A({TAG})(?:{SPACE}|/(?!>))*"));
-    let attrs = pattern!(
-        FancyRegex,
-        &format!(r"({ATTR})(?:{SPACE}*={SPACE}*({VALUE}))?(?:{SPACE}|/(?!>))*")
-    );
-    let Some(start) = finder.captures(&tag[cursor..]).map_err(regex_error)? else {
-        return Ok(None);
-    };
-    let (Some(matched), Some(name)) = (start.get(0), start.get(1)) else {
-        return Ok(None);
-    };
-    let name = name.as_str().to_ascii_lowercase();
-    let mut offset = cursor + matched.end();
-    let mut faces = Vec::new();
-    while offset < tag.len() {
-        let Some(attr) = attrs.captures_from_pos(tag, offset).map_err(regex_error)? else {
-            break;
-        };
-        let (Some(matched), Some(key)) = (attr.get(0), attr.get(1)) else {
-            break;
-        };
-        if matched.start() != offset {
-            break;
-        }
-        if let Some(value) = attr.get(2) {
-            let raw = value.as_str();
-            let raw = raw
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .or_else(|| raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
-                .unwrap_or(raw);
-            let decoded = attribute_value(raw, legacy_attributes)?;
-            if name == "font" && key.as_str().eq_ignore_ascii_case("face") {
-                let face = decoded.trim_matches(python_space);
-                if !face.is_empty() {
-                    faces.push(face.to_owned());
-                }
-            }
-        }
-        offset = matched.end();
-    }
-    match tag[offset..].trim_matches(python_space) {
-        ">" => {
-            names.extend(faces);
-            Ok(Some(name))
-        }
-        "/>" => {
-            names.extend(faces);
-            Ok(None)
-        }
-        _ => Ok(None),
-    }
-}
-
 fn char_ref(input: &str) -> Option<usize> {
     let numeric = pattern!(Regex, r"\A&#(?:[0-9]+|[xX][0-9a-fA-F]+)[^0-9a-fA-F]");
     let named = pattern!(Regex, r"\A&[a-zA-Z][-.a-zA-Z0-9]*[^a-zA-Z0-9]");
@@ -259,18 +292,28 @@ pub(super) fn names(mut input: &str, legacy_attributes: bool) -> Result<BTreeSet
             input.find('>').map(|i| i + 1)
         } else if let Some(tail) = input.strip_prefix("</") {
             if tail.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
-                tag_end(tail)?.map(|end| {
+                scan_start_tag(tail).map(|tag| {
                     raw = None;
-                    end + 2
+                    tag.end + 2
                 })
             } else {
                 tail.find('>').map(|i| i + 3)
             }
         } else if input.as_bytes().get(1).is_some_and(u8::is_ascii_alphabetic) {
-            let Some(end) = tag_end(&input[1..])? else {
+            let Some(tag) = scan_start_tag(&input[1..]) else {
                 break;
             };
-            if let Some(name) = start_tag(&input[..end + 1], 1, &mut names, legacy_attributes)? {
+            for (key, raw_value) in tag.values {
+                let decoded = attribute_value(raw_value, legacy_attributes)?;
+                if tag.name.eq_ignore_ascii_case("font") && key.eq_ignore_ascii_case("face") {
+                    let face = decoded.trim_matches(python_space);
+                    if !face.is_empty() {
+                        names.insert(face.to_owned());
+                    }
+                }
+            }
+            if !tag.self_closing {
+                let name = tag.name.to_ascii_lowercase();
                 match name.as_str() {
                     "plaintext" => break,
                     "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "textarea"
@@ -278,7 +321,7 @@ pub(super) fn names(mut input: &str, legacy_attributes: bool) -> Result<BTreeSet
                     _ => (),
                 }
             }
-            Some(end + 1)
+            Some(tag.end + 1)
         } else {
             Some(1)
         };

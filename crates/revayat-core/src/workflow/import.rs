@@ -1,13 +1,15 @@
 use super::contract::{io_error, linked, string, value_error};
 use super::workspace::{MAX_CUES, MAX_FILE, MAX_TOTAL, MAX_WORKSPACE, digest, stage, utf8_path};
 use crate::publication::{publish_bytes, rename_noreplace};
-use crate::runtime::files::{read_json, write_json};
+use crate::runtime::files::{open_artifact, read_json, write_json};
 use crate::subtitle_formats::document::parse;
 use crate::validation;
+use regex::Regex;
 use serde_json::{Value, json};
-use std::fs::{self, File};
+use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use zip::{CompressionMethod, ZipArchive};
 
 fn resolve(path: &Path) -> Result<PathBuf, String> {
@@ -166,10 +168,14 @@ fn inputs(
             .unwrap_or("filesystem-root");
         let root_id = format!("input{:03}", i + 1);
         for candidate in input_candidates(root, Some(excluded))? {
-            let metadata = fs::symlink_metadata(&candidate).map_err(io_error)?;
-            if linked(&metadata) {
-                continue;
-            }
+            let file = open_artifact(&candidate).map_err(|error| {
+                if error.kind() == ErrorKind::InvalidData {
+                    value_error(error)
+                } else {
+                    io_error(error)
+                }
+            })?;
+            let metadata = file.metadata().map_err(io_error)?;
             if !metadata.is_file() {
                 return Err(value_error(
                     "Subtitle/archive input must be a regular file, not a pipe or device",
@@ -192,8 +198,8 @@ fn inputs(
                 if metadata.len() > MAX_TOTAL {
                     return Err(value_error("ZIP input exceeds the 256 MiB archive limit"));
                 }
-                let mut archive = ZipArchive::new(File::open(&candidate).map_err(io_error)?)
-                    .map_err(|err| format!("zipfile.BadZipFile: {err}"))?;
+                let mut archive = ZipArchive::new(file)
+                    .map_err(|err| value_error(format!("Invalid ZIP archive: {err}")))?;
                 if archive.len() > 10_000 {
                     return Err(value_error("Too many ZIP members"));
                 }
@@ -247,12 +253,7 @@ fn inputs(
                     metadata.len(),
                     "Subtitle input exceeds bounded import limits",
                 )?;
-                push(
-                    name,
-                    &ext,
-                    budget.read(File::open(&candidate).map_err(io_error)?, false)?,
-                    origin,
-                )?;
+                push(name, &ext, budget.read(file, false)?, origin)?;
             } else if !root.is_dir() {
                 return Err(value_error(
                     "Expected ASS, SRT, ZIP, or a directory containing subtitles",
@@ -316,11 +317,9 @@ pub fn prepare(
     } else {
         json!({"series": series, "research": [], "terms": [], "terms_reviewed": false})
     };
-    super::workspace::matched(
-        &json!(language),
-        r"\A[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*\z",
-        "target_language",
-    )?;
+    static TARGET_LANGUAGE: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r"\A[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*\z"));
+    super::workspace::matched(&json!(language), &TARGET_LANGUAGE, "target_language")?;
     let parent = work
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

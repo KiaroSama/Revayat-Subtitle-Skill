@@ -246,12 +246,10 @@ fn srt_to_ass_refuses_unsupported_font_style() -> Check {
 
 #[test]
 fn repro_tab_after_font_requires_an_attribute() -> Check {
-    let unsupported = document::parse(&srt("A<font\tface=\"Arial\">B</font>"), "srt")?;
-    err(document::srt_to_ass(unsupported.cues[0].clone()), "markup");
-
-    let literal = "A<font\t>B";
-    let doc = document::parse(&srt(literal), "srt")?;
-    assert_eq!(document::srt_to_ass(doc.cues[0].clone())?.text, literal);
+    for literal in ["A<font\t>B", "A<font\tface=\"Arial\">B"] {
+        let doc = document::parse(&srt(literal), "srt")?;
+        assert_eq!(document::srt_to_ass(doc.cues[0].clone())?.text, literal);
+    }
     Ok(())
 }
 
@@ -463,4 +461,30 @@ bad_research! {
     credentialed_research: "https://u:p@example.org",
     invalid_port_research: "https://example.org:99999",
     space_in_research_host: "https://bad host",
+}
+
+#[test]
+fn removing_srt_comments_cannot_join_font_tag_tokens() {
+    for tag in [
+        "<font<!--note-->\t>",
+        "<font<!--note-->\tcolor=\"#112233\">",
+        "<font<!--note--> color=\"#112233\">",
+    ] {
+        let error = revayat_core::markup::uncomment(format!("A{tag}B"), "srt".into()).unwrap_err();
+        assert!(error.contains("would activate literal markup"), "{error}");
+    }
+}
+
+#[test]
+fn pathological_font_attributes_scan_without_backtracking() -> Result<(), String> {
+    use revayat_core::markup::srt_font_names;
+    assert_eq!(
+        srt_font_names(format!("<font {}", "a=".repeat(50_000)))?,
+        json!({"$set": []})
+    );
+    assert_eq!(
+        srt_font_names(format!("<font {}face=\"B Koodak\">", " ".repeat(50_000)))?,
+        json!({"$set": ["B Koodak"]})
+    );
+    Ok(())
 }

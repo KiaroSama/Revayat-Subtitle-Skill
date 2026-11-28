@@ -65,18 +65,20 @@ pub fn cleanup_disposals(journal: &Path, root: &Path, home: &Path) -> io::Result
     if data["state"] != "restored" {
         return Err(invalid("Disposal cleanup requires a restored transaction"));
     }
-    cleanup_owned_disposals(&data)?;
-    registry::unregister(root, journal, home)
+    let cleanup = cleanup_owned_disposals(&data);
+    registry::unregister(root, journal, home)?;
+    cleanup
 }
 
 fn cleanup_owned_disposals(data: &Value) -> io::Result<()> {
     let records = data["records"]
         .as_array()
         .ok_or_else(|| invalid("Invalid installation records"))?;
+    let mut first_error = None;
     for record in records {
         for field in ["disposal", "stage"] {
-            let disposal = path(&record[field])?;
             let attempt = || -> io::Result<()> {
+                let disposal = path(&record[field])?;
                 if !existing(disposal)? {
                     return Ok(());
                 }
@@ -99,11 +101,12 @@ fn cleanup_owned_disposals(data: &Value) -> io::Result<()> {
                 }
                 Ok(())
             };
-            // Failed cleanup stays registered without touching live targets.
-            let _ = attempt();
+            if let Err(error) = attempt() {
+                first_error.get_or_insert(error);
+            }
         }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 pub fn restore(journal: &Path, root: &Path, home: &Path, explicit: bool) -> io::Result<bool> {
