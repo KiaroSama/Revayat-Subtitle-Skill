@@ -38,6 +38,8 @@ For a failed `revayat-subtitle` command, inspect its UTF-8 operational log as de
 
 ## Audit evidence
 
+The [2026-11-28 post-integration recheck](audit-revayat-subtitle-post44-2026-11-28.md) verifies PR #44's integration, fresh current-main native CI, 202 additional public-command executions, and the published release's assets and signatures. It corrects a documentation claim that release signatures also signed Git tags; no new runtime defect was confirmed in that finite pass.
+
 The [2026-11-28 3.0.5 source recheck](audit-revayat-subtitle-305-2026-11-28.md) records two reproduced audio integration failures: a covered-window lock preventing same-phrase late recovery, and backward-snap guards discarding independently recovered speech onsets. Real PCM regressions exercise both formats, timing replay, exact motion and neighbor bounds, and false-onset controls. The repair PR supplies the final head and actual four-host check receipts; baseline results do not certify a later revision.
 
 The [2026-11-28 edition migration recheck](audit-revayat-subtitle-2026-11-28.md) records an actual source-build upgrade that changed ASS output without changing recipe `19/16`. Generation `20` and normalization `17` give the corrected output a separate edition identity. The permanent migration target checks historical output bytes, unchanged reviewed inputs, preservation, idempotent rebuilds and refusal of missing or stale render evidence. Whenever generation or normalization changes emitted bytes for the same reviewed input, advance the applicable recipe versions in that change and verify migration from the preceding implementation; a green fresh-workspace test does not cover an existing edition.
