@@ -64,7 +64,8 @@ pub(super) fn global_match(
         let subtitle = build_activity_with_check(&scaled, needed, frame_ms, check_cancelled)?;
         let (sum, energy) = stats(&subtitle, n);
         // A cue beyond the FFT window cannot add to the dot product, but still costs energy.
-        let tail_energy = align_energy::activity_tail_energy(&scaled, needed as u64, frame_ms)?;
+        let tail_energy =
+            super::align_energy::activity_tail_energy(&scaled, needed as u64, frame_ms)?;
         let norm = (audio_energy * (energy + tail_energy)).sqrt();
         if energy <= f64::EPSILON || norm <= f64::EPSILON {
             continue;
