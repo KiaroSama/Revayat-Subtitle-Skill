@@ -1,6 +1,4 @@
 use revayat_core::{
-    png_validation::decode_dimensions,
-    process_control::{RunOptions, run_owned},
     render::{delivery, renderer},
     runtime::files::write_json,
     subtitle_formats::{
@@ -9,13 +7,13 @@ use revayat_core::{
     },
     workflow::workspace::{digest, read_record},
 };
-use serde_json::{Value, json};
-use std::{collections::BTreeSet, fs, path::Path, time::Duration};
+use serde_json::json;
+use std::fs;
 #[path = "support/render_fixture.rs"]
 mod fixture;
 use fixture::{
-    EPISODE, FIXTURE_STYLE, ass, edition, episode, event, inspect, io, one_edition, paint, path,
-    receipt, refuses, source, workspace,
+    EPISODE, FIXTURE_STYLE, ass, edition, episode, event, ffmpeg, frame_pixels, ink, inspect, io,
+    one_edition, paint, path, receipt, refuses, source, workspace,
 };
 
 const STYLE: &str = "Default,Arial,42,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,35,1";
@@ -41,83 +39,6 @@ fn ffmpeg_provides_real_ass_subtitles_and_color_filters() -> Result<(), String> 
     assert_eq!(report["ready"], true, "{report}");
     assert_eq!(report["libass"], true, "{report}");
     Ok(())
-}
-
-fn ffmpeg(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    let executable = renderer::ffmpeg_path(None)?;
-    let command = std::iter::once(executable.to_str().ok_or("expected UTF-8 FFmpeg path")?)
-        .chain(["-hide_banner", "-nostdin", "-loglevel", "verbose"])
-        .chain(args.iter().copied())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    run_owned(
-        &command,
-        &RunOptions {
-            cwd: Some(root),
-            timeout: Duration::from_secs(20),
-            idle_timeout: Some(Duration::from_secs(15)),
-            max_output: 4 * 1024 * 1024,
-            ..RunOptions::default()
-        },
-    )
-    .map_err(|error| error.to_string())
-}
-
-fn ink(pixels: &[u8], width: usize, height: usize) -> (usize, usize, usize, usize) {
-    assert_eq!(pixels.len(), width * height * 3);
-    assert!(
-        pixels.iter().copied().collect::<BTreeSet<_>>().len() > 10,
-        "the frame has no visible antialiased text"
-    );
-    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
-    for (index, color) in pixels.as_chunks::<3>().0.iter().enumerate() {
-        if color.iter().any(|&value| value > 48) {
-            let (x, y) = (index % width, index / width);
-            left = left.min(x);
-            top = top.min(y);
-            right = right.max(x);
-            bottom = bottom.max(y);
-        }
-    }
-    assert!(
-        0 < left && left < right && right + 1 < width,
-        "ink clipped horizontally: {left}..={right}"
-    );
-    assert!(
-        0 < top && top < bottom && bottom + 1 < height,
-        "ink clipped vertically: {top}..={bottom}"
-    );
-    (left, top, right, bottom)
-}
-
-fn frame_pixels(output: &Path, frame: &Value) -> Result<Vec<u8>, String> {
-    let relative = path(&frame["file"])?;
-    let raw = fs::read(output.join(relative)).map_err(io)?;
-    let (w, h) = decode_dimensions(&raw)?;
-    assert_eq!((w, h), (1280, 720));
-    assert_eq!(
-        (frame["width"].as_u64(), frame["height"].as_u64()),
-        (Some(u64::from(w)), Some(u64::from(h)))
-    );
-    assert_eq!(frame["sha256"], digest(&raw));
-    let decoded = ffmpeg(
-        output,
-        &[
-            "-i",
-            relative.to_str().ok_or("expected UTF-8 frame path")?,
-            "-frames:v",
-            "1",
-            "-threads",
-            "1",
-            "-pix_fmt",
-            "rgb24",
-            "-f",
-            "rawvideo",
-            "pipe:1",
-        ],
-    )?;
-    ink(&decoded.stdout, w as usize, h as usize);
-    Ok(decoded.stdout)
 }
 
 fn oracle(text: &str, bundled: bool) -> Result<(Vec<u8>, String), String> {

@@ -2,7 +2,6 @@ use revayat_core::{
     publication::{publish_bytes, rename_noreplace},
     render::delivery,
     runtime::{digest_bytes, files},
-    subtitle_formats::document,
     workflow::{
         import::{self, ImportOptions},
         workspace,

@@ -13,7 +13,8 @@ use std::{
 #[path = "support/render_fixture.rs"]
 mod fixture;
 use fixture::{
-    EPISODE, edition, episode, inspect, io, one_edition, paint, path, receipt, refuses, workspace,
+    EPISODE, edition, episode, frame_pixels, inspect, io, one_edition, paint, path, receipt,
+    refuses,
 };
 
 #[test]
