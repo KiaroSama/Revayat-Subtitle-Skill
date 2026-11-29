@@ -264,17 +264,25 @@ jobs:
             if (!($imported | Where-Object { $_.HasPrivateKey -and $_.Thumbprint -eq $thumbprint })) {
               throw 'The PFX does not contain the expected signing key.'
             }
+            $validVersions = @($releaseVersion, "$releaseVersion.0")
             foreach ($name in $windows) {
               $exe = Join-Path $assets $name
-              $null = & $signtool.FullName sign /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 /sha1 $thumbprint /d 'Revayat Subtitle' /du 'https://github.com/KiaroSama/Revayat-Subtitle-Skill' $exe 2>&1
-              if ($LASTEXITCODE -ne 0) { throw "SignTool failed for $name (exit $LASTEXITCODE)." }
+              $signed = $false
+              foreach ($tsa in @('https://timestamp.sectigo.com', 'http://timestamp.digicert.com')) {
+                $null = & $signtool.FullName sign /fd SHA256 /tr $tsa /td SHA256 /sha1 $thumbprint /d 'Revayat Subtitle' /du 'https://github.com/KiaroSama/Revayat-Subtitle-Skill' $exe 2>&1
+                if ($LASTEXITCODE -eq 0) {
+                  $signed = $true
+                  break
+                }
+              }
+              if (!$signed) { throw "SignTool failed for $name with both timestamp servers (exit $LASTEXITCODE)." }
               $signature = Get-AuthenticodeSignature -LiteralPath $exe
               if (!$signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $thumbprint -or
                   !$signature.TimeStamperCertificate -or $signature.Status -notin 'Valid', 'UnknownError') {
                 throw "Authenticode verification failed for $name ($($signature.Status))."
               }
               $versionInfo = (Get-Item -LiteralPath $exe).VersionInfo
-              if ($versionInfo.FileVersion -cne $releaseVersion -or $versionInfo.ProductVersion -cne $releaseVersion) {
+              if ($versionInfo.FileVersion -cnotin $validVersions -or $versionInfo.ProductVersion -cnotin $validVersions) {
                 throw "PE version metadata does not match release version $releaseVersion for $name."
               }
               New-TamperedCopy $exe $tamperedExe -PeFile

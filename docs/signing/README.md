@@ -6,6 +6,8 @@ Copy the [Windows certificate](revayat-subtitle-codesign.cer) or [Ed25519 public
 
 ## Windows: Authenticode
 
+The release workflow requests an RFC 3161 timestamp from Sectigo (`https://timestamp.sectigo.com`). If that attempt fails, it tries DigiCert's official HTTP endpoint (`http://timestamp.digicert.com`).
+
 In PowerShell, compare the signer's thumbprint with the trusted certificate and check for a timestamp. You do not need to import the certificate for this comparison.
 
 ```powershell
