@@ -115,6 +115,6 @@ fn sync_batch_dry_run_accepts_mixed_case_nested_diagnostics_on_windows() -> Resu
     assert_code(&out, 0);
     let report: Value = serde_json::from_slice(&out.stdout)?;
     assert_eq!(report["dry_run"], true);
-    assert_eq!(report["matched_count"], 1);
+    assert_eq!(report["pairs"].as_array().map(Vec::len), Some(1));
     Ok(())
 }
