@@ -1,6 +1,9 @@
+use skrifa::GlyphId;
+use skrifa::charmap::Charmap;
+use skrifa::raw::{FontRef, ReadError, TableProvider, types::Version16Dot16};
 use std::collections::BTreeSet;
 
-/// Vertical metrics in raw font units. FFmpeg/libass handles shaping and rendered bounds.
+/// Vertical metrics from OpenType `head` and `hhea`, in raw font units.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FontMetrics {
     pub units_per_em: u16,
@@ -9,17 +12,35 @@ pub struct FontMetrics {
     pub line_gap: i16,
 }
 
-pub fn font_metrics(
-    data: &[u8],
-    face_index: u32,
-) -> Result<FontMetrics, ttf_parser::FaceParsingError> {
-    let face = ttf_parser::Face::parse(data, face_index)?;
-    Ok(FontMetrics {
-        units_per_em: face.units_per_em(),
-        ascender: face.ascender(),
-        descender: face.descender(),
-        line_gap: face.line_gap(),
-    })
+fn validated_font(data: &[u8], face_index: u32) -> Result<(FontRef<'_>, FontMetrics), ReadError> {
+    let face = FontRef::from_index(data, face_index)?;
+    // Reading the directory alone does not validate the required font tables.
+    let head = face.head()?;
+    let hhea = face.hhea()?;
+    let maxp = face.maxp()?;
+    let units_per_em = head.units_per_em();
+    if !(16..=16384).contains(&units_per_em) || !matches!(head.index_to_loc_format(), 0 | 1) {
+        return Err(ReadError::MalformedData("Invalid head table"));
+    }
+    if maxp.num_glyphs() == 0
+        || !matches!(
+            maxp.version(),
+            Version16Dot16::VERSION_0_5 | Version16Dot16::VERSION_1_0
+        )
+    {
+        return Err(ReadError::MalformedData("Invalid maxp table"));
+    }
+    let metrics = FontMetrics {
+        units_per_em,
+        ascender: hhea.ascender().to_i16(),
+        descender: hhea.descender().to_i16(),
+        line_gap: hhea.line_gap().to_i16(),
+    };
+    Ok((face, metrics))
+}
+
+pub fn font_metrics(data: &[u8], face_index: u32) -> Result<FontMetrics, ReadError> {
+    validated_font(data, face_index).map(|(_, metrics)| metrics)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -29,15 +50,13 @@ pub struct PersianGlyphReport {
 }
 
 /// Check cmap coverage only; render and inspect the subtitle to verify shaping.
-pub fn check_persian_glyphs(
-    data: &[u8],
-    face_index: u32,
-) -> Result<PersianGlyphReport, ttf_parser::FaceParsingError> {
+pub fn check_persian_glyphs(data: &[u8], face_index: u32) -> Result<PersianGlyphReport, ReadError> {
     const PERSIAN: &str = "آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی۰۱۲۳۴۵۶۷۸۹«»،؟";
-    let face = ttf_parser::Face::parse(data, face_index)?;
+    let (face, _) = validated_font(data, face_index)?;
+    let charmap = Charmap::new(&face);
     let missing_codepoints = PERSIAN
         .chars()
-        .filter(|&ch| face.glyph_index(ch).is_none_or(|glyph| glyph.0 == 0))
+        .filter(|&ch| charmap.map(ch).is_none_or(|glyph| glyph == GlyphId::NOTDEF))
         .collect();
     Ok(PersianGlyphReport {
         valid_face: true,
@@ -227,7 +246,7 @@ fn attribute_value(value: &str, legacy_attributes: bool) -> Result<String, Strin
 }
 
 fn char_ref(input: &str) -> Option<usize> {
-    let numeric = pattern!(Regex, r"\A&#(?:[0-9]+|[xX][0-9a-fA-F]+)[^0-9a-fA-F]");
+    let numeric = pattern!(Regex, r"\A&#(?:[0-9]+[^0-9]|[xX][0-9a-fA-F]+[^0-9a-fA-F])");
     let named = pattern!(Regex, r"\A&[a-zA-Z][-.a-zA-Z0-9]*[^a-zA-Z0-9]");
     if let Some(m) = numeric.find(input).or_else(|| named.find(input)) {
         return Some(if m.as_str().ends_with(';') {

@@ -26,8 +26,16 @@ fn finds_the_bundled_koodak_and_terminology_banks() -> Result<(), String> {
     let fonts = runtime::assets::bundled_fonts_dir().ok_or("missing bundled fonts")?;
     let bytes = std::fs::read(fonts.join("BKOODB.TTF")).map_err(|error| error.to_string())?;
     let metrics = markup::font_metrics(&bytes, 0).map_err(|error| error.to_string())?;
-    assert!(metrics.units_per_em > 0);
-    assert!(metrics.ascender > metrics.descender);
+    assert_eq!(
+        metrics,
+        markup::FontMetrics {
+            units_per_em: 2048,
+            ascender: 1255,
+            descender: -793,
+            line_gap: 0,
+        }
+    );
+    assert!(markup::font_metrics(&bytes, 1).is_err());
     assert!(markup::font_metrics(&bytes[..4], 0).is_err());
     let glyphs =
         markup::font::check_persian_glyphs(&bytes, 0).map_err(|error| error.to_string())?;
@@ -40,6 +48,28 @@ fn finds_the_bundled_koodak_and_terminology_banks() -> Result<(), String> {
     assert!(markup::font::check_persian_glyphs(&bytes[..4], 0).is_err());
     let report = lookup::lookup_text("", false)?;
     assert_eq!(report, serde_json::json!({"idioms": [], "glossary": []}));
+    Ok(())
+}
+
+#[test]
+fn font_validation_requires_a_valid_header_and_maximum_profile() -> Result<(), String> {
+    let fonts = runtime::assets::bundled_fonts_dir().ok_or("missing bundled fonts")?;
+    let font = std::fs::read(fonts.join("BKOODB.TTF")).map_err(|error| error.to_string())?;
+    let table_offset = |tag: &[u8; 4]| {
+        font[12..]
+            .chunks_exact(16)
+            .take(usize::from(u16::from_be_bytes([font[4], font[5]])))
+            .find(|entry| &entry[..4] == tag)
+            .map(|entry| u32::from_be_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize)
+            .ok_or("missing expected font table")
+    };
+    for (tag, field) in [(b"head", 18), (b"maxp", 4)] {
+        let mut malformed = font.clone();
+        let offset = table_offset(tag)? + field;
+        malformed[offset..offset + 2].fill(0);
+        assert!(markup::font_metrics(&malformed, 0).is_err());
+        assert!(markup::font::check_persian_glyphs(&malformed, 0).is_err());
+    }
     Ok(())
 }
 

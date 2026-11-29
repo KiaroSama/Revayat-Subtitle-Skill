@@ -24,7 +24,7 @@
 
 Revayat Subtitle is a skill for translating and reviewing subtitles, with tools to convert ASS and SRT, check rendered frames, and align cues to dialogue audio. Persian is the default translation language. The final ZIP contains the reviewed episode subtitles; the series glossary is delivered separately.
 
-Version `3.1.0` ships two standalone binaries written entirely in Rust: `revayat-subtitle` and `subsync`. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
+Version `3.2.0` ships two standalone binaries written entirely in Rust: `revayat-subtitle` and `subsync`. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
 
 ## Install
 
@@ -98,16 +98,16 @@ Translator Mode keeps the primary release's overlap groups, fills uncovered timi
 
 The [nine-step skill checklist](skills/revayat-subtitle/SKILL.md) covers intake and guides these six editorial stages through rendering and packaging.
 
-The coordinator prepares a workspace from ASS, SRT, a folder, or a ZIP, checks the episode map, and locks the glossary before handing off the work. Original source files and cue IDs stay intact.
+The coordinator prepares a workspace from ASS, SRT, a folder, or a ZIP, checks the episode map, locks the glossary, and maintains a read-only `<work>/story.md` continuity record before handing off the work. Original source files and cue IDs stay intact.
 
-1. Initial Translation: Draft each cue in context and flag unresolved lines.
+1. Initial Translation: Draft each cue in context with natural spoken Persian dialogue by default and flag unresolved lines.
 2. Typesetting & Layout: Preserve placement and effects; check line breaks, font coverage, and Persian right-to-left punctuation.
-3. Editorial Review: An independent reviewer checks fidelity, dialogue, names, and continuity, then records decisions against the exact worksheet revision.
+3. Editorial Review: An independent reviewer checks fidelity, spoken dialogue, names, and continuity, then records decisions against the exact worksheet revision.
 4. Applying Translation: Apply the accepted decisions, build the edition, and align timing if requested.
-5. File Re-Check & Issue Repair: Fix issues, rebuild, and inspect fresh render samples from the current edition.
+5. File Re-Check & Issue Repair: Split adversarial recheck (`5a`), targeted repair (`5b`), and independent approval (`5c`) over fresh render samples, recording current-build verdicts in `<work>/review-ledger.tsv`.
 6. Final Review & Delivery: An independent reviewer checks the current build and its evidence, then packages one subtitle per episode under `Sub/` in `Sub.zip`.
 
-The bundled [humanizer v4.0.0](skills/revayat-subtitle/voice/humanizer/SKILL.md) helps editors remove formulaic phrasing without changing meaning. The [Persian guide](skills/revayat-subtitle/voice/persian/SKILL.md) covers spoken register, نیم‌فاصله (ZWNJ), Persian letters, and punctuation. [Target voice guides](skills/revayat-subtitle/references/target-voice.md) also cover English and Russian.
+The bundled [humanizer v4.0.0](skills/revayat-subtitle/voice/humanizer/SKILL.md) helps editors remove formulaic phrasing without changing meaning. The [Persian guide](skills/revayat-subtitle/voice/persian/SKILL.md) and [Persian review guide](skills/revayat-subtitle/references/persian-review.md) cover spoken conversational register, source fidelity, read-aloud checks, نیم‌فاصله (ZWNJ), Persian letters, and punctuation. [Target voice guides](skills/revayat-subtitle/references/target-voice.md) also cover English and Russian.
 
 Start a workspace with:
 

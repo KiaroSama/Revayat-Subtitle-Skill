@@ -130,7 +130,9 @@ impl FrameJob<'_> {
         }
         let raw = read_limited(&path, MAX_PNG_BYTES as u64)?;
         let (width, height) = decode_dimensions(&raw)?;
-        if total_bytes.fetch_add(raw.len() as u64, Ordering::Relaxed) + raw.len() as u64
+        if total_bytes
+            .fetch_add(raw.len() as u64, Ordering::Relaxed)
+            .saturating_add(raw.len() as u64)
             > 2 * 1024 * 1024 * 1024
         {
             return Err(value_error(

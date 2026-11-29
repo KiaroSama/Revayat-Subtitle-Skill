@@ -32,7 +32,73 @@ fn read_text(path: &Path) -> Result<String> {
     Ok(String::from_utf8(bytes)?)
 }
 
+fn is_windows_reserved_device_name(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    if text.starts_with(r"\\.\") {
+        return true;
+    }
+    let Some(name) = path.file_name().and_then(|part| part.to_str()) else {
+        return false;
+    };
+    let trimmed = name.trim_end_matches([' ', '.']);
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    let lower = stem.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "conin$"
+            | "conout$"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
+fn is_inline_query_error(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        ErrorKind::NotFound
+            | ErrorKind::InvalidFilename
+            | ErrorKind::NotADirectory
+            | ErrorKind::InvalidInput
+    ) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // ERROR_BAD_NETPATH (53), ERROR_INVALID_NAME (123), ERROR_BAD_PATHNAME (161).
+        matches!(error.raw_os_error(), Some(53 | 123 | 161))
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 fn read_text_file(path: &Path) -> Result<(String, fs::Metadata)> {
+    ensure!(
+        !(cfg!(windows) && is_windows_reserved_device_name(path)),
+        "Text input must not name a Windows device: {}",
+        path.display()
+    );
     let metadata = fs::symlink_metadata(path)?;
     ensure!(
         !files::is_link_reparse(&metadata, path)?,
@@ -50,6 +116,11 @@ fn read_text_file(path: &Path) -> Result<(String, fs::Metadata)> {
 }
 
 fn replace_text(path: &Path, text: &str, permissions: fs::Permissions) -> Result<()> {
+    ensure!(
+        !permissions.readonly(),
+        "Refusing to overwrite read-only file: {}",
+        path.display()
+    );
     let parent = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -58,7 +129,14 @@ fn replace_text(path: &Path, text: &str, permissions: fs::Permissions) -> Result
     tempfile.write_all(text.as_bytes())?;
     tempfile.as_file().set_permissions(permissions)?;
     tempfile.as_file().sync_all()?;
+    let current = fs::symlink_metadata(path)?;
+    ensure!(
+        !files::is_link_reparse(&current, path)? && !current.is_dir(),
+        "Text input changed before replacing: {}",
+        path.display()
+    );
     tempfile.persist(path)?;
+    revayat_core::publication::sync_directory_path(parent)?;
     Ok(())
 }
 
@@ -205,15 +283,24 @@ const BANKS: [(&str, &str, &str); 2] = [
     ("glossary", "glossary.tsv", "GLOSSARY / COLLOCATIONS"),
 ];
 
-fn bundled_data() -> Option<PathBuf> {
-    let executable = env::current_exe().ok();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"));
-    executable
-        .as_deref()
-        .and_then(Path::parent)
+fn packaged_roots(launcher: Option<&Path>) -> Vec<&Path> {
+    let mut roots = Vec::new();
+    if let Some(dir) = launcher {
+        roots.push(dir);
+        if dir
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+            && let Some(parent) = dir.parent()
+        {
+            roots.push(parent);
+        }
+    }
+    roots
+}
+
+fn bundled_data_in_roots<'a>(roots: impl IntoIterator<Item = &'a Path>) -> Option<PathBuf> {
+    roots
         .into_iter()
-        .flat_map(Path::ancestors)
-        .chain(source.ancestors())
         .flat_map(|root| [root.join("skills/revayat-subtitle"), root.to_owned()])
         .flat_map(|root| {
             [
@@ -229,6 +316,14 @@ fn bundled_data() -> Option<PathBuf> {
                     !matches!(fs::symlink_metadata(path.join(filename)), Err(error) if error.kind() == ErrorKind::NotFound)
                 })
         })
+}
+
+fn bundled_data() -> Option<PathBuf> {
+    let executable = env::current_exe().ok();
+    let mut roots = packaged_roots(executable.as_deref().and_then(Path::parent));
+    #[cfg(debug_assertions)]
+    roots.extend(Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().take(3));
+    bundled_data_in_roots(roots)
 }
 
 fn lookup_dir(text: &str, reverse: bool, directory: Option<&Path>) -> Result<Value> {
@@ -274,16 +369,15 @@ pub(super) fn lookup(args: LookupArgs) -> Result<i32> {
         (Some(path), _) => read_text(&path)?,
         (None, None) => read_text(Path::new("-"))?,
         (None, Some(input)) if input == "-" => read_text(Path::new("-"))?,
+        (None, Some(input))
+            if cfg!(windows) && is_windows_reserved_device_name(Path::new(&input)) =>
+        {
+            input
+        }
         (None, Some(input)) => match fs::symlink_metadata(&input) {
+            Ok(metadata) if metadata.is_dir() => input,
             Ok(_) => read_text(Path::new(&input))?,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    ErrorKind::NotFound | ErrorKind::InvalidFilename | ErrorKind::NotADirectory
-                ) =>
-            {
-                input
-            }
+            Err(error) if is_inline_query_error(&error) => input,
             Err(error) => return Err(error.into()),
         },
     };
@@ -324,4 +418,51 @@ pub(super) fn lookup(args: LookupArgs) -> Result<i32> {
     }
     stdout.flush()?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bundled_data_in_roots, is_windows_reserved_device_name, packaged_roots};
+    use std::{fs, path::Path};
+
+    #[test]
+    fn windows_reserved_device_detector_matches_devices_and_allows_normal_paths() {
+        for name in [
+            "con", "CON", "nul.txt", "aux.", "prn ", "com1", "LPT9.srt", r"\\.\CON",
+        ] {
+            assert!(
+                is_windows_reserved_device_name(Path::new(name)),
+                "expected reserved device match for {name}"
+            );
+        }
+        for safe in [
+            "console.txt",
+            "nullify",
+            "docs",
+            r"\\?\C:\subtitles\ep01.srt",
+        ] {
+            assert!(
+                !is_windows_reserved_device_name(Path::new(safe)),
+                "did not expect reserved device match for {safe}"
+            );
+        }
+    }
+
+    #[test]
+    fn packaged_lookup_bank_search_ignores_unbundled_ancestors() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let decoy = root.path().join("voice/persian/data/idioms.tsv");
+        fs::create_dir_all(decoy.parent().expect("parent")).expect("create decoy dir");
+        fs::write(&decoy, "decoy\tبدل\t\n").expect("write decoy");
+        let isolated = root.path().join("tools");
+        fs::create_dir_all(&isolated).expect("create isolated dir");
+        assert!(bundled_data_in_roots(packaged_roots(Some(&isolated))).is_none());
+
+        let bin_dir = root.path().join("bin");
+        fs::create_dir_all(&bin_dir).expect("create bin dir");
+        assert_eq!(
+            bundled_data_in_roots(packaged_roots(Some(&bin_dir))),
+            Some(root.path().join("voice/persian/data"))
+        );
+    }
 }

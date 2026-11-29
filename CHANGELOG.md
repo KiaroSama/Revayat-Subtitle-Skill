@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.2.0] - 2026-11-29
+
+- Replace `ttf-parser` with `skrifa 0.50.0` (`read-fonts 0.47.0`) for OpenType metric and Persian glyph checks, removing the `RUSTSEC-2026-0192` ignore entry from `deny.toml`. `font_metrics` now reads raw `head` and `hhea` integers directly, which matches the bundled `B Koodak` fixture and can differ from `ttf-parser`'s `OS/2` typo fallbacks on some third-party fonts.
+- Make natural spoken conversational Persian the default register for subtitle dialogue across the translation skill, adding [persian-review.md](skills/revayat-subtitle/references/persian-review.md) with separate source-fidelity, read-aloud, and pacing checks.
+- Strengthen multi-agent review and continuity guidance: add coordinator-owned `<work>/story.md` read-only snapshots, cross-review worker swaps, and Stage 5 sub-stages (`5a` recheck, `5b` repair, `5c` independent approval) tracked in a hash-bound `<work>/review-ledger.tsv`.
+- Fix multi-track `--audio-stream a:m:language:<lang>` extraction in `subsync-rs` by probing all matching streams and mapping the first matching container stream index cleanly to raw PCM.
+- Pass caller checkpoints into parallel VAD workers so public `extract_speech_activity` stays infallible even after cancellation is requested and custom checkpoints run across worker threads.
+- Unify `subsync` `--json-report` and `--diagnostics` preflight checks with `symlink_metadata`, canonical parent validation, and Windows case-insensitive collision checks before publishing `--out`.
+- Harden artifact, font, and CLI path checks: stop `read_json` from following symlinks or masking link-rejection errors; fix HTML numeric character reference scanning on decimal refs followed by hex letters; guard positional `lookup` against Windows reserved device names, UNC path errors, and CWD directories; stop release binaries from embedding `CARGO_MANIFEST_DIR` or walking arbitrary ancestor directories; refuse read-only `--in-place` lint edits before creating temp files; enable `O_NOFOLLOW | O_NONBLOCK` across all Unix targets in the installer; pass `FILE_FLAG_OPEN_REPARSE_POINT` on Windows file-identity checks; handle mixed-case nested `sync-batch` diagnostics directories on Windows; and use saturating byte-budget addition during frame rendering.
+
 ## [3.1.0] - 2026-11-29
 
 - Add `--audio-stream` for dual-audio video, opt-in sync diagnostics without subtitle text, and `sync-batch` for matching season files. QA and packaging can verify optional per-episode sync receipts. (Plans 044, 045, 047, 048)

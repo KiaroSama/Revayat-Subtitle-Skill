@@ -1,6 +1,6 @@
 # Verification scope
 
-## Automated checks for v3.1.0
+## Automated checks for v3.2.0
 
 Run these from the repository root with Rust `1.100.1`, `rustfmt`, and `clippy`:
 

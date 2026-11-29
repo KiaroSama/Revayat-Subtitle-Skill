@@ -75,6 +75,17 @@ fn ensure_new_dir(path: &Path) -> Result<()> {
     }
 }
 
+fn same_planned_path(left: &Path, right: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
 fn planned_dir(path: &Path, planned_parent: Option<&Path>) -> Result<PathBuf> {
     let path = std::path::absolute(path)?;
     ensure_new_dir(&path)?;
@@ -90,7 +101,10 @@ fn planned_dir(path: &Path, planned_parent: Option<&Path>) -> Result<PathBuf> {
             // Canonicalize the existing ancestor so both paths use the same Windows prefix.
             if let (Some(planned), Some(ancestor), Some(name)) =
                 (planned_parent, parent.parent(), parent.file_name())
-                && fs::canonicalize(ancestor)?.join(name) == planned
+                && let Ok(ancestor_meta) = fs::symlink_metadata(ancestor)
+                && ancestor_meta.is_dir()
+                && !is_link_reparse(&ancestor_meta, ancestor)?
+                && same_planned_path(&fs::canonicalize(ancestor)?.join(name), planned)
             {
                 return Ok(planned.join(leaf));
             }

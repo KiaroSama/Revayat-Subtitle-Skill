@@ -88,7 +88,7 @@ fn create_dir_all_synced_with(
 
 #[cfg(windows)]
 fn file_identity(path: &Path) -> io::Result<(u32, u64)> {
-    use winsafe::co::{DISPOSITION, FILE_ATTRIBUTE, FILE_SHARE, GENERIC};
+    use winsafe::co::{DISPOSITION, FILE_ATTRIBUTE, FILE_FLAG, FILE_SHARE, GENERIC};
     let path = std::path::absolute(path)?;
     let path = path.to_str().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "Expected a UTF-8 staging path")
@@ -101,12 +101,19 @@ fn file_identity(path: &Path) -> io::Result<(u32, u64)> {
         None,
         DISPOSITION::OPEN_EXISTING,
         FILE_ATTRIBUTE::NORMAL,
-        None,
+        Some(FILE_FLAG::OPEN_REPARSE_POINT),
         None,
         None,
     )
     .map_err(win_error)?;
     let info = file.GetFileInformationByHandle().map_err(win_error)?;
+    let attrs = info.dwFileAttributes.raw();
+    if attrs & (FILE_ATTRIBUTE::REPARSE_POINT.raw() | FILE_ATTRIBUTE::DIRECTORY.raw()) != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Staged publication changed to a link or directory",
+        ));
+    }
     Ok((info.dwVolumeSerialNumber, info.nFileIndex()))
 }
 
@@ -165,7 +172,11 @@ fn publish_bytes_with_sync(
             let guard = fs::OpenOptions::new()
                 .read(true)
                 .share_mode(FILE_SHARE_READ_WRITE)
+                .custom_flags(winsafe::co::FILE_FLAG::OPEN_REPARSE_POINT.raw())
                 .open(&stage)?;
+            if crate::runtime::files::linked(&guard.metadata()?) {
+                return Err(io::Error::other("Staged publication identity changed"));
+            }
             Handle::from_file(guard)?
         };
         if owned.as_ref() != Some(&current)

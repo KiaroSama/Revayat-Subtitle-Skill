@@ -282,17 +282,14 @@ fn number_budget(data: &[u8]) -> bool {
 pub fn read_json(path: &Path, maximum: u64) -> Result<Value, String> {
     let maximum = maximum.min(MAX_JSON_BYTES);
     let name = basename(path);
-    if fs::metadata(path).map_err(os)?.len() > maximum {
+    let metadata = artifact_metadata(path).map_err(os)?;
+    if !metadata.is_file() {
+        return Err(value(&format!("{name}: expected a regular artifact file")));
+    }
+    if metadata.len() > maximum {
         return Err(value(&format!("{name}: JSON exceeds its byte limit")));
     }
-    let invalid = |label: &str| value(&format!("{name}: invalid JSON ({label})"));
-    let bytes = read_limited(path, maximum).map_err(|e| {
-        if e.starts_with("ValueError:") {
-            invalid("ValueError")
-        } else {
-            e
-        }
-    })?;
+    let bytes = read_limited(path, maximum)?;
     parse_json(&bytes, &name)
 }
 

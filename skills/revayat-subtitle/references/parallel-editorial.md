@@ -35,7 +35,8 @@ Give each worker:
 
 - Exact assigned source/cue IDs, immutable source text/hashes and output language.
 - The same locked glossary and its revision/hash, character voice and language profile.
-- Read-only surrounding dialogue and resolved speaker/referent notes.
+- A read-only `<work>/story.md` snapshot with its raw-byte SHA-256 and surrounding
+  dialogue, including any resolved speaker or referent notes.
 - Any approved neighboring Persian cues as read-only style context, clearly
   separated from source evidence and never re-emitted as assigned output.
 - A unique result file and a unique activity-log filename; the required review schema.
@@ -46,7 +47,7 @@ cost. Two workers are a reasonable starting point for a large batch. Workers mus
 not spawn further workers or overwrite each other's results. Small batches may be
 faster sequentially; do not promise a measured speedup without measurement.
 
-Only the coordinator writes shared worksheets, project configuration and glossary.
+Only the coordinator writes shared worksheets, project configuration, story and glossary.
 Workers return proposed row decisions in their own files. They never edit originals,
 published subtitles, shared approvals or another worker's range. Font choices remain
 the user's decision; workers report a font issue to the coordinator instead of asking
@@ -66,7 +67,29 @@ files once that directory exists; temporary work-folder logs are moved there bef
 delivery. Do not concurrently append to one shared file. Do not log full subtitle
 bodies, private reasoning or unperformed checks.
 
+## Swap drafts for independent review
+
+The coordinator gives each worker a snapshot receipt before dispatch, with
+`assignment_id`, `generation`, `source_sha256`, `glossary_sha256` and
+`story_sha256`. The worker returns the receipt with the exact draft and adds its
+raw-byte `draft_sha256`. This receipt is a coordinator
+record; keep the CLI's version-1 assignment/result JSON unchanged.
+
+Once drafting ends for an assignment, swap its finished draft and read-only
+snapshots to a worker who did not draft those cues, or have the independent Stage
+3 reviewer take it. Give the reviewer neighboring cues without assigning them a
+second time. The review result goes to a separate file and cites the same
+snapshot receipt. Review meaning against the original, then read the target on
+its own. For Persian, use [the two-pass review](persian-review.md). Reviewers
+propose repairs and cite cue IDs; they do not change one another's drafts.
+
 ## Integrate and review
+
+The coordinator checks assignment generation and all receipt hashes before
+accepting a review. If any source, glossary or story snapshot changed, identify
+the affected ranges, stop or reconcile superseded workers, issue a new generation
+and re-review affected drafts before integrating. Reject any result for an older
+generation. Never mix evidence from different snapshots within one assignment.
 
 Before importing a worker result, the coordinator checks source identity and glossary
 revision, exact ID coverage, unchanged source text, valid decisions/fields, and absence
@@ -96,6 +119,7 @@ for logs or other extra files.
 
 If a worker fails, keep completed validated ranges, record the missing IDs and retry
 only that assignment or finish it sequentially. Stop/reconcile duplicate or abandoned
-workers before reassignment. On resume, compare actual source/glossary revisions and
-saved results; never assume an interrupted worker finished. Resolve all assigned ranges
+workers before reassignment. On resume, verify the assignment generation and
+snapshot receipt against current inputs and saved results; never assume an
+interrupted worker finished. Resolve all assigned ranges
 and stop owned workers before final delivery. Partial work is reported as partial.

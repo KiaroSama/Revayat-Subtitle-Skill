@@ -27,7 +27,7 @@ pub struct VadResult {
 }
 
 pub fn extract_speech_activity(samples: &[i16], sample_rate: u32, frame_ms: u32) -> VadResult {
-    extract_with_check(samples, sample_rate, frame_ms, || Ok(()))
+    extract_with_check(samples, sample_rate, frame_ms, &|| Ok(()))
         .expect("the public detector has an infallible checkpoint")
 }
 
@@ -36,14 +36,14 @@ pub(crate) fn extract_speech_activity_cancellable(
     sample_rate: u32,
     frame_ms: u32,
 ) -> Result<VadResult, SyncError> {
-    extract_with_check(samples, sample_rate, frame_ms, crate::check_cancelled)
+    extract_with_check(samples, sample_rate, frame_ms, &crate::check_cancelled)
 }
 
 fn extract_with_check(
     samples: &[i16],
     sample_rate: u32,
     frame_ms: u32,
-    checkpoint: impl FnMut() -> Result<(), SyncError>,
+    checkpoint: &(impl Fn() -> Result<(), SyncError> + Sync),
 ) -> Result<VadResult, SyncError> {
     extract_with_workers(samples, sample_rate, frame_ms, checkpoint, None)
 }
@@ -52,7 +52,7 @@ fn extract_with_workers(
     samples: &[i16],
     sample_rate: u32,
     frame_ms: u32,
-    mut checkpoint: impl FnMut() -> Result<(), SyncError>,
+    checkpoint: &(impl Fn() -> Result<(), SyncError> + Sync),
     worker_override: Option<usize>,
 ) -> Result<VadResult, SyncError> {
     checkpoint()?;
@@ -87,10 +87,7 @@ fn extract_with_workers(
         .div_ceil(u64::from(sample_rate));
     let frames = result.duration_ms.div_ceil(u64::from(frame_ms)) as usize;
     let mut features = vec![(0.0, 0.0, 0.0, 0.0); frames];
-    let compute = |start,
-                   output: &mut [(f32, f32, f32, f32)],
-                   checkpoint: &mut dyn FnMut() -> Result<(), SyncError>|
-     -> Result<(), SyncError> {
+    let compute = |start, output: &mut [(f32, f32, f32, f32)]| -> Result<(), SyncError> {
         let mut scratch = vec![Complex::default(); fft.get_inplace_scratch_len()];
         let mut spectrum = vec![Complex::default(); fft_len];
         for (index, feature) in output.iter_mut().enumerate() {
@@ -148,17 +145,16 @@ fn extract_with_workers(
         }
     });
     if workers == 1 {
-        compute(0, &mut features, &mut checkpoint)?;
+        compute(0, &mut features)?;
     } else {
         checkpoint()?;
+        let compute = &compute;
         std::thread::scope(|scope| {
             let size = frames.div_ceil(workers);
             let handles: Vec<_> = features
                 .chunks_mut(size)
                 .enumerate()
-                .map(|(index, chunk)| {
-                    scope.spawn(move || compute(index * size, chunk, &mut crate::check_cancelled))
-                })
+                .map(|(index, chunk)| scope.spawn(move || compute(index * size, chunk)))
                 .collect();
             for handle in handles {
                 handle
@@ -253,7 +249,7 @@ fn voiced_floors(
     features: &[(f32, f32, f32, f32)],
     frame_ms: u32,
     step: usize,
-    mut checkpoint: impl FnMut() -> Result<(), SyncError>,
+    checkpoint: &(impl Fn() -> Result<(), SyncError> + Sync),
 ) -> Result<Vec<f32>, SyncError> {
     let radius = (12_500 / frame_ms) as usize;
     let mut floors = Vec::with_capacity(features.len().div_ceil(step));
@@ -277,13 +273,13 @@ fn voiced_signals(
     features: &[(f32, f32, f32, f32)],
     segments: &[TimeSpan],
     frame_ms: u32,
-    mut checkpoint: impl FnMut() -> Result<(), SyncError>,
+    checkpoint: &(impl Fn() -> Result<(), SyncError> + Sync),
 ) -> Result<(Vec<u8>, Vec<u64>), SyncError> {
     if features.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
     let step = (1000 / frame_ms) as usize;
-    let floors = voiced_floors(features, frame_ms, step, &mut checkpoint)?;
+    let floors = voiced_floors(features, frame_ms, step, checkpoint)?;
     let local_floor = |i: usize| {
         let left = floors[i / step];
         let right = floors.get(i / step + 1).copied().unwrap_or(left);
@@ -412,6 +408,7 @@ fn voiced_signals(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn parallel_spectral_frames_match_serial_bits() {
@@ -419,7 +416,7 @@ mod tests {
             .map(|i| ((i * 197) % 30001) as i16 - 15000)
             .collect();
         let run =
-            |workers| extract_with_workers(&samples, 16000, 10, || Ok(()), Some(workers)).unwrap();
+            |workers| extract_with_workers(&samples, 16000, 10, &|| Ok(()), Some(workers)).unwrap();
         let serial = run(1);
         let parallel = run(4);
         assert_eq!(serial.frame_ms, parallel.frame_ms);
@@ -469,16 +466,49 @@ mod tests {
     #[test]
     fn long_detection_can_cancel_between_spectral_frames() {
         let samples = vec![100; 16000 * 4];
-        let mut calls = 0;
-        let result = extract_with_check(&samples, 16000, 10, || {
-            calls += 1;
-            if calls == 3 {
+        let calls = AtomicUsize::new(0);
+        let result = extract_with_check(&samples, 16000, 10, &|| {
+            if calls.fetch_add(1, Ordering::Relaxed) + 1 == 3 {
                 Err(SyncError::Cancelled)
             } else {
                 Ok(())
             }
         });
         assert!(matches!(result, Err(SyncError::Cancelled)));
-        assert_eq!(calls, 3);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn parallel_workers_invoke_custom_checkpoint_and_abort_on_cancel() {
+        let samples = vec![100; 16_000 * 25];
+        let calls = AtomicUsize::new(0);
+        let result = extract_with_workers(
+            &samples,
+            16_000,
+            10,
+            &|| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            },
+            Some(4),
+        );
+        assert!(result.is_ok());
+        assert!(calls.load(Ordering::Relaxed) >= 40);
+
+        let abort_calls = AtomicUsize::new(0);
+        let cancelled = extract_with_workers(
+            &samples,
+            16_000,
+            10,
+            &|| {
+                if abort_calls.fetch_add(1, Ordering::Relaxed) >= 2 {
+                    Err(SyncError::Cancelled)
+                } else {
+                    Ok(())
+                }
+            },
+            Some(4),
+        );
+        assert!(matches!(cancelled, Err(SyncError::Cancelled)));
     }
 }

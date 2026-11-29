@@ -3,8 +3,9 @@
 use std::{
     env,
     ffi::OsString,
+    fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::Duration,
 };
@@ -143,45 +144,24 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
     }
     let input = input.ok_or_else(|| invalid("--in is required"))?;
     let output = output.ok_or_else(|| invalid("--out is required"))?;
-    if let Some(path) = &json_report {
-        if path
-            .try_exists()
-            .map_err(|e| SyncError::io("Check JSON report output", e))?
+    let mut outputs = vec![check_new_output(&output, "--out")?];
+    for (flag, path) in [
+        ("--json-report", json_report.as_deref()),
+        ("--diagnostics", diagnostics_path.as_deref()),
+    ] {
+        let Some(path) = path else {
+            continue;
+        };
+        let target = check_new_output(path, flag)?;
+        if outputs
+            .iter()
+            .any(|existing| same_output(existing, &target))
         {
-            return Err(invalid("--json-report must point to a new file"));
+            return Err(invalid(
+                "--out, --json-report and --diagnostics must name different files",
+            ));
         }
-        let parent = |path: &std::path::Path| {
-            std::fs::canonicalize(
-                path.parent()
-                    .filter(|dir| !dir.as_os_str().is_empty())
-                    .unwrap_or(std::path::Path::new(".")),
-            )
-            .map_err(|e| SyncError::io("Open output directory", e))
-        };
-        let same_name = if cfg!(windows) {
-            path.file_name()
-                .zip(output.file_name())
-                .is_some_and(|(a, b)| {
-                    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
-                })
-        } else {
-            path.file_name() == output.file_name()
-        };
-        if same_name && parent(path)? == parent(&output)? {
-            return Err(invalid("--out and --json-report must name different files"));
-        }
-        parent(path)?;
-    }
-    if let Some(path) = &diagnostics_path
-        && (path == &output
-            || json_report.as_ref() == Some(path)
-            || path
-                .try_exists()
-                .map_err(|e| SyncError::io("Check diagnostics path", e))?)
-    {
-        return Err(invalid(
-            "--diagnostics must name a new file distinct from other outputs",
-        ));
+        outputs.push(target);
     }
     let mut diagnostics = SyncDiagnostics::default();
     let report = match (video, wav) {
@@ -206,8 +186,13 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
         _ => return Err(invalid("choose exactly one of --video or --wav")),
     };
     if let Some(path) = diagnostics_path {
-        let bytes = serde_json::to_vec_pretty(&diagnostics).map_err(SyncError::Json)?;
-        write_new_file(&path, &bytes)?;
+        serde_json::to_vec_pretty(&diagnostics)
+            .map_err(SyncError::Json)
+            .and_then(|bytes| write_new_file(&path, &bytes))
+            .map_err(|source| SyncError::ReportPublication {
+                subtitle_path: output,
+                source: Box::new(source),
+            })?;
     }
     let mut json = serde_json::to_vec_pretty(&report).map_err(SyncError::Json)?;
     json.push(b'\n');
@@ -215,6 +200,45 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
         .lock()
         .write_all(&json)
         .map_err(|e| SyncError::io("Write JSON report", e))
+}
+
+fn check_new_output(path: &Path, flag: &str) -> Result<(PathBuf, OsString), SyncError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {
+            return Err(invalid(format!(
+                "{flag} must point to a new file; existing files are not replaced"
+            )));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(SyncError::io(format!("Check {flag} output"), error)),
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| invalid(format!("{flag} must name a file")))?
+        .to_os_string();
+    let parent_dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = fs::canonicalize(parent_dir)
+        .map_err(|error| SyncError::io("Open output directory", error))?;
+    if !parent.is_dir() {
+        return Err(invalid(format!(
+            "{flag} parent must be an existing directory"
+        )));
+    }
+    Ok((parent, name))
+}
+
+fn same_output(left: &(PathBuf, OsString), right: &(PathBuf, OsString)) -> bool {
+    if left.0 != right.0 {
+        return false;
+    }
+    if cfg!(windows) {
+        left.1.to_string_lossy().to_lowercase() == right.1.to_string_lossy().to_lowercase()
+    } else {
+        left.1 == right.1
+    }
 }
 
 fn safe_error(message: &str) -> String {

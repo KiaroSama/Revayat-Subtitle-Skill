@@ -31,9 +31,11 @@ Persian is the default output. Use another target only when the user requests it
 Follow [voice by output language](target-voice.md) for translation and correction,
 and handle mixed sources cue by cue.
 
-Preserve each character's voice and degree of respect. For casual Persian dialogue,
-`می‌خوام برم خونه` may fit where `می‌خواهم به منزل بروم` sounds too formal.
-Fix spelling, errors in meaning and awkward wording without flattening a character's register.
+Default to natural spoken Persian for dialogue. Match the speaker's cadence and
+level of respect toward the addressee. Use formal or literary Persian when the
+speaker, relationship or medium calls for it, such as in a ceremony, written
+notice or poem. Use [the Persian review guide](persian-review.md) while drafting
+and again during independent review.
 
 Keep all story meaning, including profanity, sexual language and slurs, at the
 original intensity. Do not censor, soften, intensify, omit, add explanation or
@@ -60,8 +62,9 @@ drawings without prose are not empty. See [subtitle-formats.md](subtitle-formats
 
 ## Before accepting the language
 
-Read the complete resulting episode against the sources and glossary. Confirm
-that no meaning, sign, lyric or line was lost; names and honorifics agree; and the
-Persian reads naturally. File counts and a worksheet checkbox cannot certify this.
-Repair punctuation, quotation scope and mixed-script order using
-[persian-typography.md](persian-typography.md), then inspect the rendered result.
+Read the complete resulting episode against the sources and glossary. Check
+that the translation preserves meaning, signs, lyrics, names and honorifics.
+Read Persian dialogue aloud in a separate pass; check rewrites against the
+source again. File counts and a worksheet checkbox cannot certify this. Use
+[Persian typography](persian-typography.md) to fix punctuation, quotation scope
+and mixed-script order, then inspect the rendered result.

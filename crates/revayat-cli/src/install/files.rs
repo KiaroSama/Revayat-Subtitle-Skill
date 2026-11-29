@@ -175,7 +175,7 @@ pub fn read_limited(path: &Path, max: u64) -> io::Result<Vec<u8>> {
 }
 
 fn refuse_follow(options: &mut OpenOptions) {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(
@@ -187,7 +187,7 @@ fn refuse_follow(options: &mut OpenOptions) {
         use std::os::windows::fs::OpenOptionsExt;
         options.custom_flags(winsafe::co::FILE_FLAG::OPEN_REPARSE_POINT.raw());
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, unix)))]
     let _ = options;
 }
 

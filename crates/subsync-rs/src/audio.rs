@@ -111,15 +111,16 @@ pub fn extract_with_trace(
         timeout: timeout.min(Duration::from_secs(15)),
         ..deadline
     };
-    let has_center = probe_front_center(&video, ffmpeg_bin, probe_deadline, &stream)?;
+    let probe = probe_audio_stream(&video, ffmpeg_bin, probe_deadline, &stream)?;
     deadline.remaining()?;
+    let map_spec = map_selector(&stream, probe.first_index);
 
-    if has_center {
-        match extract_stream(&video, ffmpeg_bin, deadline, true, &stream) {
+    if probe.has_center {
+        match extract_stream(&video, ffmpeg_bin, deadline, true, &map_spec) {
             Ok(pcm) if audible_center(&pcm) => {
                 deadline.remaining()?;
                 *trace = Some(crate::diagnostics::AudioProbeTrace {
-                    has_center,
+                    has_center: probe.has_center,
                     mode: crate::diagnostics::AudioMix::Center,
                 });
                 return Ok(pcm);
@@ -133,10 +134,10 @@ pub fn extract_with_trace(
             }
         }
     }
-    let pcm = extract_stream(&video, ffmpeg_bin, deadline, false, &stream)?;
+    let pcm = extract_stream(&video, ffmpeg_bin, deadline, false, &map_spec)?;
     deadline.remaining()?;
     *trace = Some(crate::diagnostics::AudioProbeTrace {
-        has_center,
+        has_center: probe.has_center,
         mode: crate::diagnostics::AudioMix::Downmix,
     });
     Ok(pcm)
@@ -199,12 +200,51 @@ fn audible_center(pcm: &[i16]) -> bool {
             >= 400.0 * pcm.len() as f64
 }
 
-fn probe_front_center(
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct AudioProbe {
+    has_center: bool,
+    first_index: Option<u32>,
+}
+
+fn map_selector(stream: &str, first_index: Option<u32>) -> String {
+    if stream.starts_with("a:m:language:")
+        && let Some(index) = first_index
+    {
+        format!("0:{index}")
+    } else {
+        format!("0:{stream}")
+    }
+}
+
+fn parse_audio_probe(bytes: &[u8]) -> AudioProbe {
+    #[derive(serde::Deserialize)]
+    struct Probe {
+        streams: Vec<AudioStream>,
+    }
+    #[derive(serde::Deserialize)]
+    struct AudioStream {
+        index: u32,
+        #[serde(default)]
+        channels: u32,
+        #[serde(default)]
+        channel_layout: String,
+    }
+    serde_json::from_slice::<Probe>(bytes)
+        .ok()
+        .and_then(|probe| probe.streams.into_iter().next())
+        .map(|stream| AudioProbe {
+            has_center: has_front_center_channel(stream.channels, &stream.channel_layout),
+            first_index: Some(stream.index),
+        })
+        .unwrap_or_default()
+}
+
+fn probe_audio_stream(
     video: &Path,
     ffmpeg_bin: &str,
     deadline: FfmpegDeadline,
     stream: &str,
-) -> Result<bool, SyncError> {
+) -> Result<AudioProbe, SyncError> {
     let ffmpeg = Path::new(ffmpeg_bin);
     let probe = ffmpeg.with_file_name(
         if ffmpeg
@@ -216,15 +256,15 @@ fn probe_front_center(
             "ffprobe"
         },
     );
-    query_front_center(Command::new(probe), video, deadline, stream)
+    query_audio_probe(Command::new(probe), video, deadline, stream)
 }
 
-fn query_front_center(
+fn query_audio_probe(
     mut command: Command,
     video: &Path,
     deadline: FfmpegDeadline,
     stream: &str,
-) -> Result<bool, SyncError> {
+) -> Result<AudioProbe, SyncError> {
     command
         .args([
             "-v",
@@ -232,7 +272,7 @@ fn query_front_center(
             "-select_streams",
             stream,
             "-show_entries",
-            "stream=channels,channel_layout",
+            "stream=index,channels,channel_layout",
             "-of",
             "json",
         ])
@@ -240,8 +280,11 @@ fn query_front_center(
     let (status, mut stdout, _) = match run_ffmpeg_to_files(command, deadline) {
         Ok(files) => files,
         Err(SyncError::Cancelled) => return Err(SyncError::Cancelled),
-        Err(_) => return Ok(false),
+        Err(_) => return Ok(AudioProbe::default()),
     };
+    if !status.success() {
+        return Ok(AudioProbe::default());
+    }
     let mut bytes = Vec::new();
     if Read::by_ref(&mut stdout)
         .take(65_537)
@@ -249,22 +292,9 @@ fn query_front_center(
         .is_err()
         || bytes.len() > 65_536
     {
-        return Ok(false);
+        return Ok(AudioProbe::default());
     }
-    #[derive(serde::Deserialize)]
-    struct Probe {
-        streams: [AudioStream; 1],
-    }
-    #[derive(serde::Deserialize)]
-    struct AudioStream {
-        channels: u32,
-        channel_layout: String,
-    }
-    Ok(status.success()
-        && serde_json::from_slice::<Probe>(&bytes).is_ok_and(|probe| {
-            let [stream] = probe.streams;
-            has_front_center_channel(stream.channels, &stream.channel_layout)
-        }))
+    Ok(parse_audio_probe(&bytes))
 }
 
 fn extract_stream(
@@ -272,13 +302,13 @@ fn extract_stream(
     ffmpeg_bin: &str,
     deadline: FfmpegDeadline,
     center: bool,
-    stream: &str,
+    map_spec: &str,
 ) -> Result<Vec<i16>, SyncError> {
     let mut command = Command::new(ffmpeg_bin);
     command
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(video)
-        .args(["-map", &format!("0:{stream}"), "-vn", "-ar", "16000"]);
+        .args(["-map", map_spec, "-vn", "-ar", "16000"]);
     let filter = if center {
         "pan=mono|c0=FC,aresample=async=1:first_pts=0"
     } else {

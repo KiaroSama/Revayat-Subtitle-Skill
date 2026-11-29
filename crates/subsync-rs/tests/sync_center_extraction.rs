@@ -1,5 +1,5 @@
 use std::{path::Path, process::Command, time::Duration};
-use subsync_rs::audio::extract_pcm_via_ffmpeg_with_timeout;
+use subsync_rs::audio::{extract_pcm_via_ffmpeg_with_stream, extract_pcm_via_ffmpeg_with_timeout};
 
 fn multichannel_wav(path: &Path, center: &str) {
     let source = format!("aevalsrc=0.25|0|{center}|0|0|0|0|0:c=7.1(wide-side):s=16000:d=0.1");
@@ -137,4 +137,64 @@ Test
         .unwrap();
     assert!(!result.status.success());
     assert!(!output.exists());
+}
+
+#[test]
+fn dual_same_language_tracks_select_first_stream_and_detect_center() {
+    let directory = tempfile::tempdir().unwrap();
+    let mkv = directory.path().join("dual-jpn.mkv");
+    let created = Command::new("ffmpeg")
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.75|0.75:c=stereo:s=16000:d=0.2",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.25|0|0.125|0|0|0:c=5.1:s=16000:d=0.2",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.5|0.5:c=stereo:s=16000:d=0.2",
+            "-map",
+            "0:a",
+            "-map",
+            "1:a",
+            "-map",
+            "2:a",
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:a:1",
+            "language=jpn",
+            "-metadata:s:a:2",
+            "language=jpn",
+            "-c:a",
+            "flac",
+        ])
+        .arg(&mkv)
+        .output()
+        .unwrap();
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let samples = extract_pcm_via_ffmpeg_with_stream(
+        &mkv,
+        "ffmpeg",
+        Duration::from_secs(5),
+        "a:m:language:jpn",
+    )
+    .unwrap();
+    assert_eq!(samples.len(), 3200);
+    assert!(
+        samples.iter().all(|&sample| sample == 4096),
+        "first sample: {}",
+        samples[0]
+    );
 }

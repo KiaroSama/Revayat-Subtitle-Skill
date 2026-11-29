@@ -13,7 +13,7 @@ use policy::{root, text};
 #[path = "support/policy.rs"]
 mod policy;
 
-const VERSION: &str = "3.1.0";
+const VERSION: &str = "3.2.0";
 const SKILL: &str = "skills/revayat-subtitle";
 const PLUGINS: &[&str] = &[
     "plugin.json",

@@ -393,7 +393,7 @@ pub fn check_delivery(
             let identity = (metadata.dev(), metadata.ino());
             #[cfg(windows)]
             let identity = {
-                use winsafe::co::{DISPOSITION, FILE_ATTRIBUTE, FILE_SHARE, GENERIC};
+                use winsafe::co::{DISPOSITION, FILE_ATTRIBUTE, FILE_FLAG, FILE_SHARE, GENERIC};
                 let win_error = |error: winsafe::co::ERROR| {
                     io_error(std::io::Error::from_raw_os_error(error.raw() as i32))
                 };
@@ -404,15 +404,24 @@ pub fn check_delivery(
                     None,
                     DISPOSITION::OPEN_EXISTING,
                     FILE_ATTRIBUTE::NORMAL,
-                    None,
+                    Some(FILE_FLAG::OPEN_REPARSE_POINT),
                     None,
                     None,
                 )
                 .map_err(win_error)?;
                 let info = file.GetFileInformationByHandle().map_err(win_error)?;
+                let attrs = info.dwFileAttributes.raw();
+                if attrs & (FILE_ATTRIBUTE::REPARSE_POINT.raw() | FILE_ATTRIBUTE::DIRECTORY.raw())
+                    != 0
+                {
+                    return Err(value_error("Rendered frame changed to a link or directory"));
+                }
+                if info.nFileSize() != metadata.len() {
+                    return Err(value_error("Rendered image changed while verifying"));
+                }
                 (info.dwVolumeSerialNumber, info.nFileIndex())
             };
-            #[cfg(not(unix))]
+            #[cfg(not(any(unix, windows)))]
             let _ = metadata;
             #[cfg(any(unix, windows))]
             if !physical.insert(identity) {

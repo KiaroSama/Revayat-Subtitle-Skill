@@ -29,6 +29,22 @@ Keep Japanese honorifics in every target. Persian spellings: `-san` → `-سان
 `-chan` → `-چان`, `onii-chan` → `اونی-چان`. Keep the series' separator convention.
 Distinguish a suffix from an unrelated word with the same letters.
 
+## Keep a story record
+
+Before assigning cues, the coordinator creates or updates `<work>/story.md`.
+Record the plot so far, active scenes, who knows what at that point, and how each
+speaker addresses the other characters. Cite the episode and cue or scene for
+relationship changes, register shifts, honorifics and unresolved references.
+Track familiar versus respectful address and note lines that continue across
+cue or episode boundaries. Keep future revelations out of earlier cues. Carry
+verified context from the previous batch and label missing or uncertain context.
+
+Only the coordinator writes `story.md`. Give workers read-only snapshots. They
+report additions and contradictions with source evidence; the coordinator checks
+and integrates them. Keep spellings and other locked terms in `glossary.json`.
+The story file helps explain a character's choice of words; it does not override
+the original. For Persian dialogue, use [the spoken review guide](persian-review.md).
+
 ## Working record
 
 `glossary.json` contains `series`, `research`, `terms` and `terms_reviewed`.

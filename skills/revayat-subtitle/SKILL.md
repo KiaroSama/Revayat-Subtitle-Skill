@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.1.0"
+  version: "3.2.0"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -140,7 +140,9 @@ Preserve locked names from the previous season. If that glossary is missing,
 request it or prior outputs and disclose the continuity gap.
 
 **Continue when:** research is recorded, the series identity is confirmed, and
-the glossary is reviewed. Applying every name consistently is the editor's work.
+the glossary is reviewed. The coordinator prepares `<work>/story.md` with
+[source-backed continuity notes](references/glossary-and-voice.md#keep-a-story-record)
+before assigning cues. Applying every name consistently is the editor's work.
 
 ## Step 4: Compare releases and assign episodes
 
@@ -178,9 +180,12 @@ row; mark it reviewed only after reading the whole cue, including each physical 
 | `empty` | Remove an actually empty cue; vector drawings do not qualify. |
 | `alternate` | Omit duplicate candidate content and link to retained cues covering it. |
 
-Write natural dialogue in the target language. Correct spelling, errors in meaning,
-punctuation, quote scope and mixed-language word order without changing what was said. Keep all
-story content and the original intensity of profanity and sexual references.
+For Persian dialogue, default to natural spoken Persian. Use formal or literary
+language when the speaker, relationship or medium calls for it. Apply the
+[Persian review guide](references/persian-review.md) while drafting and during
+independent review. Correct meaning, spelling and punctuation without changing
+what was said. Keep all story content and the original intensity of profanity
+and sexual references.
 Translate readable signs and lyrics while preserving vector paths and controls.
 
 Remove only verified advertisements, empty display lines and hidden comments.
@@ -228,8 +233,9 @@ subtitles against video audio via FFmpeg and the Rust `subsync` engine.
 
 Read each complete resulting episode against its sources and glossary. Check
 all names, honorifics, references, negations, lyrics and signs. Check that dialogue
-sounds natural in the target language. Confirm quote scope and the logical order
-of mixed-script fragments.
+sounds natural in the target language. For Persian, read the target dialogue
+aloud on its own in a separate pass. Recheck any rewrite against the source.
+Confirm quote scope and the logical order of mixed-script fragments.
 
 For example, repair `رو دیدم. OVA من دیروز` to `من دیروز OVA رو دیدم.` before
 adding direction marks. A displayed period on the left may already be correct in
@@ -243,14 +249,14 @@ repeat step 6 if anything changes; file-count checks are not semantic approval.
 For every output episode:
 
 ```text
-revayat-subtitle render --build "BUILD" --episode S01E01
+revayat-subtitle render --build "BUILD" --episode S01E01 --all-cues
 ```
 
 Use `--video episode.mkv` for matching supplied video and `--fonts-dir PATH` for
 supplied fonts. Without video, samples use a neutral background and cannot prove
-scene contrast or synchronization. `--all-cues` renders every retained cue; the
-default covers mixed text/numbers/quotes, multiline cues, styles, first/last cues,
-drawings and animation phases.
+scene contrast or synchronization. Follow the [Stage 5 recheck, repair and
+independent re-review](references/multi-agent-workflow.md#stage-5-file-re-check--issue-fixer-agent).
+The coordinator accepts only current approvals in `<work>/review-ledger.tsv`.
 
 Open every PNG. Check joining, direction, Latin spans, numbers, quotes, clipping,
 overlap, font fallback, positions and effects. Use
@@ -266,8 +272,9 @@ text. Preserve intentional ASS dialogue/sign layers. If audio access or a player
 is unavailable, report that coverage or track selection was unverified; FFmpeg
 preview frames alone do not establish either claim.
 
-Only after inspection, mark the frame reviewed and record a concrete observation.
-Then run the same gate that packaging uses:
+The assigned reviewer marks accepted frames reviewed and records a concrete
+observation for each. After the coordinator checks the ledger against the current
+evidence, run the same check that packaging uses:
 
 ```text
 revayat-subtitle qa --build "BUILD"
@@ -305,6 +312,7 @@ Read each reference when its step or condition applies:
 - [research.md](references/research.md): inspected upstream evidence and adaptation boundaries.
 - [translation-policy.md](references/translation-policy.md): every-line fidelity, spoken Persian and narrow removals.
 - [parallel-editorial.md](references/parallel-editorial.md): optional user-consented subagents, disjoint assignments and coordinator-owned integration.
+- [persian-review.md](references/persian-review.md): source fidelity and a separate Persian read-aloud pass.
 - [persian-typography.md](references/persian-typography.md): RTL, mixed text, quotes, fonts and image inspection.
 - [glossary-and-voice.md](references/glossary-and-voice.md): research, names, honorifics and sequel continuity.
 - [release-selection.md](references/release-selection.md): candidate comparison, alignment and episode identity.

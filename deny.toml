@@ -2,9 +2,6 @@
 # Vulnerability advisories are always errors in cargo-deny.
 yanked = "deny"
 unsound = "all"
-ignore = [
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser 0.25.1 is pure-safe font metric parsing with no CVE; skrifa migration tracked separately to preserve font-metric parity" },
-]
 
 [licenses]
 allow = [

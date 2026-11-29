@@ -10,6 +10,9 @@ After intake, follow the [mandatory six-stage workflow and copy-ready prompts](m
 Initial Translation, Typesetting & Layout, Editorial Review, Translation Applier
 & Edition Builder, File Re-Check & Issue Fixer, then Final Review & Delivery.
 Use this reference for the worksheet, handoff and delivery contracts at every stage.
+Before dispatch, the coordinator prepares the read-only `<work>/story.md`
+[snapshot](glossary-and-voice.md#keep-a-story-record) for continuity. Keep it out of
+the subtitle ZIP. For Persian dialogue, apply the [two-pass review](persian-review.md).
 
 ## Import and resume
 
@@ -186,8 +189,10 @@ Legacy `Banner`/`Scroll` effects receive event-specific phases; layer/margin cha
 also distinguish sample layouts. Rebuild in the same workspace after upgrading:
 old source decisions and editions remain, but changed output needs fresh images
 and review. Existing approvals never transfer to a changed edition.
-Open each image; then set its `reviewed` to `true` and write a real observation in
-`note`. Keep timestamps and hashes unchanged. Each FFmpeg child has a 45-second
+Stage 5 reviewers open each image and record the verdict in the [review ledger](multi-agent-workflow.md#ledger-and-handoff).
+After accepting a frame, set `reviewed` to `true` and write a real observation in
+`note`. Only the independent review can reapprove changed outputs after a repair.
+Keep timestamps and hashes unchanged. Each FFmpeg child has a 45-second
 bound; a timeout kills its owned process tree and blocks the command. A failed
 render preserves earlier evidence and any diagnostic images; it never marks success.
 
@@ -202,6 +207,9 @@ means every episode has a matching [sync receipt](audio-sync.md#attach-sync-evid
 Generated frames and sync receipts do not replace playback review.
 
 Run `revayat-subtitle qa --build "BUILD"` for the same checks without creating a ZIP.
+The CLI does not check `story.md`, snapshot receipts or `review-ledger.tsv`.
+The coordinator checks those records before handoff; Stage 6 independently
+confirms the ledger against current evidence before packaging.
 Every agent must also keep its own activity log beside the translated files,
 as required by `SKILL.md`; the helper execution logs below do not replace it.
 

@@ -5,13 +5,14 @@ fn probe_labeled_channels(layout: &str) -> bool {
     let mut probe = Command::new("ffprobe");
     probe.args(["-f", "lavfi"]);
     let source = format!("anullsrc=cl={layout}:r=16000");
-    query_front_center(
+    query_audio_probe(
         probe,
         Path::new(&source),
         FfmpegDeadline::new(Duration::from_secs(5)),
         "a:0",
     )
     .unwrap()
+    .has_center
 }
 
 #[test]
@@ -159,4 +160,95 @@ fn streaming_pcm_carries_odd_reads() {
         decode_pcm_reader(&mut Odd(&[1, 0, 2, 0, 255, 255]), 6).unwrap(),
         [1, 2, -1]
     );
+}
+
+#[test]
+fn audio_probe_parses_multi_stream_and_missing_layout() {
+    let multi = br#"{"streams":[
+        {"index":1,"channels":6,"channel_layout":"5.1(side)"},
+        {"index":2,"channels":2,"channel_layout":"stereo"}
+    ]}"#;
+    assert_eq!(
+        parse_audio_probe(multi),
+        AudioProbe {
+            has_center: true,
+            first_index: Some(1),
+        }
+    );
+    let missing_layout = br#"{"streams":[{"index":3,"channels":6}]}"#;
+    assert_eq!(
+        parse_audio_probe(missing_layout),
+        AudioProbe {
+            has_center: false,
+            first_index: Some(3),
+        }
+    );
+    assert_eq!(
+        parse_audio_probe(br#"{"streams":[]}"#),
+        AudioProbe::default()
+    );
+    assert_eq!(map_selector("a:m:language:jpn", Some(1)), "0:1");
+    assert_eq!(map_selector("a:m:language:jpn", None), "0:a:m:language:jpn");
+    assert_eq!(map_selector("a:0", Some(1)), "0:a:0");
+}
+
+#[test]
+fn dual_same_language_tracks_record_center_trace_and_extract_first_stream() {
+    let directory = tempfile::tempdir().unwrap();
+    let mkv = directory.path().join("dual-jpn-trace.mkv");
+    let created = Command::new("ffmpeg")
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.75|0.75:c=stereo:s=16000:d=0.2",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.25|0|0.125|0|0|0:c=5.1:s=16000:d=0.2",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.5|0.5:c=stereo:s=16000:d=0.2",
+            "-map",
+            "0:a",
+            "-map",
+            "1:a",
+            "-map",
+            "2:a",
+            "-metadata:s:a:0",
+            "language=eng",
+            "-metadata:s:a:1",
+            "language=jpn",
+            "-metadata:s:a:2",
+            "language=jpn",
+            "-c:a",
+            "flac",
+        ])
+        .arg(&mkv)
+        .output()
+        .unwrap();
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let mut trace = None;
+    let samples = extract_with_trace(
+        &mkv,
+        "ffmpeg",
+        Duration::from_secs(5),
+        "a:m:language:jpn",
+        &mut trace,
+    )
+    .unwrap();
+    assert_eq!(samples.len(), 3200);
+    assert!(samples.iter().all(|&sample| sample == 4096));
+    let probe = trace.expect("audio probe trace");
+    assert!(probe.has_center);
+    assert!(matches!(probe.mode, crate::diagnostics::AudioMix::Center));
 }

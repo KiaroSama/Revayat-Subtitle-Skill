@@ -50,6 +50,15 @@ no longer matches the edition's subtitle. It does not replace playback review.
 with immutable source context, glossary revision and separate result/activity log.
 The coordinator integrates every cue and owns the final consistency and visual review.
 
+**Story continuity record**: The coordinator's `<work>/story.md`, with scene and
+relationship notes that explain register and forms of address. Workers receive
+read-only copies. The [Persian review guide](skills/revayat-subtitle/references/persian-review.md)
+uses this context for its fidelity pass and its separate spoken-language pass.
+
+**Review ledger**: `<work>/review-ledger.tsv`, the Stage 5 recheck and independent
+re-review verdicts for current cue and frame evidence. It records defects by ID
+and does not replace the CLI's render records or QA checks.
+
 **Editorial proposal**: A separate worker result bound to exact assignment, source
 and raw glossary revisions. Mechanical validation does not import or approve it.
 
