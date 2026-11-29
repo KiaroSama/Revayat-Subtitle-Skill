@@ -283,21 +283,6 @@ const BANKS: [(&str, &str, &str); 2] = [
     ("glossary", "glossary.tsv", "GLOSSARY / COLLOCATIONS"),
 ];
 
-fn packaged_roots(launcher: Option<&Path>) -> Vec<&Path> {
-    let mut roots = Vec::new();
-    if let Some(dir) = launcher {
-        roots.push(dir);
-        if dir
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
-            && let Some(parent) = dir.parent()
-        {
-            roots.push(parent);
-        }
-    }
-    roots
-}
-
 fn bundled_data_in_roots<'a>(roots: impl IntoIterator<Item = &'a Path>) -> Option<PathBuf> {
     roots
         .into_iter()
@@ -321,11 +306,13 @@ fn bundled_data_in_roots<'a>(roots: impl IntoIterator<Item = &'a Path>) -> Optio
 fn bundled_data() -> Option<PathBuf> {
     let executable = env::current_exe().ok();
     #[cfg(debug_assertions)]
-    let roots = packaged_roots(executable.as_deref().and_then(Path::parent))
-        .into_iter()
-        .chain(Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().take(3));
+    let roots =
+        revayat_core::runtime::assets::packaged_roots(executable.as_deref().and_then(Path::parent))
+            .into_iter()
+            .chain(Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().take(3));
     #[cfg(not(debug_assertions))]
-    let roots = packaged_roots(executable.as_deref().and_then(Path::parent));
+    let roots =
+        revayat_core::runtime::assets::packaged_roots(executable.as_deref().and_then(Path::parent));
     bundled_data_in_roots(roots)
 }
 
@@ -425,7 +412,8 @@ pub(super) fn lookup(args: LookupArgs) -> Result<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bundled_data_in_roots, is_windows_reserved_device_name, packaged_roots};
+    use super::{bundled_data_in_roots, is_windows_reserved_device_name};
+    use revayat_core::runtime::assets::packaged_roots;
     use std::{fs, path::Path};
 
     #[test]

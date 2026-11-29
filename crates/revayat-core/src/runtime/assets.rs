@@ -19,7 +19,7 @@ fn find_file_in_roots<'a>(
     })
 }
 
-fn packaged_roots(launcher: Option<&Path>) -> Vec<&Path> {
+pub fn packaged_roots(launcher: Option<&Path>) -> Vec<&Path> {
     let mut roots = Vec::new();
     if let Some(dir) = launcher {
         roots.push(dir);
