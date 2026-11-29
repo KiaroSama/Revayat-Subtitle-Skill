@@ -2,12 +2,6 @@ use flate2::{Compression, write::ZlibEncoder};
 use revayat_core::png_validation::{MAX_PNG_BYTES, decode_dimensions};
 use std::io::{self, Write};
 
-fn refuses<T>(result: Result<T, String>, reason: &str) -> String {
-    let error = result.err().expect("expected refusal");
-    assert!(error.contains(reason), "expected {reason:?}, got {error:?}");
-    error
-}
-
 const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
