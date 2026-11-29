@@ -74,6 +74,7 @@ fn lint_fix_in_place_refuses_read_only_file_without_orphaning_temp_files() -> Re
         reset.set_mode(0o644);
     }
     #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
     reset.set_readonly(false);
     fs::set_permissions(&target, reset)?;
 

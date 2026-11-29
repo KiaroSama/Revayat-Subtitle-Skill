@@ -36,9 +36,12 @@ fn packaged_roots(launcher: Option<&Path>) -> Vec<&Path> {
 
 pub(crate) fn find_file(relative: &Path) -> Option<PathBuf> {
     let executable = env::current_exe().ok();
-    let mut roots = packaged_roots(executable.as_deref().and_then(Path::parent));
     #[cfg(debug_assertions)]
-    roots.extend(Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().take(3));
+    let roots = packaged_roots(executable.as_deref().and_then(Path::parent))
+        .into_iter()
+        .chain(Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().take(3));
+    #[cfg(not(debug_assertions))]
+    let roots = packaged_roots(executable.as_deref().and_then(Path::parent));
     find_file_in_roots(roots, relative)
 }
 

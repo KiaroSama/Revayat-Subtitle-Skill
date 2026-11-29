@@ -320,9 +320,12 @@ fn bundled_data_in_roots<'a>(roots: impl IntoIterator<Item = &'a Path>) -> Optio
 
 fn bundled_data() -> Option<PathBuf> {
     let executable = env::current_exe().ok();
-    let mut roots = packaged_roots(executable.as_deref().and_then(Path::parent));
     #[cfg(debug_assertions)]
-    roots.extend(Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().take(3));
+    let roots = packaged_roots(executable.as_deref().and_then(Path::parent))
+        .into_iter()
+        .chain(Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().take(3));
+    #[cfg(not(debug_assertions))]
+    let roots = packaged_roots(executable.as_deref().and_then(Path::parent));
     bundled_data_in_roots(roots)
 }
 

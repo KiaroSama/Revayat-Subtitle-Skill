@@ -57,7 +57,9 @@ fn font_validation_requires_a_valid_header_and_maximum_profile() -> Result<(), S
     let font = std::fs::read(fonts.join("BKOODB.TTF")).map_err(|error| error.to_string())?;
     let table_offset = |tag: &[u8; 4]| {
         font[12..]
-            .chunks_exact(16)
+            .as_chunks::<16>()
+            .0
+            .iter()
             .take(usize::from(u16::from_be_bytes([font[4], font[5]])))
             .find(|entry| &entry[..4] == tag)
             .map(|entry| u32::from_be_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize)
