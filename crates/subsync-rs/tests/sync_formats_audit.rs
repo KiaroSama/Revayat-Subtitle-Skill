@@ -184,9 +184,18 @@ fn refuses_unnumbered_srt_without_separator() {
     missing_separator(false);
 }
 
-fn check_skill_frontmatter(relative_path: &str) {
+#[test]
+fn sync_skill_has_one_registration_and_a_nested_workflow() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills");
-    let source = fs::read_to_string(root.join(relative_path).join("SKILL.md")).unwrap();
+    let nested = root.join("revayat-subtitle/sync");
+    assert!(nested.join("workflow.md").is_file());
+    assert_eq!(
+        fs::symlink_metadata(nested.join("SKILL.md"))
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+    let source = fs::read_to_string(root.join("revayat-subtitle-sync/SKILL.md")).unwrap();
     let mut parts = source.splitn(3, "---\n");
     assert_eq!(parts.next(), Some(""));
     let frontmatter = parts.next().unwrap();
@@ -201,13 +210,4 @@ fn check_skill_frontmatter(relative_path: &str) {
         .unwrap();
     assert!(!description.is_empty() && description.chars().count() <= 1024);
     assert!(parts.next().unwrap().to_lowercase().contains("sync"));
-}
-
-#[test]
-fn nested_sync_skill_frontmatter() {
-    check_skill_frontmatter("revayat-subtitle/sync");
-}
-#[test]
-fn standalone_sync_skill_frontmatter() {
-    check_skill_frontmatter("revayat-subtitle-sync");
 }

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use revayat_core::runtime::digest_bytes;
 use serde_json::Value;
 use std::{
@@ -238,7 +238,12 @@ fn batch_keeps_successful_outputs_and_summarizes_a_failed_episode() -> Result<()
         ],
     )?;
     assert_eq!(output.status.code(), Some(2));
-    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let report: Value = serde_json::from_slice(&output.stdout).with_context(|| {
+        format!(
+            "Missing or invalid batch summary; stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })?;
     assert_eq!(report["episodes"][0]["status"], "failed");
     assert_eq!(report["episodes"][1]["status"], "synced");
     assert_eq!(
@@ -278,6 +283,8 @@ fn batch_dry_run_pairs_episode_and_ova_and_rejects_collisions() -> Result<()> {
         "subs",
         "--out-dir",
         "aligned",
+        "--diagnostics-dir",
+        "aligned/diagnostics",
         "--dry-run",
     ];
     let output = call(dir, &args)?;

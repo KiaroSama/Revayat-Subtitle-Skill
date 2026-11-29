@@ -84,10 +84,20 @@ fn planned_dir(path: &Path, planned_parent: Option<&Path>) -> Result<PathBuf> {
     let parent = path
         .parent()
         .ok_or_else(|| anyhow!("Missing batch output directory parent"))?;
-    if planned_parent.is_some_and(|planned| planned == parent) {
-        return Ok(path);
-    }
-    let metadata = fs::symlink_metadata(parent)?;
+    let metadata = match fs::symlink_metadata(parent) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // Canonicalize the existing ancestor so both paths use the same Windows prefix.
+            if let (Some(planned), Some(ancestor), Some(name)) =
+                (planned_parent, parent.parent(), parent.file_name())
+                && fs::canonicalize(ancestor)?.join(name) == planned
+            {
+                return Ok(planned.join(leaf));
+            }
+            return Err(error.into());
+        }
+        Err(error) => return Err(error.into()),
+    };
     ensure!(
         metadata.is_dir() && !is_link_reparse(&metadata, parent)?,
         "Batch output parent must be a directory, not a link: {}",

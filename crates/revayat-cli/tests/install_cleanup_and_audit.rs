@@ -420,7 +420,11 @@ fn dangling_disposal_link_preserves_legacy_cleanup_authority() -> Result<()> {
     }
     assert!(!discard.exists());
     a.legacy(Some(&journal), 1000, false)?;
-    assert!(a.recover(&journal)?);
+    let error = a
+        .recover(&journal)
+        .expect_err("dangling disposal must be preserved and reported");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("links or junctions"));
     assert_eq!(fs::read_link(discard)?, missing);
     assert!(registry::registered(&a.state, &journal)?.active);
     Ok(())

@@ -80,12 +80,14 @@ fn rollback_reclaims_owned_disposal_under_legacy_capacity_pressure() -> io::Resu
     fs::rename(&disposal, &held)?;
     fs::create_dir(&disposal)?;
     fs::write(disposal.join("foreign.txt"), b"preserve me")?;
-    assert!(recovery::recover_owned(
-        &journal_path,
-        &holding,
-        &owner,
-        home
-    )?);
+    let error = recovery::recover_owned(&journal_path, &holding, &owner, home)
+        .expect_err("foreign disposal must be preserved and reported");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(
+        error
+            .to_string()
+            .contains("Recovery disposal identity changed")
+    );
     assert_eq!(fs::read(disposal.join("foreign.txt"))?, b"preserve me");
     assert!(registry::registered(&owner, &journal_path)?.active);
     fs::remove_file(disposal.join("foreign.txt"))?;
