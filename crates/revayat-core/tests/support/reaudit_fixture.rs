@@ -1,8 +1,10 @@
+#![allow(dead_code)]
+
 use revayat_core::{
     runtime::files,
     workflow::{
         import::{self, ImportOptions},
-        review, workspace,
+        workspace,
     },
 };
 use serde_json::{Value, json};

@@ -579,8 +579,11 @@ fn decode_pcm_reader(reader: &mut impl Read, expected_len: u64) -> Result<Vec<i1
         let end = count + carry;
         out.extend(
             buffer[..end]
-                .chunks_exact(2)
-                .map(|pair| i16::from_le_bytes([pair[0], pair[1]])),
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(i16::from_le_bytes),
         );
         carry = end % 2;
         if carry != 0 {

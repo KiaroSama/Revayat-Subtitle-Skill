@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use revayat_core::{
     render::{delivery, renderer},
     runtime::files::write_json,

@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use anyhow::Result;
 use revayat_cli::install::{files, transaction};
 use std::{fs, io, path::PathBuf};
