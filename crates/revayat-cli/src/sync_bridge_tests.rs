@@ -103,6 +103,7 @@ fn zero_limits() -> SyncConfig {
         lead_in_ms: 50,
         end_adjust_ms: 0,
         fps_search: false,
+        ..SyncConfig::default()
     }
 }
 

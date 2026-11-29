@@ -10,7 +10,7 @@ use revayat_core::{
     text_pipeline as text,
     workflow::review,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 type Check = Result<(), String>;
 
 const RLE: char = '\u{202b}';

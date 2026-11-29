@@ -7,7 +7,7 @@ use revayat_core::{
         review, workspace,
     },
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::{fs, io::Write};
 type Check = Result<(), String>;
@@ -298,6 +298,28 @@ fn text_encodings_import_without_losing_persian() -> Check {
         );
     }
     Ok(())
+}
+
+macro_rules! text_only {
+    ($($name:ident: $encoding:literal),+ $(,)?) => {$ (
+        #[test]
+        fn $name() -> Check {
+            let root=tempfile::tempdir().map_err(|e|e.to_string())?;
+            let file=root.path().join("input.srt");
+            let work=root.path().join("work");
+            write(&file,SRT)?;
+            err(prepare(&[file],&work,$encoding),"encoding");
+            assert!(!work.exists());
+            Ok(())
+        }
+    )+};
+}
+text_only! {
+    base64_is_not_a_subtitle_codec: "base64",
+    rot13_is_not_a_subtitle_codec: "rot13",
+    hex_is_not_a_subtitle_codec: "hex",
+    bz2_is_not_a_subtitle_codec: "bz2",
+    zlib_is_not_a_subtitle_codec: "zlib",
 }
 
 #[test]

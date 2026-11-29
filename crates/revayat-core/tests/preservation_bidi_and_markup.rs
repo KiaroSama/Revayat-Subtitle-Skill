@@ -6,7 +6,6 @@ use revayat_core::{
 };
 use serde_json::json;
 type Check = Result<(), String>;
-const SRT: &str = "1\n00:00:01,000 --> 00:00:02,000\ninput\n";
 
 fn ass(text: &str, headers: &str) -> Result<Document, String> {
     document::parse(
@@ -449,28 +448,6 @@ fn invalid_user_scopes_are_not_repaired() {
             "{text:?}"
         );
     }
-}
-
-macro_rules! text_only {
-    ($($name:ident: $encoding:literal),+ $(,)?) => {$ (
-        #[test]
-        fn $name() -> Check {
-            let root=tempfile::tempdir().map_err(|e|e.to_string())?;
-            let file=root.path().join("input.srt");
-            let work=root.path().join("work");
-            write(&file,SRT)?;
-            err(prepare(&[file],&work,$encoding),"encoding");
-            assert!(!work.exists());
-            Ok(())
-        }
-    )+};
-}
-text_only! {
-    base64_is_not_a_subtitle_codec: "base64",
-    rot13_is_not_a_subtitle_codec: "rot13",
-    hex_is_not_a_subtitle_codec: "hex",
-    bz2_is_not_a_subtitle_codec: "bz2",
-    zlib_is_not_a_subtitle_codec: "zlib",
 }
 
 #[test]

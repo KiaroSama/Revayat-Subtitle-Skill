@@ -172,17 +172,16 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
         }
         parent(path)?;
     }
-    if let Some(path) = &diagnostics_path {
-        if path == &output
+    if let Some(path) = &diagnostics_path
+        && (path == &output
             || json_report.as_ref() == Some(path)
             || path
                 .try_exists()
-                .map_err(|e| SyncError::io("Check diagnostics path", e))?
-        {
-            return Err(invalid(
-                "--diagnostics must name a new file distinct from other outputs",
-            ));
-        }
+                .map_err(|e| SyncError::io("Check diagnostics path", e))?)
+    {
+        return Err(invalid(
+            "--diagnostics must name a new file distinct from other outputs",
+        ));
     }
     let mut diagnostics = SyncDiagnostics::default();
     let report = match (video, wav) {

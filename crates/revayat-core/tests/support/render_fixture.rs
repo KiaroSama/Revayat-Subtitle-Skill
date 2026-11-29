@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use revayat_core::{
-    render::{delivery, renderer},
+    render::renderer,
     runtime::files::write_json,
     subtitle_formats::document::{ASS_FIELDS, STYLE_FIELDS},
     workflow::{
