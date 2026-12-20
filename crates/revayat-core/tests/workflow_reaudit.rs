@@ -268,7 +268,12 @@ fn ass_profile_records_watermark_and_floors_timing() -> Check {
         payload
             .contains("PlayResX: 1920\nPlayResY: 1080\nScaledBorderAndShadow: yes\nWrapStyle: 0")
     );
-    assert!(payload.contains(document::DEFAULT_STYLE));
+    let style = document::DEFAULT_STYLE
+        .strip_prefix("Default,")
+        .and_then(|row| row.strip_suffix(",1"))
+        .expect("Default style with standard encoding");
+    assert!(payload.contains(&format!("Style: Default RTL,{style},-1")));
+    assert_eq!(result.cues[0].fields["style"], "Default RTL");
     assert_eq!(removed.len(), 1);
     assert_eq!(removed[0]["id"], "two");
     assert_eq!(removed[0]["reason"], "studio-credit");
