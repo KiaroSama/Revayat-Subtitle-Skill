@@ -1,6 +1,6 @@
 # Revayat Subtitle in Hermes Agent
 
-Use the signed `revayat-subtitle` and `subsync` executables on your PATH.
+Use the signed `revayat-subtitle` executable on your PATH.
 Hermes Agent 1.0.7 reads the root `plugin.json` and the skills under
 `skills/`.
 

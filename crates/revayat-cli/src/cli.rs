@@ -10,6 +10,7 @@ use std::path::PathBuf;
     name = "revayat-subtitle",
     version,
     about = "Prepare, review, synchronize, and deliver subtitles",
+    after_help = "Legacy sync options: revayat-subtitle subsync --help",
     disable_help_subcommand = true
 )]
 pub struct Cli {

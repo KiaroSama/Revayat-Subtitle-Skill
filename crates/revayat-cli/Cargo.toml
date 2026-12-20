@@ -39,7 +39,7 @@ uuid = { version = "1", features = ["v4"] }
 winsafe = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = { workspace = true }

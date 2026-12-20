@@ -5,10 +5,10 @@ description: Use when timing existing SRT or ASS subtitles against matching vide
 
 # Retiming subtitles
 
-If the Revayat Subtitle skill is installed beside this one, follow its [audio sync workflow](../revayat-subtitle/sync/workflow.md). Otherwise install `subsync` on `PATH` and use it directly. Video input requires FFmpeg on `PATH`; `--wav` accepts local mono 16-bit PCM WAV without FFmpeg.
+If the Revayat Subtitle skill is installed beside this one, follow its [audio sync workflow](../revayat-subtitle/sync/workflow.md). Otherwise install `revayat-subtitle` on `PATH` and run its `sync` command. Video input requires FFmpeg on `PATH`; `--wav` accepts local mono 16-bit PCM WAV without FFmpeg.
 
 ```text
-subsync --video "episode.mkv" --in "original.srt" --out "aligned.srt" --json-report "sync-report.json" --diagnostics "waveform.json"
+revayat-subtitle sync --video "episode.mkv" --in "original.srt" --out "aligned.srt" --json-report "sync-report.json" --diagnostics "waveform.json"
 ```
 
 Use a new output path with the same subtitle format. For 5.1/7.1 video, the engine selects the Front Center (`FC`) dialogue channel automatically and falls back to mono if needed. It aligns cues individually, keeps back-to-back dialogue together, and targets a 50 ms lead-in before speech for eligible starts (`--lead-in-ms 50`). End refinement defaults to `--end-adjust-ms 600` and targets about 250 ms after speech, with about 900 ms for reading when the gap allows. It does not translate or regenerate subtitles.

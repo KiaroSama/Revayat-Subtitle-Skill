@@ -61,9 +61,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-      - name: Build both release binaries
+      - name: Build the release binary
         shell: bash
-        run: cargo build --workspace --release --locked --target "$RUST_TARGET" --bin revayat-subtitle --bin subsync
+        run: cargo build --workspace --release --locked --target "$RUST_TARGET" --bin revayat-subtitle
       - name: Check Rust formatting
         if: matrix.runner == 'ubuntu-24.04'
         run: cargo fmt --all -- --check
@@ -86,6 +86,34 @@ jobs:
           $binary = Get-ChildItem -LiteralPath $destination -Recurse -File -Filter ffmpeg.exe | Select-Object -First 1
           if (!$binary) { throw 'FFmpeg executable missing' }
           $binary.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Compare sync with 3.6 on identical audio
+        if: matrix.runner == 'ubuntu-24.04' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          current="$PWD/target/$RUST_TARGET/release/revayat-subtitle"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases/download/v3.6.0/revayat-subtitle-v3.6.0-linux-x64 -o previous
+          printf '%s  previous\n' 5206dbb8a88394ea44160eb063060e6d67088290d684757141d10a43531609fa | sha256sum -c -
+          chmod +x previous
+          ffmpeg -nostdin -loglevel error -f lavfi -i "aevalsrc=if(lt(mod(t\,3)\,1.2)\,0.1*(sin(2*PI*400*t)+sin(2*PI*1200*t)+sin(2*PI*2400*t))\,0):s=16000:d=600" -c:a pcm_s16le speech.wav
+          awk 'function stamp(t){return sprintf("00:%02d:%02d",int(t/60),t%60)} BEGIN {for(i=1;i<199;i++)printf "%d\n%s,050 --> %s,250\nSpeech\n\n",i,stamp(3*i),stamp(3*i+1)}' > cues.srt
+          for i in {0..5}; do
+            for version in previous current; do
+              binary=./previous
+              if [[ $version == current ]]; then binary="$current"; fi
+              start=$(date +%s%N)
+              "$binary" sync --wav speech.wav --in cues.srt --out "$version-$i.srt" --max-offset-sec 1 --max-split-offset-ms 500 --no-fps-search > /dev/null
+              elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
+              if (( i > 0 )); then echo "$elapsed" >> "$version.ms"; fi
+            done
+            cmp "previous-$i.srt" "current-$i.srt"
+          done
+          for version in previous current; do
+            median=$(sort -n "$version.ms" | sed -n '3p')
+            echo "$version median sync: $median ms (600 s synthetic WAV, five runs)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
       - name: Test Rust workspace with FFmpeg and libass
         id: coverage
         shell: bash
@@ -133,18 +161,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '26.13.1'
-          package-manager-cache: false
-      - name: Verify OpenCode adapters
-        working-directory: integrations/opencode
-        run: |
-          npm ci --ignore-scripts --no-fund --no-audit
-          npm run lint
-          npm run format:check
-          npm run typecheck
-          npm test
       - name: Check tracked files, toolchain, and plugin versions
         shell: bash
         run: |

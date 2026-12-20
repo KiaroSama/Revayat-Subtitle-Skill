@@ -1,7 +1,7 @@
 # Revayat Subtitle in Pi
 
 Pi reads the `pi.skills` field from the package's `package.json`. Put the
-matching signed `revayat-subtitle` and `subsync` executables on your PATH.
+matching signed `revayat-subtitle` executable on your PATH.
 
 ```sh
 pi install --local "/path/to/Revayat-Subtitle-Skill"

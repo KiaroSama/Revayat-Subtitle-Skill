@@ -1,3 +1,4 @@
+#[path = "support/subsync.rs"]
 mod support;
 
 use std::{fs, process::Command};
@@ -237,7 +238,7 @@ fn uses_packaged_bin_when_called_by_absolute_path() {
         fs::create_dir(path).unwrap();
     }
     let exe = root_bin.join(&name);
-    fs::copy(env!("CARGO_BIN_EXE_subsync"), &exe).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_revayat-subtitle"), &exe).unwrap();
     fs::write(competitor.join(name), []).unwrap();
     let default = fixture.command();
     let mut command = Command::new(&exe);

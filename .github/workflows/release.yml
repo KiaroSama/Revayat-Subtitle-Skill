@@ -4,7 +4,7 @@ name: Release & Sign
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build, sign, and publish (e.g. v3.6.0)'
+        description: 'Release tag to build, sign, and publish (e.g. v3.7.0)'
         type: string
         required: true
 
@@ -71,7 +71,7 @@ jobs:
           fi
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] ||
              ! git check-ref-format "refs/tags/$TAG"; then
-            printf '%s\n' 'Use a version tag such as v3.6.0 or v3.6.0-rc.1.' >&2
+            printf '%s\n' 'Use a version tag such as v3.7.0 or v3.7.0-rc.1.' >&2
             exit 1
           fi
 
@@ -94,7 +94,7 @@ jobs:
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Build and check both release binaries
+      - name: Build and check the release binary
         shell: bash
         run: |
           release_version="${TAG#v}"
@@ -130,18 +130,18 @@ jobs:
             printf 'Expected Rust %s on the matrix host target.\n' "$rust_channel" >&2
             exit 1
           fi
-          cargo build --workspace --release --locked --target "$RUST_TARGET" --bin revayat-subtitle --bin subsync
+          cargo build --workspace --release --locked --target "$RUST_TARGET" --bin revayat-subtitle
           mkdir -p dist
-          for name in revayat-subtitle subsync; do
-            binary="dist/${name}-${TAG}-${TARGET_NAME}${EXT}"
-            cp "target/$RUST_TARGET/release/${name}${EXT}" "$binary"
-            node -e 'const fs = require("node:fs"); if (!fs.readFileSync(process.argv[1]).includes(fs.readFileSync("docs/brand/Logo.png"))) throw Error("Missing official logo");' "$binary"
-            "$binary" --help
-            [[ "$("$binary" --version)" == "$name $release_version" ]] || {
-              printf '%s: binary version does not match the release tag\n' "$binary" >&2
-              exit 1
-            }
-          done
+          name=revayat-subtitle
+          binary="dist/${name}-${TAG}-${TARGET_NAME}${EXT}"
+          cp "target/$RUST_TARGET/release/${name}${EXT}" "$binary"
+          node -e 'const fs = require("node:fs"); if (!fs.readFileSync(process.argv[1]).includes(fs.readFileSync("docs/brand/Logo.png"))) throw Error("Missing official logo");' "$binary"
+          "$binary" --help
+          [[ "$("$binary" --version)" == "$name $release_version" ]] || {
+            printf '%s: binary version does not match the release tag\n' "$binary" >&2
+            exit 1
+          }
+          "$binary" subsync --help
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -184,16 +184,12 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $assets = Join-Path $env:GITHUB_WORKSPACE 'release-assets'
           $releaseVersion = $env:RELEASE_TAG.Substring(1)
-          $windows = @()
-          $linux = @()
-          foreach ($name in 'revayat-subtitle', 'subsync') {
-            $prefix = "$name-$env:RELEASE_TAG"
-            $windows += "$prefix-windows-x64.exe", "$prefix-windows-arm64.exe"
-            $linux += "$prefix-linux-x64", "$prefix-linux-arm64"
-          }
+          $prefix = "revayat-subtitle-$env:RELEASE_TAG"
+          $windows = @("$prefix-windows-x64.exe", "$prefix-windows-arm64.exe")
+          $linux = @("$prefix-linux-x64", "$prefix-linux-arm64")
           $binaries = $windows + $linux
           $downloaded = @(Get-ChildItem -LiteralPath $assets -Force)
-          if ($downloaded.Count -ne $binaries.Count) { throw 'Expected exactly eight release binaries.' }
+          if ($downloaded.Count -ne $binaries.Count) { throw 'Expected exactly four release binaries.' }
           foreach ($name in $binaries) {
             $file = Get-Item -LiteralPath (Join-Path $assets $name)
             if ($file.Name -cne $name -or $file.PSIsContainer -or $file.Length -le 0 -or
@@ -359,7 +355,6 @@ jobs:
         with:
           subject-path: |
             release-assets/revayat-subtitle-${{ inputs.tag }}-*
-            release-assets/subsync-${{ inputs.tag }}-*
             !release-assets/*.sig
 
       - name: Publish signed release
@@ -392,6 +387,6 @@ jobs:
             gh release upload "$env:RELEASE_TAG" @assets --clobber
           } else {
             gh release create "$env:RELEASE_TAG" @assets --target "$env:GITHUB_SHA" `
-              --title "Revayat Subtitle $env:RELEASE_TAG" --notes 'Signed revayat-subtitle and subsync binaries for Windows and Linux (x64 and arm64). See docs/signing/README.md for verification commands.'
+              --title "Revayat Subtitle $env:RELEASE_TAG" --notes 'Signed revayat-subtitle with built-in sync for Windows and Linux (x64 and arm64). See docs/signing/README.md for verification commands.'
           }
           if ($LASTEXITCODE -ne 0) { throw 'GitHub CLI failed to publish the release assets.' }

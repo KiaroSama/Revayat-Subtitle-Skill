@@ -46,10 +46,7 @@ const PLUGIN_FILES: &[&str] = &[
     ".opencode/opencode.json",
     ".pi/extensions/INSTALL.md",
     "dev.kiro/INSTRUCTIONS.md",
-    "integrations/opencode/index.ts",
-    "integrations/opencode/v1.ts",
 ];
-const BINARIES: &[&str] = &[NAME, "subsync"];
 pub type Payload = Vec<(PathBuf, PathBuf)>;
 
 pub fn destination(agent: &str, scope: &str, base: &Path) -> Option<PathBuf> {
@@ -204,8 +201,8 @@ pub fn payloads(
         }
         main.extend(place(commands, &root, Path::new(""))?);
     }
-    for name in BINARIES {
-        let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    {
+        let name = format!("{NAME}{}", std::env::consts::EXE_SUFFIX);
         let relative = PathBuf::from("bin").join(&name);
         let binary = root.join(&relative);
         if let Some(meta) = metadata(&binary)? {
@@ -226,14 +223,14 @@ fn bundled_binary(relative: &Path) -> bool {
         && relative
             .file_name()
             .and_then(|leaf| leaf.to_str())
-            .is_some_and(|leaf| BINARIES.contains(&leaf))
+            .is_some_and(|leaf| matches!(leaf, NAME | "subsync"))
 }
 
 pub(super) fn legacy_binary_modes_match(current: &Value, expected: &Value) -> bool {
     #[cfg(unix)]
     if expected.get("executables").is_none() {
         // Bundled binaries were always installed as 0755, even before modes were recorded.
-        return BINARIES.iter().all(|name| {
+        return [NAME, "subsync"].iter().all(|name| {
             let path = format!("bin/{name}");
             expected["files"].get(&path).is_none() || current["executables"][&path] == 0o111
         });

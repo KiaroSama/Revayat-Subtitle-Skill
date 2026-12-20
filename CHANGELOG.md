@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.7.0
+
+- Ship one signed executable per target. Replace `subsync ...` with
+  `revayat-subtitle subsync ...` in existing scripts. Use `revayat-subtitle sync`
+  for new work. The old sibling flag starts an isolated copy of the same CLI.
+- Install both OpenCode skills with the Rust installer. See the
+  [upgrade instructions](.opencode/INSTALL.md) for previous plugin users.
+- Skip spectral analysis for digital silence and reuse contiguous audio windows.
+- Publish CI, measured function coverage and Gitleaks badges on GitHub Pages.
+
 ## [3.6.0] - 2026-12-20
 
 - Use PCM waveform edges and speech evidence together for conservative per-dialogue onset recovery and end extension in video and WAV sync.

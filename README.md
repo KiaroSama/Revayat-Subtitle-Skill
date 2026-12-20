@@ -4,9 +4,9 @@
 
 # Revayat Subtitle
 
-[![GitHub Actions CI](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/ci.yml?style=flat-square&label=CI&color=1d4ed8)](.github/workflows/ci.yml)
-[![Workspace function coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FRevayat-Subtitle-Skill%2Fstatuses%2Fmain&query=%24%5B0%5D.description&label=coverage&style=flat-square&color=047857)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
-[![Gitleaks push scan](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/gitleaks.yml?branch=main&event=push&label=Gitleaks&style=flat-square&color=be123c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/gitleaks.yml)
+[![GitHub Actions CI](https://kiarosama.github.io/Revayat-Subtitle-Skill/ci.svg)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
+[![Workspace function coverage](https://kiarosama.github.io/Revayat-Subtitle-Skill/coverage.svg)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
+[![Gitleaks push scan](https://kiarosama.github.io/Revayat-Subtitle-Skill/gitleaks.svg)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/gitleaks.yml)
 [![Repository license](https://img.shields.io/github/license/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=2563eb)](LICENSE)
 [![Latest published release](https://img.shields.io/github/v/release/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ea580c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases)
 [![Latest Git tag](https://img.shields.io/github/v/tag/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&label=Tag&color=c2410c)](#releases-and-tags)
@@ -17,7 +17,6 @@
 [![GitHub repository size](https://img.shields.io/github/repo-size/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ca8a04)](#repository-layout)
 [![FFmpeg and libass for rendering](https://img.shields.io/badge/Render-FFmpeg%20%7C%20libass-334155?style=flat-square)](#media-tools)
 [![ASS with bundled B Koodak](https://img.shields.io/badge/Default%20output-ASS%20%7C%20B%20Koodak-15803d?style=flat-square)](#subtitle-formats)
-[![Two standalone binaries](https://img.shields.io/badge/Binaries-2-7c3aed?style=flat-square)](#command-reference)
 [![Six translation stages](https://img.shields.io/badge/Translation-6%20stages-b45309?style=flat-square)](#translation-workflow)
 [![Support donations](https://img.shields.io/badge/Support-donations-d04a9a)](#donate)
 
@@ -27,34 +26,34 @@
 
 Revayat Subtitle is a skill for translating and reviewing subtitles, with tools to convert ASS and SRT, check rendered frames, and align cues to dialogue audio. Persian is the default translation language. The final ZIP contains the reviewed episode subtitles; the series glossary is delivered separately.
 
-Version `3.6.0` ships two standalone binaries written entirely in Rust: `revayat-subtitle` and `subsync`. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
+Version `3.7.0` ships one Rust executable, `revayat-subtitle`, with built-in sync. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
 
 ## Install
 
-Download both binaries for your OS and architecture from [GitHub Releases](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases) and [verify their signatures](docs/signing/README.md) before running them. Release filenames include the tag and target. Keep both binaries together under the local names shown below and put their directory on the agent's `PATH`.
+Download the binary for your OS and architecture from [GitHub Releases](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases) and [verify its signature](docs/signing/README.md) before running it. Release filenames include the tag and target. Use the local filename below and put its directory on the agent's `PATH`.
 
-The binaries run directly. To install the agent skill, get a repository checkout for the same release tag. From its root, run `revayat-subtitle install --dry-run`, then `revayat-subtitle install` after reviewing the destinations. The installer reads the skill, command, and manifest files from that checkout.
+The executable runs directly. Replace `subsync ...` in older scripts with `revayat-subtitle subsync ...`. See [OpenCode installation](.opencode/INSTALL.md) for the native skill paths. To install the agent skill, get a repository checkout for the same release tag. From its root, run `revayat-subtitle install --dry-run`, then `revayat-subtitle install` after reviewing the destinations. The installer reads the skill, command, and manifest files from that checkout.
 
 ### Build from source
 
-From the repository root, with Rust `1.100.1` and the native target's linker available, build both binaries and copy Cargo's outputs into the project's `bin/` directory. macOS source builds support atomic publication, but macOS is outside CI and signed releases.
+From the repository root, with Rust `1.100.1` and the native target's linker available, build the executable and copy Cargo's output into the project's `bin/` directory. macOS source builds support atomic publication, but macOS is outside CI and signed releases.
 
-Windows (PowerShell 7), producing `bin/revayat-subtitle.exe` and `bin/subsync.exe`:
+Windows (PowerShell 7), producing `bin/revayat-subtitle.exe`:
 
 ```powershell
 cargo build --workspace --release --locked
 if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
 New-Item -ItemType Directory -Force -Path bin | Out-Null
-Copy-Item -LiteralPath target/release/revayat-subtitle.exe, target/release/subsync.exe -Destination bin/
+Copy-Item -LiteralPath target/release/revayat-subtitle.exe -Destination bin/
 ./bin/revayat-subtitle.exe install --dry-run
 ```
 
-Linux (POSIX shell), producing `bin/revayat-subtitle` and `bin/subsync`:
+Linux (POSIX shell), producing `bin/revayat-subtitle`:
 
 ```sh
 cargo build --workspace --release --locked &&
   mkdir -p bin &&
-  cp target/release/revayat-subtitle target/release/subsync bin/ &&
+  cp target/release/revayat-subtitle bin/ &&
   ./bin/revayat-subtitle install --dry-run
 ```
 
@@ -71,7 +70,7 @@ The same skills ship for Claude Code, Cursor, Codex, Antigravity and the [other 
 /plugin install revayat-subtitle@revayat-subtitle-marketplace
 ```
 
-The plugin exposes `translate-subtitles`, `revayat-subtitle-resume`, `revayat-subtitle-qa`, and `revayat-subtitle-sync` under the `revayat-subtitle` namespace. Keep the CLI binaries available to the host. See [manifest paths](docs/platforms.md#plugin-manifests) for the other formats.
+The plugin exposes `translate-subtitles`, `revayat-subtitle-resume`, `revayat-subtitle-qa`, and `revayat-subtitle-sync` under the `revayat-subtitle` namespace. Keep the CLI available to the host. See [manifest paths](docs/platforms.md#plugin-manifests) for the other formats.
 
 ## Media tools
 
@@ -81,7 +80,7 @@ Sync changes timestamps only. To remove old direction marks, keep the synced fil
 
 For visual rendering and audio extraction, put `ffmpeg` and `ffprobe` on `PATH`. Rendering needs FFmpeg built with `libass` and the `subtitles` filter. Run `revayat-subtitle doctor` to check prerequisites; `ready: true` does not replace checking the actual rendered subtitles.
 
-`revayat-subtitle sync` and `subsync` align each dialogue cue individually with the spoken audio. Back-to-back dialogue stays together, and eligible cues start 50 ms before speech by default (`--lead-in-ms 50`). End refinement defaults to `--end-adjust-ms 600` and targets about 250 ms after speech, with about 900 ms for reading when the gap allows. Video sync automatically selects the Front Center (`FC`) dialogue channel on 5.1/7.1 tracks and falls back to a mono downmix when needed.
+`revayat-subtitle sync` aligns each dialogue cue individually with the spoken audio. Back-to-back dialogue stays together, and eligible cues start 50 ms before speech by default (`--lead-in-ms 50`). End refinement defaults to `--end-adjust-ms 600` and targets about 250 ms after speech, with about 900 ms for reading when the gap allows. Video sync automatically selects the Front Center (`FC`) dialogue channel on 5.1/7.1 tracks and falls back to a mono downmix when needed.
 
 The [waveform pass](skills/revayat-subtitle/references/audio-sync.md#per-cue-waveform) checks speech boundaries against 10 ms audio windows. It can recover a quiet start or extend a cut-off ending. Use `--diagnostics` to see 32 bars per cue and the additional timing changes. Listen to ambiguous passages before accepting the result.
 
@@ -89,7 +88,7 @@ Use the [FFmpeg guide](skills/revayat-subtitle/ffmpeg/SKILL.md), adapted from `f
 
 ```text
 revayat-subtitle sync --video "Episode 01.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --diagnostics "waveform.json"
-subsync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.ass" --json-report "sync-wav-report.json" --diagnostics "wav-waveform.json"
+revayat-subtitle sync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.ass" --json-report "sync-wav-report.json" --diagnostics "wav-waveform.json"
 ```
 
 ## Subtitle formats
@@ -145,7 +144,7 @@ An unrun stage stays pending. If an edit changes the build, rerender it and rene
 
 ## Command reference
 
-Run `revayat-subtitle <subcommand> --help` for command options. Both `revayat-subtitle` and `subsync` accept `--help` and `--version`.
+Run `revayat-subtitle <subcommand> --help` for command options. The CLI accepts `--help` and `--version`.
 
 | Subcommand | Use |
 | --- | --- |
@@ -167,11 +166,11 @@ Run `revayat-subtitle <subcommand> --help` for command options. Both `revayat-su
 | `lookup` | Search the bundled glossary and idiom tables. |
 | `score` | Score a submission against the review rubric. |
 
-`subsync` is the standalone audio alignment CLI for SRT and ASS. It can write a JSON timing report. For `status` and `handoff`, exit `0` means complete, `1` means valid but pending, and `2` means invalid or stale. See [status and handoff contracts](skills/revayat-subtitle/references/workflow.md#read-only-status-and-editorial-handoffs).
+`revayat-subtitle subsync` preserves the former standalone options for SRT and ASS. It can write a JSON timing report. For `status` and `handoff`, exit `0` means complete, `1` means valid but pending, and `2` means invalid or stale. See [status and handoff contracts](skills/revayat-subtitle/references/workflow.md#read-only-status-and-editorial-handoffs).
 
 ## Logging
 
-`revayat-subtitle` execution uses UTF-8 logs named `logs/revayat-subtitle_YYYY-MM-DD_HH-mm-ss_UTC.log`, with a suffix when a filename would collide. Each line uses `[YYYY-MM-DD HH:mm:ss UTC] [LEVEL] [COMPONENT] Message`. Logs record progress, failures, and exit status without subtitle bodies or secrets. The levels are `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL`; use `--log-level` for more detail. Logs are not deleted automatically. Review local path information before sharing one with a bug report. Agent activity logs are separate from these CLI logs. The standalone `subsync` binary writes its JSON result to stdout and diagnostics to stderr; use `--json-report` to save its result, or run through `revayat-subtitle sync` for operational file logging.
+`revayat-subtitle` execution uses UTF-8 logs named `logs/revayat-subtitle_YYYY-MM-DD_HH-mm-ss_UTC.log`, with a suffix when a filename would collide. Each line uses `[YYYY-MM-DD HH:mm:ss UTC] [LEVEL] [COMPONENT] Message`. Logs record progress, failures, and exit status without subtitle bodies or secrets. The levels are `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL`; use `--log-level` for more detail. Logs are not deleted automatically. Review local path information before sharing one with a bug report. Agent activity logs are separate from these CLI logs. The `revayat-subtitle subsync` command writes its JSON result to stdout and diagnostics to stderr; use `--json-report` to save its result, or run through `revayat-subtitle sync` for operational file logging.
 
 ## Verification
 
@@ -181,7 +180,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-CI builds both binaries for all four targets and runs workspace tests with FFmpeg/libass on all four supported targets. Check the [verification scope](docs/verification.md) for which checks run where. Rust checks and PNG tests cannot establish translation accuracy or confirm timing in your player; those require cue review and playback on the matching media.
+CI builds the CLI for all four targets and runs workspace tests with FFmpeg/libass on all four supported targets. Check the [verification scope](docs/verification.md) for which checks run where. Rust checks and PNG tests cannot establish translation accuracy or confirm timing in your player; those require cue review and playback on the matching media.
 
 ## Documentation
 
@@ -195,7 +194,7 @@ CI builds both binaries for all four targets and runs workspace tests with FFmpe
 - `crates/`: Rust workspace code for the CLI, subtitle processing, and audio alignment.
 - `skills/` and `commands/`: Agent instructions, workflow references, voice guides, and bundled assets.
 - `docs/`: Platform, verification, and signing references.
-- `bin/`: Local release binaries; generated and not tracked.
+- `bin/`: Local release executable; generated and not tracked.
 
 <a id="releases-and-tags"></a>
 

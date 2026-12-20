@@ -11,6 +11,6 @@ new output path. Ask for missing paths. Pass each path as one argument.
 revayat-subtitle sync --video "episode.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json"
 ```
 
-Use `--wav` in place of `--video` for mono 16-bit PCM WAV input. The standalone
-`subsync` command accepts the same paths. Report offset, FPS ratio, splits and
+Use `--wav` in place of `--video` for mono 16-bit PCM WAV input. The compatibility
+`revayat-subtitle subsync` command accepts the same paths. Report offset, FPS ratio, splits and
 change in speech overlap. State separately what you checked in playback.

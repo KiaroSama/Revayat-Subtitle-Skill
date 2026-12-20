@@ -75,7 +75,8 @@ impl Fixture {
     }
 
     pub fn command_for(&self, flag: &str, media: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_subsync"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_revayat-subtitle"));
+        command.arg("subsync");
         command
             .current_dir(self.directory.path())
             .arg(flag)

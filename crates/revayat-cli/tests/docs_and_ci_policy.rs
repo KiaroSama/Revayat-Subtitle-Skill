@@ -338,8 +338,10 @@ fn release_validation_is_scoped_to_its_run() -> Result<()> {
 }
 
 #[test]
-fn release_binds_tag_to_workspace_plugins_and_both_binary_versions() -> Result<()> {
+fn release_binds_tag_to_workspace_plugins_and_one_binary_per_target() -> Result<()> {
     let release = workflow("release")?;
+    assert!(!release.contains("--bin subsync"));
+    assert!(!release.contains("release-assets/subsync-"));
     for required in [
         "release_version=\"${TAG#v}\"",
         "refs/tags/$TAG",
@@ -381,12 +383,25 @@ fn codeql_covers_rust_and_actions_and_shares_a_dependabot_pin_group() -> Result<
 
 fn badges(path: &str) -> Result<()> {
     let contents = text(path)?;
+    let first = contents
+        .lines()
+        .filter(|line| line.starts_with("[!["))
+        .take(3);
+    let mut names = Vec::new();
+    for line in first {
+        let (_, rest) = line
+            .split_once("](https://kiarosama.github.io/Revayat-Subtitle-Skill/")
+            .expect("Pages badge");
+        names.push(rest.split_once(")](").expect("badge link").0);
+    }
+    assert_eq!(names, ["ci.svg", "coverage.svg", "gitleaks.svg"]);
+    pinned("badges")?;
     let urls: Vec<_> = contents
         .lines()
         .filter_map(|line| line.split_once("(https://img.shields.io/").map(|(_, s)| s))
         .collect();
     assert!(
-        (12..=16).contains(&urls.len()),
+        (12..=16).contains(&(urls.len() + names.len())),
         "{path}: {} badges",
         urls.len()
     );

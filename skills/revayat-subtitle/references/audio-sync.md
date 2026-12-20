@@ -1,10 +1,10 @@
 # Subtitle audio sync
 
-Run `revayat-subtitle sync` for in-process alignment, add `--timeout 300` for a supervised whole-operation deadline, or use the standalone Rust `subsync` binary directly.
+Run `revayat-subtitle sync` for in-process alignment, add `--timeout 300` for a supervised whole-operation deadline, or use `revayat-subtitle subsync` directly.
 
 ```text
 revayat-subtitle sync --video "episode.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --diagnostics "waveform.json" --timeout 300
-subsync --wav "episode-dialogue.wav" --in "original.ass" --out "aligned-from-wav.ass" --json-report "wav-report.json" --diagnostics "wav-waveform.json"
+revayat-subtitle sync --wav "episode-dialogue.wav" --in "original.ass" --out "aligned-from-wav.ass" --json-report "wav-report.json" --diagnostics "wav-waveform.json"
 ```
 
 ## Per-cue waveform
@@ -33,7 +33,7 @@ Subtitle and WAV inputs must resolve to regular files. Subtitle input is limited
 
 The engine stages and flushes the complete subtitle and optional JSON report in their destination directories before publishing either path. A staging or write failure leaves those final names available for retry. Publication is exclusive for each individual file. If another writer claims the report name after staging, the subtitle may already have been committed; the error explicitly identifies that complete subtitle and preserves the other writer's report. Two different output paths are not an atomic transaction, so inspect that specific error before choosing a fresh report path.
 
-Ctrl+C requests cooperative cancellation. The executables stop and reap owned FFmpeg or worker processes before returning exit code `130`; detection and alignment also check cancellation between bounded work units. No new result is published after cancellation is observed. A cancellation between the two individual publications has the same explicit committed-subtitle boundary described above. Embedding the Rust library does not install signal handlers; a host may call `subsync_rs::request_cancel()` to request sticky, process-wide cancellation.
+Ctrl+C requests cooperative cancellation. The executable stops and reaps owned FFmpeg or worker processes before returning exit code `130`; detection and alignment also check cancellation between bounded work units. No new result is published after cancellation is observed. A cancellation between the two individual publications has the same explicit committed-subtitle boundary described above. Embedding the Rust library does not install signal handlers; a host may call `subsync_rs::request_cancel()` to request sticky, process-wide cancellation.
 
 ## How it estimates timing
 
@@ -67,8 +67,8 @@ Start snapping uses separate limits. Both primary and recovered onsets obey the 
 | `--no-fps-search` | off | Keep the original subtitle speed. |
 | `--json-report PATH` | stdout only | Also save the JSON report to a new file. |
 | `--timeout SECONDS` | unset | Select supervision and bound the whole operation, including extraction, alignment and staging. Use with `revayat-subtitle sync`; allowed range is greater than 0 and at most 86400. Without this flag, in-process video extraction has a 300-second deadline. |
-| `--subsync PATH` / `--sibling-subsync` | in process | Select a compatible external executable. The supervised whole-operation deadline defaults to 300 seconds unless `--timeout` is supplied. |
-| `--ffmpeg-timeout SECONDS` | `300` | Standalone `subsync` only: one shared budget for probing, Center extraction and any mono fallback, not WAV processing or CPU alignment; greater than 0 and at most 86400. Owned-process cleanup remains bounded separately. |
+| `--subsync PATH` / `--sibling-subsync` | in process | Pass a compatible external path explicitly or use the legacy sibling flag to run the built-in worker in a child process. The supervised whole-operation deadline defaults to 300 seconds unless `--timeout` is supplied. |
+| `--ffmpeg-timeout SECONDS` | `300` | `revayat-subtitle subsync` only: one shared budget for probing, Center extraction and any mono fallback, not WAV processing or CPU alignment; greater than 0 and at most 86400. Owned-process cleanup remains bounded separately. |
 
 ## Sync a season
 

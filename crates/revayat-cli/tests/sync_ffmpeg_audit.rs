@@ -1,3 +1,4 @@
+#[path = "support/subsync.rs"]
 mod support;
 
 use std::{fs, process::Command};
@@ -5,7 +6,8 @@ use support::{Fixture, INTERVALS, run};
 
 #[test]
 fn cli_exposes_ffmpeg_timeout() {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_subsync"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_revayat-subtitle"));
+    command.arg("subsync");
     command.arg("--help");
     let result = run(command);
     assert!(result.status.success());

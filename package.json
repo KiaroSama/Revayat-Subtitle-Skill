@@ -1,6 +1,6 @@
 {
   "name": "revayat-subtitle",
-  "version": "3.6.0",
+  "version": "3.7.0",
   "license": "GPL-3.0-or-later",
   "description": "Translate, review and sync ASS and SRT subtitles using the Rust CLI and FFmpeg. Persian is the default. Voice guides for Persian, Russian and English are included.",
   "author": {
@@ -10,9 +10,6 @@
   "homepage": "https://github.com/KiaroSama/Revayat-Subtitle-Skill",
   "repository": "https://github.com/KiaroSama/Revayat-Subtitle-Skill",
   "private": true,
-  "type": "module",
-  "main": "./integrations/opencode/index.ts",
-  "exports": "./integrations/opencode/index.ts",
   "keywords": [
     "pi-package",
     "skills",

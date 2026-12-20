@@ -1,3 +1,4 @@
+#[path = "support/subsync.rs"]
 mod support;
 
 #[test]

@@ -10,10 +10,6 @@ repository.workspace = true
 name = "subsync_rs"
 path = "src/lib.rs"
 
-[[bin]]
-name = "subsync"
-path = "src/main.rs"
-
 [lints]
 workspace = true
 
@@ -22,7 +18,6 @@ rustfft = "6"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-ctrlc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 process-wrap = { workspace = true, features = ["std", "job-object", "kill-on-drop"] }
@@ -33,6 +28,3 @@ process-wrap = { workspace = true, features = ["std", "process-group"] }
 
 [dev-dependencies]
 proptest = { workspace = true }
-
-[target.'cfg(windows)'.build-dependencies]
-winresource = { workspace = true }

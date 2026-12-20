@@ -319,8 +319,6 @@ fn plugin_install_includes_all_manifests_commands_and_nested_skills() -> Result<
         ".pi/extensions/INSTALL.md",
         "dev.kiro/INSTRUCTIONS.md",
         "mcp.json",
-        "integrations/opencode/index.ts",
-        "integrations/opencode/v1.ts",
         "commands/translate-subtitles.md",
         "commands/revayat-subtitle-qa.md",
         "commands/revayat-subtitle-resume.md",

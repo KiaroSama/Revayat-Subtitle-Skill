@@ -171,8 +171,8 @@ one-off format override: status checks the workspace's saved format.
 
 If alignment was requested, use a fresh output and report path:
 revayat-subtitle sync --video "{{MATCHING_VIDEO}}" --in "{{CANDIDATE_SUBTITLE}}" --out "{{SYNC_CANDIDATE}}" --json-report "{{SYNC_REPORT}}"
-For a matching mono 16-bit PCM WAV, use --wav in place of --video. The standalone
-subsync binary accepts the same media, input, output and report flags. Listen at
+For a matching mono 16-bit PCM WAV, use --wav in place of --video. The compatibility
+command revayat-subtitle subsync accepts the same media, input, output and report flags. Listen at
 the beginning, middle, end and each split. Verify signs and overlaps in playback.
 Never replace the built subtitle with the sync output: map retimed cues back via
 build provenance, record each accepted timing change and its evidence in the

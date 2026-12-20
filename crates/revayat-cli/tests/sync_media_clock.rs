@@ -1,3 +1,4 @@
+#[path = "support/subsync.rs"]
 mod support;
 
 use std::{fs, path::PathBuf, process::Command, time::Duration};

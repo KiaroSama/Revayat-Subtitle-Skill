@@ -15,7 +15,7 @@ use subsync_rs::{
     write_new_file,
 };
 
-const USAGE: &str = "Usage: subsync (--video PATH | --wav PATH) --in PATH --out PATH\n       [--ffmpeg PATH] [--ffmpeg-timeout 300] [--max-offset-sec 60]\n       [--max-split-offset-ms 15000] [--split-penalty 7.0] [--snap-ms 350] [--lead-in-ms 50] [--end-adjust-ms 600]\n       [--no-fps-search] [--json-report PATH] [--audio-stream SELECTOR] [--diagnostics PATH]";
+const USAGE: &str = "Usage: revayat-subtitle subsync (--video PATH | --wav PATH) --in PATH --out PATH\n       [--ffmpeg PATH] [--ffmpeg-timeout 300] [--max-offset-sec 60]\n       [--max-split-offset-ms 15000] [--split-penalty 7.0] [--snap-ms 350] [--lead-in-ms 50] [--end-adjust-ms 600]\n       [--no-fps-search] [--json-report PATH] [--audio-stream SELECTOR] [--diagnostics PATH]";
 
 fn invalid(message: impl Into<String>) -> SyncError {
     SyncError::Config(message.into())
@@ -38,7 +38,7 @@ fn write_version(flag: &std::ffi::OsStr, mut output: impl Write) -> Result<bool,
 }
 
 fn run() -> Result<(), SyncError> {
-    parse_args(env::args_os().skip(1))
+    parse_args(env::args_os().skip(2))
 }
 
 fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
@@ -261,11 +261,8 @@ fn safe_error(message: &str) -> String {
     safe.chars().take(1024).collect()
 }
 
-fn main() -> ExitCode {
-    std::hint::black_box(include_bytes!("../../../docs/brand/Logo.png"));
-    let result = ctrlc::set_handler(subsync_rs::request_cancel)
-        .map_err(|error| SyncError::io("Install cancellation handler", io::Error::other(error)))
-        .and_then(|()| run());
+pub(super) fn execute() -> ExitCode {
+    let result = run();
     match result {
         Ok(()) if subsync_rs::check_cancelled().is_err() => ExitCode::from(130),
         Ok(()) => ExitCode::SUCCESS,

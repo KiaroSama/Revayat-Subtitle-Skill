@@ -90,6 +90,7 @@ fn extract_with_workers(
     let compute = |start, output: &mut [(f32, f32, f32, f32)]| -> Result<(), SyncError> {
         let mut scratch = vec![Complex::default(); fft.get_inplace_scratch_len()];
         let mut spectrum = vec![Complex::default(); fft_len];
+        let mut padded = vec![0; window_len];
         for (index, feature) in output.iter_mut().enumerate() {
             let i = start + index;
             if index.is_multiple_of(64) {
@@ -99,17 +100,30 @@ fn extract_with_workers(
             let mut energy = 0.0;
             let mut crossings = 0;
             let mut previous = 0;
-            for (i, &weight) in window.iter().enumerate() {
-                let sample = (center + i)
-                    .checked_sub(window_len / 2)
-                    .and_then(|index| samples.get(index))
-                    .copied()
-                    .unwrap_or(0);
+            // Only boundary frames need padding. Keep bounds checks out of the sample loop.
+            let half = window_len / 2;
+            let start = center.saturating_sub(half);
+            let frame = if center >= half && start + window_len <= samples.len() {
+                &samples[start..start + window_len]
+            } else {
+                let offset = half.saturating_sub(center);
+                let count = samples.len().saturating_sub(start).min(window_len - offset);
+                padded.fill(0);
+                if count > 0 {
+                    padded[offset..offset + count].copy_from_slice(&samples[start..start + count]);
+                }
+                &padded
+            };
+            for (i, (&sample, &weight)) in frame.iter().zip(&window).enumerate() {
                 crossings += usize::from(i > 0 && (sample < 0) != (previous < 0));
                 previous = sample;
                 let value = f32::from(sample) / 32_768.0;
                 energy += value * value;
                 spectrum[i] = Complex::new(value * weight, 0.0);
+            }
+            if energy == 0.0 {
+                *feature = (-100.0, 0.0, 0.0, 0.0);
+                continue;
             }
             spectrum[window_len..].fill(Complex::default());
             fft.process_with_scratch(&mut spectrum, &mut scratch);
@@ -139,7 +153,7 @@ fn extract_with_workers(
     };
     let workers = worker_override.unwrap_or_else(|| {
         if frames >= 2048 {
-            std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
         } else {
             1
         }
@@ -409,6 +423,25 @@ fn voiced_signals(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn silent_frames_and_partial_windows_match_explicit_zero_padding() {
+        for (rate, step) in [(16000, 10), (11025, 10), (8000, 100)] {
+            let silent = extract_speech_activity(&[0; 631], rate, step);
+            assert!(!silent.probability.is_empty());
+            assert!(silent.probability.iter().all(|&v| v == 0.0));
+            let mut samples: Vec<i16> = (0..16007)
+                .map(|i| if i % 16 < 8 { 9000 } else { -9000 })
+                .collect();
+            let partial = extract_speech_activity(&samples, rate, step);
+            samples.resize(samples.len() + rate as usize / 50, 0);
+            let padded = extract_speech_activity(&samples, rate, step);
+            assert_eq!(
+                partial.probability,
+                padded.probability[..partial.probability.len()]
+            );
+        }
+    }
 
     #[test]
     fn parallel_spectral_frames_match_serial_bits() {

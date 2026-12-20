@@ -25,7 +25,7 @@ Use a fresh output path: `-n` refuses to overwrite. Expect `pcm_s16le`, a `sampl
 ffmpeg -nostdin -hide_banner -nostats -i "Episode 01 dialogue.wav" -map 0:a:0 -af "astats=measure_perchannel=none:measure_overall=Number_of_samples" -f null -
 ```
 
-Divide `Number of samples` by 16000 for the duration in seconds. Then use `--wav` with `revayat-subtitle sync` or `subsync`. Keep the full track; trimming silence, shifting timestamps, or changing tempo can move dialogue relative to the picture. The resampler's `first_pts=0` and `async=1` preserve an initial audio delay and material timestamp gaps as PCM silence relative to the normalized playback origin. Ordinary resampling to 16 kHz changes the sample rate, not playback speed.
+Divide `Number of samples` by 16000 for the duration in seconds. Then use `--wav` with `revayat-subtitle sync`. Keep the full track; trimming silence, shifting timestamps, or changing tempo can move dialogue relative to the picture. The resampler's `first_pts=0` and `async=1` preserve an initial audio delay and material timestamp gaps as PCM silence relative to the normalized playback origin. Ordinary resampling to 16 kHz changes the sample rate, not playback speed.
 
 ## Compare timestamps before correcting drift
 

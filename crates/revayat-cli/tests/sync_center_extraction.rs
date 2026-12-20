@@ -84,7 +84,8 @@ fn expired_probe_budget_prevents_starting_another_decoder() {
     let aligned = directory.path().join("aligned.srt");
     let report = directory.path().join("report.json");
     std::fs::write(&subtitle, "1\n00:00:00,000 --> 00:00:01,000\nTest\n").unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_subsync"))
+    let result = Command::new(env!("CARGO_BIN_EXE_revayat-subtitle"))
+        .arg("subsync")
         .arg("--video")
         .arg(&fifo)
         .arg("--in")
@@ -124,7 +125,8 @@ Test
 ",
     )
     .unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_subsync"))
+    let result = Command::new(env!("CARGO_BIN_EXE_revayat-subtitle"))
+        .arg("subsync")
         .arg("--video")
         .arg(media)
         .arg("--in")

@@ -1,0 +1,117 @@
+name: Status badges
+
+on:
+  workflow_dispatch:
+  # Only read API metadata for main. No checkout, downloads, caches or code from the triggering run.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI, Gitleaks]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: pages-badges
+  cancel-in-progress: false
+
+jobs:
+  render:
+    name: Render main status
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_sha == github.sha &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read # Read CI and Gitleaks conclusions.
+      statuses: read # Read the coverage status for the same run.
+    steps:
+      - name: Read main results for this commit only
+        id: results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          base="repos/$GITHUB_REPOSITORY"
+          result() {
+            gh api "$base/actions/workflows/$1.yml/runs?branch=main&head_sha=$GITHUB_SHA&event=$2" \
+              --jq '.workflow_runs | max_by(.run_number) | [.id // 0, .conclusion // "pending"] | @tsv'
+          }
+          ci=$(result ci workflow_dispatch)
+          scan=$(result gitleaks push)
+          read -r run_id status <<< "$ci"
+          read -r _ gitleaks <<< "$scan"
+          coverage=$(gh api "$base/commits/$GITHUB_SHA/status" --jq \
+            '.statuses[] | select(.context == "coverage") | [.target_url, .description] | @tsv')
+          read -r url value <<< "$coverage"
+          if [[ "$url" != "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id" ]]; then
+            value=unavailable
+          fi
+          {
+            echo "ci=$status"
+            echo "scan=$gitleaks"
+            if [[ "$value" =~ ^[0-9]{1,3}[.][0-9]{2}%$ ]]; then echo "coverage=$value"; fi
+          } >> "$GITHUB_OUTPUT"
+      - name: Render flat square badges
+        env:
+          CI_RESULT: ${{ steps.results.outputs.ci }}
+          SCAN_RESULT: ${{ steps.results.outputs.scan }}
+          PERCENT: ${{ steps.results.outputs.coverage }}
+        shell: bash
+        run: |
+          render() {
+            local label=$1 result=$2 left=$3 right=$4 color=6e7781
+            case "$result" in
+              success) result=passing; color=1a7f37 ;;
+              failure|timed_out|action_required|startup_failure) result=failing; color=cf222e ;;
+              cancelled|pending) ;;
+              *)
+                if [[ "$result" =~ ^([0-9]{1,2}[.][0-9]{2}|100[.]00)%$ ]]; then
+                  color=$(awk -v n="$result" 'BEGIN {print (n+0 > 85 ? "1a7f37" : "cf222e")}')
+                else
+                  result=unavailable
+                fi ;;
+            esac
+            if (( ${#result} > 7 )); then right=78; fi
+            cat <<SVG
+          <svg xmlns="http://www.w3.org/2000/svg" width="$((left+right))" height="20" role="img" aria-label="$label: $result">
+          <title>$label: $result</title>
+          <path fill="#555" d="M0 0h${left}v20H0z"/>
+          <path fill="#$color" d="M$left 0h${right}v20H${left}z"/>
+          <g fill="white" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle">
+          <text x="$((left/2))" y="14">$label</text>
+          <text x="$((left+right/2))" y="14">$result</text>
+          </g></svg>
+          SVG
+          }
+          [[ $(render CI success 24 56) == *'#1a7f37'* ]]
+          [[ $(render Gitleaks failure 58 56) == *'#cf222e'* ]]
+          [[ $(render coverage 85.00% 64 54) == *'#cf222e'* ]]
+          [[ $(render coverage 85.01% 64 54) == *'#1a7f37'* ]]
+          [[ $(render coverage '' 64 54) == *unavailable* ]]
+          mkdir site
+          render CI "$CI_RESULT" 24 56 > site/ci.svg
+          render coverage "$PERCENT" 64 54 > site/coverage.svg
+          render Gitleaks "$SCAN_RESULT" 58 56 > site/gitleaks.svg
+          printf '<title>Revayat Subtitle</title><img src="ci.svg" alt="CI"> <img src="coverage.svg" alt="Coverage"> <img src="gitleaks.svg" alt="Gitleaks"><p>%s</p>\n' "$GITHUB_SHA" > site/index.html
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  publish:
+    name: Publish badges on Pages
+    needs: render
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: write # Publish only the static images produced by this run.
+      id-token: write # Prove this deployment originates from main.
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

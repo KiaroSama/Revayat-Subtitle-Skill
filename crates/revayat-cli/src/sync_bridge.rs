@@ -70,7 +70,7 @@ pub struct SyncArgs {
     pub timeout: Option<f64>,
     #[arg(long, value_name = "PATH", conflicts_with = "sibling_subsync")]
     pub subsync: Option<PathBuf>,
-    #[arg(long, help = "Run the subsync executable next to this binary")]
+    #[arg(long, help = "Run sync in an isolated process using this executable")]
     pub sibling_subsync: bool,
     #[arg(long = "revayat-sync-worker", hide = true, requires = "wav", conflicts_with_all = ["subsync", "sibling_subsync", "timeout", "json_report"])]
     worker: bool,
@@ -135,8 +135,7 @@ pub fn run_sync(args: SyncArgs) -> anyhow::Result<()> {
     };
     let backend = match (args.subsync.as_deref(), args.sibling_subsync, args.timeout) {
         (Some(binary), false, _) => Backend::Executable(binary),
-        (None, true, _) => Backend::Sibling,
-        (None, false, Some(_)) => Backend::Supervised,
+        (None, true, _) | (None, false, Some(_)) => Backend::Supervised,
         (None, false, None) => Backend::InProcess,
         _ => anyhow::bail!("Choose at most one executable override"),
     };

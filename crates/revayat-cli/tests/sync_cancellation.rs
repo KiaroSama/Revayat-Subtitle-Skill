@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+#[path = "support/subsync.rs"]
 mod support;
 
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};

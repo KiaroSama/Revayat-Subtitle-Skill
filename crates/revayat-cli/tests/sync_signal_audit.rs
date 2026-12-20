@@ -1,3 +1,4 @@
+#[path = "support/subsync.rs"]
 mod support;
 
 use std::{f64::consts::TAU, fs};
@@ -62,7 +63,7 @@ fn continuous_tone_does_not_publish_a_spurious_fps_change() {
         .filter(|arg| *arg != "--no-fps-search")
         .map(ToOwned::to_owned)
         .collect::<Vec<_>>();
-    command = std::process::Command::new(env!("CARGO_BIN_EXE_subsync"));
+    command = std::process::Command::new(env!("CARGO_BIN_EXE_revayat-subtitle"));
     command.args(args).current_dir(fixture.directory.path());
     let result = run(command);
     assert!(!result.status.success());

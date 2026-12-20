@@ -2,14 +2,14 @@
 
 ## Supported platforms
 
-Revayat Subtitle `3.6.0` builds from Rust `1.100.1`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
+Revayat Subtitle `3.7.0` builds from Rust `1.100.1`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
 
-| OS | Architecture | Rust target | Local binaries |
+| OS | Architecture | Rust target | Local executable |
 | --- | --- | --- | --- |
-| Windows | x64 | `x86_64-pc-windows-msvc` | `bin/revayat-subtitle.exe`, `bin/subsync.exe` |
-| Windows | arm64 | `aarch64-pc-windows-msvc` | `bin/revayat-subtitle.exe`, `bin/subsync.exe` |
-| Linux | x64 | `x86_64-unknown-linux-gnu` | `bin/revayat-subtitle`, `bin/subsync` |
-| Linux | arm64 | `aarch64-unknown-linux-gnu` | `bin/revayat-subtitle`, `bin/subsync` |
+| Windows | x64 | `x86_64-pc-windows-msvc` | `bin/revayat-subtitle.exe` |
+| Windows | arm64 | `aarch64-pc-windows-msvc` | `bin/revayat-subtitle.exe` |
+| Linux | x64 | `x86_64-unknown-linux-gnu` | `bin/revayat-subtitle` |
+| Linux | arm64 | `aarch64-unknown-linux-gnu` | `bin/revayat-subtitle` |
 
 The [source build instructions](../README.md#build-from-source) use PowerShell 7 on Windows and a POSIX shell on Linux. For media work, put `ffmpeg` and `ffprobe` on `PATH`. Use FFmpeg with libass and the `subtitles` filter for rendering. The project bundles the `B Koodak` subtitle font and does not bundle FFmpeg. See [verification scope](verification.md) for which checks run on each target.
 
@@ -19,7 +19,7 @@ On Windows, the artifact and installation guards reject reparse points, includin
 
 ## Agent installation
 
-Run the installer from a checkout of the matching release. It reads the skill tree, commands, and manifests from the checkout. Run `revayat-subtitle install --dry-run` to see the destinations, then `revayat-subtitle install` to copy the skills into existing user roots. Use `--agent NAME` to select a host or `--agent NAME --scope project --path PATH` for an explicit project install. Reload the host after installing and make both binaries available on its `PATH`.
+Run the installer from a checkout of the matching release. It reads the skill tree, commands, and manifests from the checkout. Run `revayat-subtitle install --dry-run` to see the destinations, then `revayat-subtitle install` to copy the skills into existing user roots. Use `--agent NAME` to select a host or `--agent NAME --scope project --path PATH` for an explicit project install. Reload the host after installing and make `revayat-subtitle` available on its `PATH`.
 
 | Host | User skills | Project skills | Host documentation |
 | --- | --- | --- | --- |
@@ -43,7 +43,7 @@ Before reverting runtime binaries or skill payloads, retain the compatible newer
 
 ## Plugin manifests
 
-The host packages share the `3.6.0` skill tree and provide `revayat-subtitle` and `revayat-subtitle-sync`:
+The host packages share the `3.7.0` skill tree and provide `revayat-subtitle` and `revayat-subtitle-sync`:
 
 - Claude Code: `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (skills and four Markdown commands).
 - Cursor: `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` (skills and four Markdown commands).

@@ -15,14 +15,14 @@ either executable. A separate audio track, a different cut of the episode, or
 poor speech detection can make the result unreliable. Check playback before
 replacing or delivering subtitles.
 
-## Standalone CLI
+## Command line
 
-Use the signed `subsync` binary for your platform. Keep the original subtitle and
+Use the signed `revayat-subtitle` binary for your platform. Keep the original subtitle and
 choose an unused output path with the same extension:
 
 ```text
-subsync --video "episode.mkv" --in "original.ass" --out "aligned.ass"
-subsync --wav "dialogue.wav" --in "original.srt" --out "aligned.srt"
+revayat-subtitle sync --video "episode.mkv" --in "original.ass" --out "aligned.ass"
+revayat-subtitle sync --wav "dialogue.wav" --in "original.srt" --out "aligned.srt"
 ```
 
 See the [audio sync reference](../../skills/revayat-subtitle/references/audio-sync.md)

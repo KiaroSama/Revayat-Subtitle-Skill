@@ -6,9 +6,9 @@
 
 # ‏⁧روایت زیرنویس⁩
 
-[![GitHub Actions CI](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/ci.yml?style=flat-square&label=CI&color=1d4ed8)](.github/workflows/ci.yml)
-[![Workspace function coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FRevayat-Subtitle-Skill%2Fstatuses%2Fmain&query=%24%5B0%5D.description&label=coverage&style=flat-square&color=047857)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
-[![Gitleaks push scan](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/gitleaks.yml?branch=main&event=push&label=Gitleaks&style=flat-square&color=be123c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/gitleaks.yml)
+[![GitHub Actions CI](https://kiarosama.github.io/Revayat-Subtitle-Skill/ci.svg)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
+[![Workspace function coverage](https://kiarosama.github.io/Revayat-Subtitle-Skill/coverage.svg)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
+[![Gitleaks push scan](https://kiarosama.github.io/Revayat-Subtitle-Skill/gitleaks.svg)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/gitleaks.yml)
 [![Repository license](https://img.shields.io/github/license/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=2563eb)](LICENSE)
 [![Latest published release](https://img.shields.io/github/v/release/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ea580c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases)
 [![Latest Git tag](https://img.shields.io/github/v/tag/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&label=Tag&color=c2410c)](#releases-and-tags)
@@ -19,7 +19,6 @@
 [![GitHub repository size](https://img.shields.io/github/repo-size/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ca8a04)](#repository-layout)
 [![FFmpeg and libass for rendering](https://img.shields.io/badge/Render-FFmpeg%20%7C%20libass-334155?style=flat-square)](#media-tools)
 [![ASS with bundled B Koodak](https://img.shields.io/badge/Default%20output-ASS%20%7C%20B%20Koodak-15803d?style=flat-square)](#subtitle-formats)
-[![Two standalone binaries](https://img.shields.io/badge/Binaries-2-7c3aed?style=flat-square)](#command-reference)
 [![Six translation stages](https://img.shields.io/badge/Translation-6%20stages-b45309?style=flat-square)](#translation-workflow)
 [![Support donations](https://img.shields.io/badge/Support-donations-d04a9a)](#donate)
 
@@ -29,40 +28,40 @@
 
 ‏⁧روایت زیرنویس اسکیلی برای ترجمه و بازبینی زیرنویس است. با ابزارهایش می‌توانید فایل‌های ASS و SRT را تبدیل کنید، نمایش زیرنویس را روی تصویر ببینید و زمان هر خط را با دیالوگ هماهنگ کنید. زبان پیش‌فرض ترجمه فارسی است. فایل ZIP نهایی زیرنویس‌های بازبینی‌شده را دارد و واژه‌نامهٔ مجموعه جداگانه تحویل داده می‌شود.⁩
 
-‏⁧نسخهٔ `3.6.0` دو برنامهٔ مستقل دارد: `revayat-subtitle` و `subsync`. کد پروژه به‌طور کامل با Rust `1.100.1` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
+‏⁧نسخهٔ `3.7.0` همهٔ فرمان‌ها را در یک فایل اجرایی به نام `revayat-subtitle` ارائه می‌کند. کد پروژه به‌طور کامل با Rust `1.100.1` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
 
 <a id="install"></a>
 
 ## ‏⁧نصب⁩
 
-‏⁧هر دو برنامه را متناسب با سیستم‌عامل و معماری خود از [صفحهٔ انتشار گیت‌هاب](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases) بگیرید و پیش از اجرا [امضاهایشان را بررسی کنید](docs/signing/README.md). نام فایل‌های انتشار شامل تگ و معماری است. دو برنامه را با نام‌هایی که در نمونه‌های زیر می‌بینید کنار هم بگذارید و پوشه‌شان را به `PATH` ایجنت اضافه کنید.⁩
+‏⁧برنامه را متناسب با سیستم‌عامل و معماری خود از [صفحهٔ انتشار گیت‌هاب](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases) بگیرید و پیش از اجرا [امضای آن را بررسی کنید](docs/signing/README.md). نام فایل‌های انتشار شامل تگ و معماری است. نام فایل را مطابق نمونهٔ زیر تغییر دهید و پوشهٔ آن را به `PATH` ایجنت اضافه کنید.⁩
 
-‏⁧خود برنامه‌ها مستقیم اجرا می‌شوند. برای نصب اسکیل، نسخه‌ای از مخزن با همان تگ بگیرید. در پوشهٔ اصلی مخزن، اول `revayat-subtitle install --dry-run` را اجرا کنید و پس از بررسی مسیرها، `revayat-subtitle install` را بزنید. نصب‌کننده فایل‌های اسکیل، فرمان‌ها و مانیفست‌ها را از همان مخزن می‌خواند.⁩
+‏⁧برنامه مستقیم اجرا می‌شود. در اسکریپت‌های قدیمی به‌جای `subsync` از `revayat-subtitle subsync` استفاده کنید. [راهنمای نصب در OpenCode](.opencode/INSTALL.md) مسیر مهارت‌ها را توضیح می‌دهد. برای نصب اسکیل، نسخه‌ای از مخزن با همان تگ بگیرید. در پوشهٔ اصلی مخزن، اول `revayat-subtitle install --dry-run` را اجرا کنید و پس از بررسی مسیرها، `revayat-subtitle install` را بزنید. نصب‌کننده فایل‌های اسکیل، فرمان‌ها و مانیفست‌ها را از همان مخزن می‌خواند.⁩
 
 ### ‏⁧ساخت از روی کد منبع⁩
 
-‏⁧در پوشهٔ اصلی مخزن، با Rust `1.100.1` و پیونددهندهٔ مناسب معماری خود، هر دو برنامه را بسازید. سپس خروجی Cargo را در `bin/` کپی کنید و پیش از نصب، مسیرهایی را که قرار است تغییر کنند ببینید.⁩
+‏⁧در پوشهٔ اصلی مخزن، با Rust `1.100.1` و پیونددهندهٔ مناسب معماری خود، برنامه را بسازید. سپس خروجی Cargo را در `bin/` کپی کنید و پیش از نصب، مسیرهایی را که قرار است تغییر کنند ببینید.⁩
 
 ‏⁧ساخت از روی کد منبع در macOS از انتشار فایل بدون بازنویسی فایل موجود پشتیبانی می‌کند. CI و انتشار برنامه‌های امضاشده، macOS را پوشش نمی‌دهند.⁩
 
 <div dir="ltr">
 
-Windows (PowerShell 7): `bin/revayat-subtitle.exe`, `bin/subsync.exe`
+Windows (PowerShell 7): `bin/revayat-subtitle.exe`
 
 ```powershell
 cargo build --workspace --release --locked
 if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
 New-Item -ItemType Directory -Force -Path bin | Out-Null
-Copy-Item -LiteralPath target/release/revayat-subtitle.exe, target/release/subsync.exe -Destination bin/
+Copy-Item -LiteralPath target/release/revayat-subtitle.exe -Destination bin/
 ./bin/revayat-subtitle.exe install --dry-run
 ```
 
-Linux (POSIX shell): `bin/revayat-subtitle`, `bin/subsync`
+Linux (POSIX shell): `bin/revayat-subtitle`
 
 ```sh
 cargo build --workspace --release --locked &&
   mkdir -p bin &&
-  cp target/release/revayat-subtitle target/release/subsync bin/ &&
+  cp target/release/revayat-subtitle bin/ &&
   ./bin/revayat-subtitle install --dry-run
 ```
 
@@ -85,7 +84,7 @@ cargo build --workspace --release --locked &&
 
 </div>
 
-‏⁧این افزونه فرمان‌های `translate-subtitles`، `revayat-subtitle-resume`، `revayat-subtitle-qa` و `revayat-subtitle-sync` را در فضای نام `revayat-subtitle` اضافه می‌کند. ایجنت باید به هر دو برنامه دسترسی داشته باشد. [مسیر مانیفست‌ها](docs/platforms.md#plugin-manifests) برای هر میزبان آمده است.⁩
+‏⁧این افزونه فرمان‌های `translate-subtitles`، `revayat-subtitle-resume`، `revayat-subtitle-qa` و `revayat-subtitle-sync` را در فضای نام `revayat-subtitle` اضافه می‌کند. ایجنت باید به برنامه دسترسی داشته باشد. [مسیر مانیفست‌ها](docs/platforms.md#plugin-manifests) برای هر میزبان آمده است.⁩
 
 <a id="media-tools"></a>
 
@@ -93,7 +92,7 @@ cargo build --workspace --release --locked &&
 
 ‏⁧برای رندر و استخراج صدا، `ffmpeg` و `ffprobe` باید از `PATH` در دسترس باشند. رندر به نسخه‌ای از FFmpeg نیاز دارد که با `libass` و فیلتر `subtitles` ساخته شده باشد. `revayat-subtitle doctor` پیش‌نیازها را بررسی می‌کند. حتی با نتیجهٔ `ready: true`، زیرنویس رندرشده را روی تصویر ببینید.⁩
 
-‏⁧با `revayat-subtitle sync` و `subsync`، هر دیالوگ را جداگانه با صدای همان دیالوگ هماهنگ می‌کنید. دیالوگ‌های پشت‌سرهم کنار هم می‌مانند و زیرنویس، در صورت امکان، به‌طور پیش‌فرض ۵۰ میلی‌ثانیه پیش از شروع گفتار ظاهر می‌شود (`--lead-in-ms 50`). تنظیم پایان دیالوگ به‌طور پیش‌فرض تا ۶۰۰ میلی‌ثانیه مجاز است (`--end-adjust-ms 600`). اگر فاصلهٔ کافی باشد، زیرنویس حدود ۲۵۰ میلی‌ثانیه پس از گفتار می‌ماند و دست‌کم حدود ۹۰۰ میلی‌ثانیه برای خواندن روی تصویر است. در صدای فراگیر ۵٫۱ یا ۷٫۱، برنامه کانال میانی جلو (`FC`) را خودکار جدا می‌کند و در صورت نیاز صدا را تک‌کاناله می‌کند.⁩
+‏⁧با `revayat-subtitle sync`، هر دیالوگ را جداگانه با صدای همان دیالوگ هماهنگ می‌کنید. دیالوگ‌های پشت‌سرهم کنار هم می‌مانند و زیرنویس، در صورت امکان، به‌طور پیش‌فرض ۵۰ میلی‌ثانیه پیش از شروع گفتار ظاهر می‌شود (`--lead-in-ms 50`). تنظیم پایان دیالوگ به‌طور پیش‌فرض تا ۶۰۰ میلی‌ثانیه مجاز است (`--end-adjust-ms 600`). اگر فاصلهٔ کافی باشد، زیرنویس حدود ۲۵۰ میلی‌ثانیه پس از گفتار می‌ماند و دست‌کم حدود ۹۰۰ میلی‌ثانیه برای خواندن روی تصویر است. در صدای فراگیر ۵٫۱ یا ۷٫۱، برنامه کانال میانی جلو (`FC`) را خودکار جدا می‌کند و در صورت نیاز صدا را تک‌کاناله می‌کند.⁩
 
 ‏⁧[راهنمای همگام‌سازی با FFmpeg](skills/revayat-subtitle/ffmpeg/SKILL.md) از `ffmpeg-skill` نسخهٔ `4.7.1` اقتباس شده و توضیح می‌دهد چطور نسخهٔ ویدئو و ترک دیالوگ را پیدا کنید. برای انتخاب ترک دوم صدا از `--audio-stream a:1` استفاده کنید. اگر ترک را جداگانه به‌صورت WAV تک‌کانالهٔ PCM با نرخ ۱۶ کیلوهرتز ذخیره کرده‌اید، آن را با `--wav` به برنامه بدهید. زیرنویس اصلی را نگه دارید و نتیجه را در ابتدا، میانه، پایان و دو طرف هر نقطهٔ برش گزارش‌شده ببینید.⁩
 
@@ -103,7 +102,7 @@ cargo build --workspace --release --locked &&
 
 ```text
 revayat-subtitle sync --video "Episode 01.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --diagnostics "waveform.json"
-subsync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.ass" --json-report "sync-wav-report.json" --diagnostics "wav-waveform.json"
+revayat-subtitle sync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.ass" --json-report "sync-wav-report.json" --diagnostics "wav-waveform.json"
 ```
 
 </div>
@@ -185,7 +184,7 @@ revayat-subtitle package --build "BUILD" --out "out/Sub.zip"
 
 ## ‏⁧مرجع فرمان‌ها⁩
 
-‏⁧برای دیدن گزینه‌های هر زیرفرمان، `revayat-subtitle <subcommand> --help` را اجرا کنید. هر دو برنامهٔ `revayat-subtitle` و `subsync` گزینه‌های `--help` و `--version` را دارند.⁩
+‏⁧برای دیدن گزینه‌های هر زیرفرمان، `revayat-subtitle <subcommand> --help` را اجرا کنید. برای دیدن نسخه از `revayat-subtitle --version` استفاده کنید.⁩
 
 | ‏⁧زیرفرمان⁩ | ‏⁧کاربرد⁩ |
 | --- | --- |
@@ -207,11 +206,11 @@ revayat-subtitle package --build "BUILD" --out "out/Sub.zip"
 | `lookup` | ‏⁧جست‌وجو در واژه‌نامه و جدول اصطلاحات همراه اسکیل⁩ |
 | `score` | ‏⁧امتیازدهی به ورودی براساس معیارهای بازبینی⁩ |
 
-‏⁧برنامهٔ مستقل `subsync` زمان زیرنویس‌های SRT و ASS را با صدا تطبیق می‌دهد و می‌تواند گزارش JSON بنویسد. در `status` و `handoff`، کد خروج `0` یعنی کار کامل است، `1` یعنی داده معتبر است و کار باقی مانده، و `2` یعنی داده نامعتبر است یا به نسخهٔ فعلی تعلق ندارد. [جزئیات وضعیت و تحویل کار](skills/revayat-subtitle/references/workflow.md#read-only-status-and-editorial-handoffs) را ببینید.⁩
+‏⁧زیرفرمان `revayat-subtitle subsync` زمان زیرنویس‌های SRT و ASS را با صدا تطبیق می‌دهد و می‌تواند گزارش JSON بنویسد. در `status` و `handoff`، کد خروج `0` یعنی کار کامل است، `1` یعنی داده معتبر است و کار باقی مانده، و `2` یعنی داده نامعتبر است یا به نسخهٔ فعلی تعلق ندارد. [جزئیات وضعیت و تحویل کار](skills/revayat-subtitle/references/workflow.md#read-only-status-and-editorial-handoffs) را ببینید.⁩
 
 ## ‏⁧گزارش اجرا⁩
 
-‏⁧برنامهٔ `revayat-subtitle` گزارش UTF-8 را با نام `logs/revayat-subtitle_YYYY-MM-DD_HH-mm-ss_UTC.log` ثبت می‌کند. اگر این نام از قبل وجود داشته باشد، به نام فایل تازه پسوند می‌دهد. قالب هر سطر `[YYYY-MM-DD HH:mm:ss UTC] [LEVEL] [COMPONENT] Message` است. گزارش شامل پیشرفت، خطا و وضعیت خروج است و متن زیرنویس یا اطلاعات محرمانه را ثبت نمی‌کند. سطح‌ها `DEBUG`، `INFO`، `WARNING`، `ERROR` و `CRITICAL` هستند. با `--log-level` می‌توانید جزئیات بیشتری بگیرید. گزارش‌ها خودکار پاک نمی‌شوند. قبل از پیوست گزارش به گزارش خطا، مسیرهای محلی داخل آن را بررسی کنید. گزارش فعالیت ایجنت‌ها جداست. برنامهٔ مستقل `subsync` نتیجهٔ JSON را در stdout و خطاها را در stderr می‌نویسد؛ برای ذخیرهٔ نتیجه از `--json-report` و برای ثبت گزارش عملیاتی از `revayat-subtitle sync` استفاده کنید.⁩
+‏⁧برنامهٔ `revayat-subtitle` گزارش UTF-8 را با نام `logs/revayat-subtitle_YYYY-MM-DD_HH-mm-ss_UTC.log` ثبت می‌کند. اگر این نام از قبل وجود داشته باشد، به نام فایل تازه پسوند می‌دهد. قالب هر سطر `[YYYY-MM-DD HH:mm:ss UTC] [LEVEL] [COMPONENT] Message` است. گزارش شامل پیشرفت، خطا و وضعیت خروج است و متن زیرنویس یا اطلاعات محرمانه را ثبت نمی‌کند. سطح‌ها `DEBUG`، `INFO`، `WARNING`، `ERROR` و `CRITICAL` هستند. با `--log-level` می‌توانید جزئیات بیشتری بگیرید. گزارش‌ها خودکار پاک نمی‌شوند. قبل از پیوست گزارش به گزارش خطا، مسیرهای محلی داخل آن را بررسی کنید. گزارش فعالیت ایجنت‌ها جداست. زیرفرمان `revayat-subtitle subsync` نتیجهٔ JSON را در stdout و خطاها را در stderr می‌نویسد؛ برای ذخیرهٔ نتیجه از `--json-report` و برای ثبت گزارش عملیاتی از `revayat-subtitle sync` استفاده کنید.⁩
 
 <a id="verification"></a>
 
@@ -227,7 +226,7 @@ cargo test --workspace --locked
 
 </div>
 
-‏⁧آزمون‌های CI هر دو برنامه را روی ویندوز و لینوکس، برای x64 و ARM64، می‌سازند و آزمون‌های فضای کاری را با FFmpeg و libass روی هر ۴ هدف اجرا می‌کنند. برنامه‌های Rust در مسیر Windows ARM64 به‌صورت بومی اجرا می‌شوند و FFmpeg تأییدشدهٔ x64 از شبیه‌سازی `Windows 11` استفاده می‌کند. [دامنهٔ آزمون‌ها](docs/verification.md) جزئیات هر مسیر را توضیح می‌دهد. آزمون Rust یا بررسی PNG دقت ترجمه و زمان‌بندی در پخش‌کنندهٔ شما را تأیید نمی‌کند؛ خود زیرنویس را بخوانید و آن را با رسانهٔ متناظر پخش کنید.⁩
+‏⁧آزمون‌های CI برنامه را روی ویندوز و لینوکس، برای x64 و ARM64، می‌سازند و آزمون‌های فضای کاری را با FFmpeg و libass روی هر ۴ هدف اجرا می‌کنند. برنامه‌های Rust در مسیر Windows ARM64 به‌صورت بومی اجرا می‌شوند و FFmpeg تأییدشدهٔ x64 از شبیه‌سازی `Windows 11` استفاده می‌کند. [دامنهٔ آزمون‌ها](docs/verification.md) جزئیات هر مسیر را توضیح می‌دهد. آزمون Rust یا بررسی PNG دقت ترجمه و زمان‌بندی در پخش‌کنندهٔ شما را تأیید نمی‌کند؛ خود زیرنویس را بخوانید و آن را با رسانهٔ متناظر پخش کنید.⁩
 
 <a id="documentation"></a>
 

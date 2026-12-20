@@ -8,7 +8,7 @@ On the held-out cuts, mean absolute start error fell from 30.3 to 27.8 ms and en
 
 Inspect the per-cue waveforms alongside playback, particularly during music, effects and overlapping speakers. Use a distinct output and diagnostics destination for each test. Verify identical timestamps with and without diagnostics, direct and supervised execution, and rejection of unexpected worker fields.
 
-## Automated checks for v3.6.0
+## Automated checks for v3.7.0
 
 The hosted jobs run these checks from the repository root with Rust `1.100.1`, `rustfmt`, and `clippy`:
 
@@ -19,11 +19,11 @@ cargo test --workspace --locked --no-fail-fast
 cargo build --workspace --release --locked
 ```
 
-Install `ffmpeg` and `ffprobe` for media integration checks. Rendering needs an FFmpeg build with libass and the `subtitles` filter. Set `REVAYAT_REQUIRE_FFMPEG=1` to match CI's media test environment. After building, stage the local executables in `bin/` as shown in the [source build instructions](../README.md#build-from-source). Run `--help` and `--version` on both `revayat-subtitle` and `subsync`; run `revayat-subtitle doctor` to check the media setup.
+Install `ffmpeg` and `ffprobe` for media integration checks. Rendering needs an FFmpeg build with libass and the `subtitles` filter. Set `REVAYAT_REQUIRE_FFMPEG=1` to match CI's media test environment. After building, stage the local executable in `bin/` as shown in the [source build instructions](../README.md#build-from-source). Run `--help` and `--version` on `revayat-subtitle`; run `revayat-subtitle doctor` to check the media setup.
 
 The [CI workflow](../.github/workflows/ci.yml) runs on explicit dispatch and during release validation. Dispatch it against the exact pushed revision. Gitleaks runs on every push, including tags. Linux x64 uses cargo-llvm-cov and requires workspace function coverage above 85%. LLVM reports incomplete worker profiles and merges valid ones. An empty profile set, a failed test, or coverage at or below the threshold fails CI. Every supported 64-bit target builds and executes the workspace tests on its native host:
 
-| Target | Both release binaries | Clippy and workspace tests with FFmpeg/libass |
+| Target | Release executable | Clippy and workspace tests with FFmpeg/libass |
 | --- | --- | --- |
 | Linux x64 | Build | Run |
 | Linux arm64 | Build | Run |
@@ -32,7 +32,7 @@ The [CI workflow](../.github/workflows/ci.yml) runs on explicit dispatch and dur
 
 The Windows arm64 lane uses native ARM64 Rust binaries and the checksum-verified x64 FFmpeg through [Windows 11 application emulation](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation). It does not claim a native ARM64 FFmpeg build. Linux uses its host architecture's FFmpeg package. Media tests are required in all four lanes; an unavailable renderer is a failure.
 
-Linux x64 also runs formatting. Separate jobs check workflows, tracked files, plugin and marketplace versions, and RustSec advisories and dependency licenses. Windows release signing checks that each signed binary's file and product versions match the release tag. Use the [Actions results](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions) for the exact commit under review. Check `CI required` and the individual jobs; a listed job or a build on another architecture does not establish a passing result. The [release workflow](../.github/workflows/release.yml) depends on validation and packages both binaries for each supported target. See [release signature verification](signing/README.md) before using a downloaded binary.
+Linux x64 also runs formatting. Separate jobs check workflows, tracked files, plugin and marketplace versions, and RustSec advisories and dependency licenses. Windows release signing checks that each signed binary's file and product versions match the release tag. Use the [Actions results](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions) for the exact commit under review. Check `CI required` and the individual jobs; a listed job or a build on another architecture does not establish a passing result. The [release workflow](../.github/workflows/release.yml) depends on validation and packages one binary for each supported target. See [release signature verification](signing/README.md) before using a downloaded binary.
 
 The workspace suites check CLI contracts, subtitle parsing and preservation, Persian text mechanics, editorial state, installation recovery, process supervision, bounded rendering, sync, and no-clobber publication. PNG checks can show that a sample contains visible caption pixels and that a changed image invalidates its approval. They cannot judge what a cue means, whether a line reads naturally in Persian, or whether it sits in the right place over a particular shot.
 
@@ -42,7 +42,7 @@ The workspace suites check CLI contracts, subtitle parsing and preservation, Per
 2. Render the current build and inspect its images. Record observations against the build you inspected. If a correction changes that build, rerender and review the replacement. For a sync job, play the same dialogue track used for alignment and check cues near the beginning, middle, end, and each reported split. See the [FFmpeg sync guidance](../skills/revayat-subtitle/ffmpeg/SKILL.md).
 3. Run `revayat-subtitle status --work WORK` and `revayat-subtitle qa --build BUILD`. Resolve pending or stale evidence before running `revayat-subtitle package --build BUILD --out out/Sub.zip` with a new output path. Read the archive back and confirm it contains one reviewed subtitle per episode under `Sub/`.
 
-For a failed `revayat-subtitle` command, inspect its UTF-8 operational log as described in [Logging](../README.md#logging). Standalone `subsync` reports errors on stderr and can save its JSON result with `--json-report`; it does not create that operational logfile. Report the failing step and exit status. Check local paths before sharing a log; do not upload private input media, source subtitles, worksheets, or review images.
+For a failed `revayat-subtitle` command, inspect its UTF-8 operational log as described in [Logging](../README.md#logging). `revayat-subtitle subsync` reports errors on stderr and can save its JSON result with `--json-report`; it does not create that operational logfile. Report the failing step and exit status. Check local paths before sharing a log; do not upload private input media, source subtitles, worksheets, or review images.
 
 ## Audit evidence
 

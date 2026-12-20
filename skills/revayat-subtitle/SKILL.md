@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.6.0"
+  version: "3.7.0"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -23,7 +23,7 @@ Steps 1 to 4 cover intake; steps 5 to 9 guide the six editorial stages through t
 `SKILL_DIR` is the directory containing this file; in a Claude plugin it is
 `${CLAUDE_PLUGIN_ROOT}/skills/revayat-subtitle`. `WORK` is the workspace, separate
 from originals. `BUILD` is the current build directory returned by `build`.
-Run the Rust `revayat-subtitle` and `subsync` binaries from `PATH` or by verified
+Run the Rust `revayat-subtitle` binary from `PATH` or by verified
 absolute path (`.exe` on Windows). Replace quoted placeholders and pass each path
 as one argument.
 
