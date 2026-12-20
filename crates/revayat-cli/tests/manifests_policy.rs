@@ -185,7 +185,7 @@ fn agents_marketplace_points_to_git_release() -> Result<()> {
         |s| s.starts_with("https://github.com/") && s.ends_with("/Revayat-Subtitle-Skill.git")
     ));
     assert_eq!(item["policy"]["installation"], "AVAILABLE");
-    assert_eq!(item["policy"]["authentication"], "NONE");
+    assert_eq!(item["policy"]["authentication"], "ON_USE");
     Ok(())
 }
 

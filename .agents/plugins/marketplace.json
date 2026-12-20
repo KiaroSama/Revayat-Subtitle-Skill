@@ -13,7 +13,7 @@
       },
       "policy": {
         "installation": "AVAILABLE",
-        "authentication": "NONE"
+        "authentication": "ON_USE"
       },
       "category": "Productivity",
       "description": "Translate, review and sync ASS and SRT subtitles using the Rust CLI and FFmpeg. Persian is the default. Voice guides for Persian, Russian and English are included."
