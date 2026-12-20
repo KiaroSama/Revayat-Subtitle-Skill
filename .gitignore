@@ -17,6 +17,12 @@
 /plans/
 .ignoreme
 **/.ignoreme
+# Expose only the tracked Codex marketplace catalog.
+!/.agents/
+/.agents/*
+!/.agents/plugins/
+/.agents/plugins/*
+!/.agents/plugins/marketplace.json
 /.scratch/
 /.revayat-venv/
 /.graphify-venv/

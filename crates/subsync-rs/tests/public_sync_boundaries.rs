@@ -206,3 +206,150 @@ fn cue_diagnostics_identify_the_damaged_timing_field() {
         assert!(error.to_string().contains(context), "{error}");
     }
 }
+
+#[test]
+fn p054_library_output_alias() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let wav = root.path().join("audio.wav");
+    let source = root.path().join("source.srt");
+    let output = root.path().join("aligned.srt");
+    let mut aliases = vec![output.clone(), root.path().join("./aligned.srt")];
+    if cfg!(windows) {
+        aliases.push(root.path().join("ALIGNED.SRT"));
+    }
+    let config = SyncConfig::default();
+    for alias in aliases {
+        let error = sync_file_to_wav_with_report(&wav, &source, &output, &config, Some(&alias))
+            .unwrap_err();
+        assert!(error.to_string().contains("different output files"));
+        let error = sync_file_to_video_with_timeout(
+            &wav,
+            &source,
+            &output,
+            "ffmpeg",
+            &config,
+            Some(&alias),
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("different output files"));
+        assert!(!output.exists());
+        assert!(!alias.exists());
+    }
+    speech_fixture(&wav)?;
+    fs::write(&source, SRT)?;
+    let receipt = root.path().join("receipt.json");
+    sync_file_to_wav_with_report(&wav, &source, &output, &config, Some(&receipt))?;
+    assert!(output.is_file() && receipt.is_file());
+    Ok(())
+}
+
+#[test]
+fn p071_duplicate_wav_data() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let input = root.path().join("duplicate.wav");
+    let format = b"fmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0";
+    let data = b"data\x02\0\0\0\x2a\0";
+    let odd = b"JUNK\x01\0\0\0a\0";
+    let valid = [format.as_slice(), data, odd].concat();
+    fs::write(&input, riff(&valid))?;
+    assert_eq!(audio::read_wav_pcm16(&input)?, (16000, vec![42]));
+    for second in [data.as_slice(), b"data\0\0\0\0"] {
+        let bytes = [valid.as_slice(), second].concat();
+        fs::write(&input, riff(&bytes))?;
+        assert!(
+            matches!(audio::read_wav_pcm16(&input), Err(SyncError::Audio(message)) if message.contains("duplicate WAV data"))
+        );
+    }
+    fs::write(&input, riff(&[valid.as_slice(), b"data"].concat()))?;
+    assert!(
+        matches!(audio::read_wav_pcm16(&input), Err(SyncError::Audio(message)) if message.contains("truncated WAV chunk header"))
+    );
+    Ok(())
+}
+
+#[test]
+fn p072_reuse_sync_diagnostics() -> Result<(), Box<dyn std::error::Error>> {
+    use subsync_rs::{
+        SyncDiagnostics,
+        diagnostics::{AudioMix, AudioProbeTrace},
+        sync_file_to_wav_with_diagnostics,
+    };
+
+    let root = tempfile::tempdir()?;
+    let wav = root.path().join("audio.wav");
+    let source = root.path().join("source.srt");
+    speech_fixture(&wav)?;
+    let config = SyncConfig::default();
+    let mut reused = SyncDiagnostics {
+        audio_probe: Some(AudioProbeTrace {
+            has_center: true,
+            mode: AudioMix::Center,
+        }),
+        ..SyncDiagnostics::default()
+    };
+    for (index, text) in [SRT, SRT.split("\r\n\r\n").next().unwrap()]
+        .into_iter()
+        .enumerate()
+    {
+        fs::write(&source, text)?;
+        let mut fresh = SyncDiagnostics::default();
+        for (name, trace) in [("reused", &mut reused), ("fresh", &mut fresh)] {
+            sync_file_to_wav_with_diagnostics(
+                &wav,
+                &source,
+                &root.path().join(format!("{name}-{index}.srt")),
+                &config,
+                None,
+                Some(trace),
+            )?;
+        }
+        assert_eq!(
+            serde_json::to_value(&reused)?,
+            serde_json::to_value(&fresh)?
+        );
+        assert_eq!(reused.cue_decisions.len(), if index == 0 { 4 } else { 1 });
+        assert!(
+            reused
+                .cue_decisions
+                .iter()
+                .enumerate()
+                .all(|(i, cue)| i == cue.cue_index)
+        );
+    }
+    let old = serde_json::to_value(&reused)?;
+    assert!(
+        sync_file_to_wav_with_diagnostics(
+            &root.path().join("missing.wav"),
+            &source,
+            &root.path().join("invalid.srt"),
+            &config,
+            None,
+            Some(&mut reused)
+        )
+        .is_err()
+    );
+    assert_eq!(serde_json::to_value(&reused)?, old);
+    Ok(())
+}
+
+#[test]
+fn p091_stream_wav_pcm() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let oracle = root.path().join("oracle.wav");
+    let input = root.path().join("chunks.wav");
+    let samples = [i16::MIN, -1, 0, 1, i16::MAX];
+    audio::write_wav_pcm16(&oracle, 44_100, &samples)?;
+    let normal = fs::read(&oracle)?;
+    let reordered = [&normal[36..], b"JUNK\x01\0\0\0a\0", &normal[12..36]].concat();
+    fs::write(&input, riff(&reordered))?;
+    assert_eq!(
+        audio::read_wav_pcm16(&input)?,
+        audio::read_wav_pcm16(&oracle)?
+    );
+    let mut invalid = riff(&reordered);
+    invalid.truncate(invalid.len() - 1);
+    fs::write(&input, invalid)?;
+    assert!(audio::read_wav_pcm16(&input).is_err());
+    Ok(())
+}

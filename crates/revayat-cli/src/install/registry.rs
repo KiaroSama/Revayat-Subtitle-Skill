@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -313,7 +313,16 @@ pub fn unregister(root: &Path, journal: &Path, home: &Path) -> io::Result<()> {
 }
 
 pub fn refuse_pending(root: &Path, targets: &[&Path], home: &Path) -> io::Result<()> {
-    let mut registry = InstallRegistry::load(root)?;
+    let registry = InstallRegistry::load(root)?;
+    let completed = pending_completion(&registry, targets, home)?;
+    reconcile_completed(registry, root, home, completed)
+}
+
+pub(super) fn pending_completion(
+    registry: &InstallRegistry,
+    targets: &[&Path],
+    home: &Path,
+) -> io::Result<Vec<usize>> {
     let mut completed = Vec::new();
     for (index, entry) in registry
         .records
@@ -338,6 +347,15 @@ pub fn refuse_pending(root: &Path, targets: &[&Path], home: &Path) -> io::Result
             }
         }
     }
+    Ok(completed)
+}
+
+pub(super) fn reconcile_completed(
+    mut registry: InstallRegistry,
+    root: &Path,
+    home: &Path,
+    completed: Vec<usize>,
+) -> io::Result<()> {
     if completed.is_empty() {
         return Ok(());
     }
@@ -348,13 +366,21 @@ pub fn refuse_pending(root: &Path, targets: &[&Path], home: &Path) -> io::Result
     registry.save(root)
 }
 
-pub(super) fn installed_manifest(
-    root: &Path,
-    target: &Path,
+pub(super) fn installed_manifests(
+    registry: &InstallRegistry,
+    targets: &[&Path],
     home: &Path,
-) -> io::Result<(Value, Value)> {
-    let registry = InstallRegistry::load(root)?;
+) -> io::Result<Vec<(Value, Value)>> {
+    let mut missing: HashMap<_, _> = targets
+        .iter()
+        .enumerate()
+        .map(|(index, target)| (path_key(target), index))
+        .collect();
+    let mut resolved = vec![None; targets.len()];
     for entry in registry.records.iter().rev() {
+        if missing.is_empty() {
+            break;
+        }
         if !existing(&safe_path(&entry.path, false)?)? {
             continue;
         }
@@ -363,17 +389,21 @@ pub(super) fn installed_manifest(
             continue;
         }
         for record in records(&data)? {
-            if path_key(path(&record["target"])?) == path_key(target) {
-                if !record["new"].is_null() {
-                    return Ok((record["stage_id"].clone(), record["new"].clone()));
-                }
-                return Err(invalid(
-                    "The latest installation transaction already removed this target",
-                ));
+            if let Some(index) = missing.remove(&path_key(path(&record["target"])?)) {
+                resolved[index] = Some((record["stage_id"].clone(), record["new"].clone()));
             }
         }
     }
-    Err(invalid(
-        "No authenticated installation history for this target; preserve it",
-    ))
+    resolved
+        .into_iter()
+        .map(|record| match record {
+            Some((_, manifest)) if manifest.is_null() => Err(invalid(
+                "The latest installation transaction already removed this target",
+            )),
+            Some(record) => Ok(record),
+            None => Err(invalid(
+                "No authenticated installation history for this target; preserve it",
+            )),
+        })
+        .collect()
 }

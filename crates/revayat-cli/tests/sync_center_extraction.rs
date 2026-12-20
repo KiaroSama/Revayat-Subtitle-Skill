@@ -142,7 +142,7 @@ Test
 }
 
 #[test]
-fn dual_same_language_tracks_select_first_stream_and_detect_center() {
+fn p098_same_language_fallback() {
     let directory = tempfile::tempdir().unwrap();
     let mkv = directory.path().join("dual-jpn.mkv");
     let created = Command::new("ffmpeg")
@@ -198,5 +198,53 @@ fn dual_same_language_tracks_select_first_stream_and_detect_center() {
         samples.iter().all(|&sample| sample == 4096),
         "first sample: {}",
         samples[0]
+    );
+
+    #[cfg(unix)]
+    {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let decoder = directory.path().join("ffmpeg");
+        let probe = directory.path().join("ffprobe");
+        let script = |path: &Path, body: &str| {
+            fs::write(path, body).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        script(&decoder, "#!/bin/sh\nexec ffmpeg \"$@\"\n");
+        for body in [
+            None,
+            Some("#!/bin/sh\nexit 1\n"),
+            Some("#!/bin/sh\nprintf '{\"streams\":[]}\\n'\n"),
+        ] {
+            if let Some(body) = body {
+                script(&probe, body);
+            }
+            let decoder = decoder.to_str().unwrap();
+            let error = extract_pcm_via_ffmpeg_with_stream(
+                &mkv,
+                decoder,
+                Duration::from_secs(5),
+                "a:m:language:jpn",
+            )
+            .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("could not resolve one language-selected")
+            );
+            let second =
+                extract_pcm_via_ffmpeg_with_stream(&mkv, decoder, Duration::from_secs(5), "a:2")
+                    .unwrap();
+            assert_eq!(second.len(), samples.len());
+            assert_ne!(second, samples);
+        }
+    }
+    assert!(
+        extract_pcm_via_ffmpeg_with_stream(
+            &mkv,
+            "ffmpeg",
+            Duration::from_secs(5),
+            "a:m:language:zzz",
+        )
+        .is_err()
     );
 }

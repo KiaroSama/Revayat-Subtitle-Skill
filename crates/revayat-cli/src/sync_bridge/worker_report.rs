@@ -1,7 +1,7 @@
 use super::SUBTITLE_LIMIT;
 use serde_json::Value;
 use std::path::Path;
-use subsync_rs::{SubtitleDocument, SubtitleFormat, SyncConfig, SyncReport};
+use subsync_rs::{SubtitleCue, SubtitleDocument, SubtitleFormat, SyncConfig, SyncReport};
 
 pub(super) fn parse_report(stdout: &str) -> anyhow::Result<(Value, SyncReport)> {
     let data: Value = serde_json::from_str(stdout.trim_start_matches('\u{feff}'))?;
@@ -43,7 +43,7 @@ pub(super) fn validate_worker_output(
     original: &SubtitleDocument,
     report: &SyncReport,
     config: &SyncConfig,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<SubtitleDocument> {
     anyhow::ensure!(
         (1..=SUBTITLE_LIMIT).contains(&(bytes.len() as u64)),
         "Sync worker returned invalid subtitle size"
@@ -95,5 +95,70 @@ pub(super) fn validate_worker_output(
             && (report.median_cue_delta_ms - median).abs() <= 1e-9,
         "Sync worker timing changes do not match its reported delta statistics"
     );
+    Ok(output)
+}
+
+pub(super) fn valid_waveform(w: &Value) -> bool {
+    w.as_object().is_some_and(|obj| obj.len() == 3)
+        && w["advanced_ms"].as_u64().is_some_and(|n| n <= 210)
+        && w["extended_ms"].as_u64().is_some_and(|n| n <= 250)
+        && w["bars"]
+            .as_str()
+            .is_some_and(|s| s.chars().count() == 32 && s.chars().all(|c| ('▁'..='█').contains(&c)))
+}
+
+pub(super) fn validate_diagnostics(
+    value: &Value,
+    original: &[SubtitleCue],
+    emitted: &[SubtitleCue],
+    report: &SyncReport,
+) -> anyhow::Result<()> {
+    // Worker traces may contain only verified timing and bounded waveform evidence.
+    anyhow::ensure!(
+        value.as_object().is_some_and(|fields| fields.len() == 4)
+            && value.get("audio_probe") == Some(&Value::Null),
+        "Invalid sync diagnostics header"
+    );
+    anyhow::ensure!(
+        value["global_candidates"]
+            .as_array()
+            .is_some_and(|entries| {
+                entries.iter().all(|item| {
+                    item.as_object().is_some_and(|fields| fields.len() == 3)
+                        && item["fps_ratio"].as_f64().is_some_and(f64::is_finite)
+                        && item["offset_ms"].as_i64().is_some()
+                        && item["score"].as_f64().is_some_and(f64::is_finite)
+                })
+            }),
+        "Invalid sync diagnostics global candidates"
+    );
+    anyhow::ensure!(
+        value["split_segments"] == serde_json::to_value(&report.split_segments)?,
+        "Sync diagnostics split segments do not match the report"
+    );
+    let entries = value["cue_decisions"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Invalid sync diagnostics cue decisions"))?;
+    anyhow::ensure!(
+        entries.len() == original.len() && entries.len() == emitted.len(),
+        "Sync diagnostics must cover every emitted cue"
+    );
+    for (index, (entry, (before, after))) in
+        entries.iter().zip(original.iter().zip(emitted)).enumerate()
+    {
+        let wave = entry.get("waveform");
+        anyhow::ensure!(
+            entry
+                .as_object()
+                .is_some_and(|fields| fields.len() == 5 + usize::from(wave.is_some()))
+                && entry["cue_index"].as_u64() == Some(index as u64)
+                && entry["start_before_ms"].as_u64() == Some(before.start_ms)
+                && entry["end_before_ms"].as_u64() == Some(before.end_ms)
+                && entry["start_after_ms"].as_u64() == Some(after.start_ms)
+                && entry["end_after_ms"].as_u64() == Some(after.end_ms)
+                && wave.is_none_or(valid_waveform),
+            "Sync diagnostics timing does not match emitted cue {index}"
+        );
+    }
     Ok(())
 }

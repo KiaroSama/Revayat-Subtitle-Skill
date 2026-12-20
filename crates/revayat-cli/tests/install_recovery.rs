@@ -85,6 +85,51 @@ impl Interrupted {
 }
 
 #[test]
+fn p056_protect_recovery_content() -> Result<()> {
+    let tx = Interrupted::new(false)?;
+    let changed = tx.stage.join("SKILL.md");
+    fs::write(&changed, b"edit")?;
+    let error = tx.recover().expect_err("changed completed stage");
+    assert!(error.to_string().contains(&*tx.stage.to_string_lossy()));
+    assert_eq!(fs::read(&changed)?, b"edit");
+    assert!(tx.backup.is_dir());
+    assert!(registry::registered(&tx.owner, &tx.journal)?.active);
+    fs::write(changed, b"new")?;
+    assert!(tx.recover()?);
+    assert!(tx.recover()?);
+    tx.old_is_restored()?;
+
+    let mut partial = Interrupted::new(false)?;
+    partial.data["records"][0]["phase"] = json!("staging");
+    registry::save_journal(&partial.owner, &partial.journal, &partial.data)?;
+    fs::remove_file(partial.stage.join("SKILL.md"))?;
+    assert!(partial.recover()?);
+    partial.old_is_restored()?;
+
+    let mut cleanup = Interrupted::new(true)?;
+    fs::rename(&cleanup.target, &cleanup.disposal)?;
+    fs::rename(&cleanup.backup, &cleanup.target)?;
+    cleanup.data["state"] = json!("restored");
+    cleanup.data["records"][0]["phase"] = json!("restored");
+    registry::save_journal(&cleanup.owner, &cleanup.journal, &cleanup.data)?;
+    let extra = cleanup.disposal.join("user-edit");
+    fs::write(&extra, b"keep")?;
+    assert!(
+        cleanup
+            .recover()
+            .expect_err("foreign disposal contents")
+            .to_string()
+            .contains(&*cleanup.disposal.to_string_lossy())
+    );
+    assert_eq!(fs::read(&extra)?, b"keep");
+    assert!(registry::registered(&cleanup.owner, &cleanup.journal)?.active);
+    fs::remove_file(extra)?;
+    fs::remove_file(cleanup.disposal.join("SKILL.md"))?;
+    assert!(cleanup.recover()?);
+    cleanup.old_is_restored()
+}
+
+#[test]
 fn recovery_after_old_move_restores_bytes_and_empty_directories() -> Result<()> {
     let tx = Interrupted::new(false)?;
     assert!(!tx.target.exists());
@@ -227,6 +272,18 @@ fn pending_interrupted_install_requires_explicit_recovery() -> Result<()> {
         .expect_err("unfinished transaction must block overlap");
     ensure!(error.to_string().contains("explicit --recover"), "{error}");
     assert!(!tx.target.exists());
+    let published = Interrupted::new(true)?;
+    let plan = transaction::plan_uninstall(
+        &published.h.source,
+        std::slice::from_ref(&published.target),
+        false,
+        Some(&published.h.holding),
+        false,
+    )?;
+    let error = transaction::execute_owned(plan, &published.owner, &published.h.home)
+        .expect_err("unfinished publication blocks uninstall");
+    ensure!(error.to_string().contains("explicit --recover"), "{error}");
+    assert_eq!(fs::read(published.target.join("SKILL.md"))?, b"new");
     Ok(())
 }
 

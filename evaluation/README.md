@@ -22,7 +22,7 @@ UTF-8 JSON object mapping case IDs to its answers:
 The example contains only two entries; a complete run answers every case in the catalogue.
 
 ```text
-python evaluation/score.py --answers my-answers.json
+revayat-subtitle score --answers my-answers.json
 ```
 
 The command recognizes a small set of known acceptable wordings. An unseen answer
@@ -39,5 +39,4 @@ quality score. The [five authored pilot proposals](pilot.json) disclose author a
 reviewer roles, evidence and uncertainty; an absent independent review is pending,
 never manufactured. AI observations are not independent human certification.
 
-These language cases do not replace the structural/FFmpeg checks in
-`tests/check.py` or the per-cue and per-image workflow.
+These language cases do not replace the [structural and FFmpeg checks](../docs/verification.md) or the per-cue and per-image workflow.

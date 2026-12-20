@@ -18,10 +18,5 @@ fn main() -> std::process::ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("subsync")) {
         return legacy_sync::execute();
     }
-    let status = revayat_cli::run();
-    std::process::exit(if revayat_core::process_control::cancel_requested() {
-        130
-    } else {
-        status
-    })
+    std::process::exit(revayat_cli::run())
 }

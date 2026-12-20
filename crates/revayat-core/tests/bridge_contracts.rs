@@ -322,3 +322,35 @@ fn supervised_process_preserves_diagnostics_and_rejects_invalid_bounds() -> Resu
     assert_eq!(checked_environment(env.clone())?, env);
     Ok(())
 }
+
+#[test]
+fn p062_strict_delivery_selection() -> Result<(), String> {
+    let (_root, _work, output) = fixture::one_edition()?;
+    let build = path_marker(&output)?;
+    for ids in [
+        json!(["S01E99"]),
+        json!([fixture::EPISODE, "S01E99"]),
+        json!([12]),
+    ] {
+        let error = render::check_delivery(build.clone(), false, Some(ids)).unwrap_err();
+        assert!(
+            error.contains("unknown episode ID") || error.contains("must be strings"),
+            "{error}"
+        );
+    }
+    let empty = render::check_delivery(build.clone(), false, Some(json!([])))?;
+    assert_eq!(empty["$tuple"][1], json!([]));
+    assert!(render::check_delivery(build.clone(), true, None).is_err());
+    revayat_core::render::renderer::render(&output, fixture::EPISODE, None, None, None, true)?;
+    for ids in [
+        None,
+        Some(json!([fixture::EPISODE])),
+        Some(json!([fixture::EPISODE, fixture::EPISODE])),
+    ] {
+        assert_eq!(
+            render::check_delivery(build.clone(), false, ids)?["$tuple"][3],
+            1
+        );
+    }
+    Ok(())
+}

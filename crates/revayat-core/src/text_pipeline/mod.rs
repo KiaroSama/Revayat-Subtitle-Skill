@@ -291,7 +291,23 @@ pub(crate) fn editor_safe_text(
     direction: &str,
     context: crate::markup::bidi_prose::AssContext,
 ) -> Result<String, String> {
-    lines::editor_safe(text, kind, direction, context)
+    lines::editor_safe(text, kind, direction, context, false)
+}
+
+pub(crate) fn reviewed_editor_safe_text(
+    text: String,
+    kind: &str,
+    language: &str,
+    direction: &str,
+    context: crate::markup::bidi_prose::AssContext,
+) -> Result<String, String> {
+    lines::editor_safe(
+        text,
+        kind,
+        direction,
+        context,
+        crate::markup::persian_prose(language, direction),
+    )
 }
 
 pub(crate) fn is_direction_control(c: char) -> bool {

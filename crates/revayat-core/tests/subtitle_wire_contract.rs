@@ -315,3 +315,28 @@ fn style_builder_rejects_row_injection_and_wrong_colour_or_numeric_types() {
             .contains("margins")
     );
 }
+
+#[test]
+fn p117_plain_json_types() {
+    use revayat_core::{runtime, validation, workflow::contract};
+    for (value, plain) in [
+        (Value::Null, "NoneType"),
+        (json!(true), "bool"),
+        (json!(1), "int"),
+        (json!(1.0), "float"),
+        (json!("plain"), "str"),
+        (json!([]), "list"),
+        (json!({"plain": true}), "dict"),
+        (json!({"$int": "123"}), "dict"),
+    ] {
+        assert_eq!(
+            runtime::read_limited(value.clone(), 10).unwrap_err(),
+            format!("AttributeError: '{plain}' object has no attribute 'stat'")
+        );
+        assert_eq!(
+            validation::matched(json!("test"), value, "type test".into()).unwrap_err(),
+            format!("AttributeError: '{plain}' object has no attribute 'fullmatch'")
+        );
+    }
+    assert_eq!(contract::python_type(&json!({"$int":"123"})), "int");
+}

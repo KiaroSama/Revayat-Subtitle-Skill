@@ -65,9 +65,18 @@ impl OperationalLog {
         let directory = env::var_os("REVAYAT_LOG_DIR")
             .map(PathBuf::from)
             .or_else(|| {
-                env::current_exe()
-                    .ok()
-                    .and_then(|path| path.parent().map(|parent| parent.join("logs")))
+                env::current_exe().ok().and_then(|path| {
+                    let dir = path.parent()?;
+                    let root = if dir
+                        .file_name()
+                        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+                    {
+                        dir.parent().unwrap_or(dir)
+                    } else {
+                        dir
+                    };
+                    Some(root.join("logs"))
+                })
             });
         Self::in_directory(component, level, directory.as_deref())
     }

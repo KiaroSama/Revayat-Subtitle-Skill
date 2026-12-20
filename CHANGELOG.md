@@ -1,6 +1,13 @@
 # Changelog
 
-## 3.7.0
+## [3.8.0] - 2026-12-20
+
+- Put logs in the project root for the executable in `bin/`. Respect `REVAYAT_LOG_DIR`.
+- Protect edits, installation recovery and sync output paths. Check per-cue diagnostics against the actual timings.
+- Keep non-Persian wording during subtitle upgrades. Rebuild and review editions under generation 22 and normalization 19.
+- Report coverage for each run attempt and preserve already published release files.
+
+## [3.7.0] - 2026-12-20
 
 - Ship one signed executable per target. Replace `subsync ...` with
   `revayat-subtitle subsync ...` in existing scripts. Use `revayat-subtitle sync`

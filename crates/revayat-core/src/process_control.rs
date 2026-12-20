@@ -29,6 +29,14 @@ pub fn cancel_requested() -> bool {
     CANCEL_REQUESTED.load(Ordering::Acquire)
 }
 
+pub(crate) fn check_cancellation() -> Result<(), String> {
+    if cancel_requested() {
+        Err("Cancelled before publication".into())
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 pub enum RunError {
     Cancelled,

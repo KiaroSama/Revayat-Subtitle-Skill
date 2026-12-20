@@ -3,6 +3,147 @@ use serde_json::{Value, json};
 use std::{fs, io, path::PathBuf};
 
 #[test]
+fn p064_install_after_commit() -> io::Result<()> {
+    use transaction::{Checkpoint, execute_with_checkpoints};
+    for uninstall in [false, true] {
+        for failure in [Checkpoint::BeforeCommit, Checkpoint::AfterCommit] {
+            let temp = tempfile::tempdir()?;
+            let home = temp.path();
+            let (owner, _lock) = files::lock_owner(home)?;
+            let source = home.join("checkout");
+            let skill = source.join("skills/revayat-subtitle");
+            let holding = home.join("holding");
+            let target = home.join("live");
+            let targets = std::slice::from_ref(&target);
+            let install =
+                || transaction::plan_install(&source, targets, false, true, Some(&holding), false);
+            fs::create_dir_all(&skill)?;
+            fs::write(skill.join("SKILL.md"), b"previous")?;
+            transaction::execute_owned(install()?, &owner, home)?;
+            fs::write(skill.join("SKILL.md"), b"next")?;
+            let plan = if uninstall {
+                transaction::plan_uninstall(&source, targets, false, Some(&holding), false)?
+            } else {
+                install()?
+            };
+            let error = execute_with_checkpoints(plan, &owner, home, |point| {
+                if point == failure {
+                    return Err(io::Error::other("injected failure"));
+                }
+                Ok(())
+            })
+            .expect_err("checkpoint must fail");
+            let records = registry::registry(&owner)?;
+            let row = records.last().expect("journal record");
+            let data = registry::load_registered(&owner, &row.path, home)?;
+            let backup = journal::path(&data["records"][0]["backup"])?;
+            if failure == Checkpoint::BeforeCommit {
+                assert_eq!(data["state"], "restored");
+                assert!(!row.active && !backup.exists());
+                assert_eq!(fs::read(target.join("SKILL.md"))?, b"previous");
+            } else {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("Registry reconciliation is pending")
+                );
+                assert_eq!(data["state"], "committed");
+                assert!(row.active);
+                assert_eq!(fs::read(backup.join("SKILL.md"))?, b"previous");
+                if uninstall {
+                    assert!(!target.exists());
+                } else {
+                    assert_eq!(fs::read(target.join("SKILL.md"))?, b"next");
+                }
+            }
+            transaction::execute_owned(install()?, &owner, home)?;
+            assert!(!registry::registered(&owner, &row.path)?.active);
+            assert_eq!(fs::read(target.join("SKILL.md"))?, b"next");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn p083_cancel_install() -> io::Result<()> {
+    use transaction::{Checkpoint, execute_with_checkpoints};
+    const ROLE: &str = "REVAYAT_TEST_INSTALL_CANCEL";
+    let checkpoints = [
+        Checkpoint::BeforeStaging,
+        Checkpoint::AfterBackup,
+        Checkpoint::AfterPublish,
+        Checkpoint::BeforeCommit,
+        Checkpoint::AfterCommit,
+    ];
+    let Ok(role) = std::env::var(ROLE) else {
+        for point in checkpoints {
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .arg("p083_cancel_install")
+                .env(ROLE, format!("{point:?}"))
+                .output()?;
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+        }
+        return Ok(());
+    };
+    let temp = tempfile::tempdir()?;
+    let home = temp.path();
+    let (owner, _lock) = files::lock_owner(home)?;
+    let source = home.join("checkout");
+    let skill = source.join("skills/revayat-subtitle");
+    let holding = home.join("holding");
+    let targets = [home.join("one"), home.join("two")];
+    fs::create_dir_all(&skill)?;
+    fs::write(skill.join("SKILL.md"), b"new")?;
+    for target in &targets {
+        fs::create_dir(target)?;
+        fs::write(target.join("SKILL.md"), b"old")?;
+    }
+    let plan = transaction::plan_install(&source, &targets, false, true, Some(&holding), false)?;
+    let result = execute_with_checkpoints(plan, &owner, home, |point| {
+        if format!("{point:?}") == role {
+            revayat_core::process_control::request_cancel();
+        }
+        Ok(())
+    });
+    let records = registry::registry(&owner)?;
+    if role == "AfterCommit" {
+        let row = records.last().expect("committed record");
+        assert!(!row.active);
+        for backup in result?.into_iter().flatten() {
+            assert_eq!(fs::read(backup.join("SKILL.md"))?, b"old");
+        }
+        for target in targets {
+            assert_eq!(fs::read(target.join("SKILL.md"))?, b"new");
+        }
+    } else {
+        assert_eq!(
+            result.expect_err("precommit cancellation").kind(),
+            io::ErrorKind::Interrupted
+        );
+        if role == "BeforeStaging" {
+            assert!(records.is_empty() && !holding.exists());
+        } else {
+            let row = records.last().expect("restored record");
+            assert!(!row.active);
+            let data = registry::load_registered(&owner, &row.path, home)?;
+            assert_eq!(data["state"], "restored");
+            for entry in journal::records(&data)? {
+                assert!(!journal::path(&entry["backup"])?.exists());
+            }
+            assert!(recovery::recover_owned(&row.path, &holding, &owner, home)?);
+        }
+        for target in targets {
+            assert_eq!(fs::read(target.join("SKILL.md"))?, b"old");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn install_then_uninstall_retains_complete_previous_tree() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let checkout = temp.path().join("source");

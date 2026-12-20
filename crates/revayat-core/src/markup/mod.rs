@@ -207,6 +207,13 @@ pub fn uncomment(text: String, kind: String) -> Result<String, String> {
 }
 
 pub fn remap_resets(text: String, mapping: Value) -> Result<String, String> {
+    remap_resets_with(text, |name| mapping.get(name))
+}
+
+pub(crate) fn remap_resets_with<'a>(
+    text: String,
+    lookup_style: impl Fn(&str) -> Option<&'a Value>,
+) -> Result<String, String> {
     let (mut result, mut cursor) = (String::with_capacity(text.len()), 0);
     for span in block_spans(&text, "ass") {
         let (range, _) = span?;
@@ -216,8 +223,7 @@ pub fn remap_resets(text: String, mapping: Value) -> Result<String, String> {
         let mut replacements = Vec::new();
         overrides(&block, |name, range| {
             if name == "r" && !range.is_empty() {
-                let value = mapping
-                    .get(&block[range.clone()])
+                let value = lookup_style(&block[range.clone()])
                     .ok_or("ValueError: Donor reset references an undefined style")?;
                 replacements.push((range, value));
             }
@@ -328,6 +334,17 @@ pub fn clean_empty_lines(text: String, kind: String, preserve: bool) -> Result<S
     }
     result.push_str(&pending);
     Ok(result)
+}
+
+pub(crate) fn persian_prose(language: &str, direction: &str) -> bool {
+    let mut parts = language.split('-');
+    direction == "rtl"
+        && parts.next().is_some_and(|primary| {
+            ["fa", "fas", "pes"]
+                .iter()
+                .any(|tag| primary.eq_ignore_ascii_case(tag))
+        })
+        && !parts.any(|part| part.eq_ignore_ascii_case("latn"))
 }
 
 pub fn paragraph_direction(language: String) -> Result<String, String> {

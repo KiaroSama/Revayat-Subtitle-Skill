@@ -6,6 +6,38 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+/// Compare paths with already resolved parents and planned leaves.
+#[doc(hidden)]
+pub fn same_planned_path(left: &Path, right: &Path) -> bool {
+    left == right
+        || (cfg!(windows)
+            && left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase())
+}
+
+pub(crate) fn reject_output_alias(output: &Path, receipt: Option<&Path>) -> Result<(), SyncError> {
+    let Some(receipt) = receipt else {
+        return Ok(());
+    };
+    let identity = |path: &Path| {
+        let leaf = path
+            .file_name()
+            .ok_or_else(|| SyncError::Config("output must name a file".into()))?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let parent =
+            fs::canonicalize(parent).map_err(|e| SyncError::io("Open output directory", e))?;
+        Ok::<_, SyncError>(parent.join(leaf))
+    };
+    if same_planned_path(&identity(output)?, &identity(receipt)?) {
+        return Err(SyncError::Config(
+            "Subtitle and receipt must name different output files".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) struct StagedFile {
     destination: PathBuf,
     file: NamedTempFile,
@@ -13,17 +45,45 @@ pub(crate) struct StagedFile {
 
 impl StagedFile {
     pub(crate) fn publish(self) -> Result<(), SyncError> {
+        self.publish_with_flush(sync_parent)
+    }
+
+    fn publish_with_flush(
+        self,
+        flush: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<(), SyncError> {
         crate::check_cancelled()?;
         self.file
             .persist_noclobber(&self.destination)
-            .map(|_| ())
             .map_err(|error| {
                 SyncError::io(
                     "Publish complete output without replacing an existing file",
                     error.error,
                 )
-            })
+            })?;
+        flush(output_parent(&self.destination)).map_err(|source| {
+            SyncError::DirectorySynchronization {
+                path: self.destination,
+                source,
+            }
+        })
     }
+}
+
+fn output_parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+#[cfg(unix)]
+fn sync_parent(directory: &Path) -> io::Result<()> {
+    fs::File::open(directory)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_parent(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 pub(crate) fn stage_file(
@@ -41,10 +101,7 @@ pub(crate) fn stage_file(
         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
         Err(error) => return Err(SyncError::io("Check output path", error)),
     }
-    let directory = destination
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let directory = output_parent(destination);
     // Same-directory staging permits exclusive publication on the destination filesystem.
     let mut file = tempfile::Builder::new()
         .prefix(".subsync-")
@@ -72,11 +129,15 @@ pub(crate) fn publish_pair(
     let subtitle_path = subtitle.destination.clone();
     subtitle.publish()?;
     if let Some(receipt) = receipt {
+        let receipt_path = receipt.destination.clone();
         receipt
             .publish()
             .map_err(|error| SyncError::ReportPublication {
                 subtitle_path,
-                source: Box::new(error),
+                source: Box::new(SyncError::io(
+                    format!("Publish sync receipt at {}", receipt_path.display()),
+                    io::Error::other(error),
+                )),
             })?;
     }
     Ok(())
@@ -85,6 +146,25 @@ pub(crate) fn publish_pair(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn p120_sync_directory_durability() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let output = root.path().join("complete.srt");
+        let error = stage_bytes(&output, b"complete")?
+            .publish_with_flush(|parent| {
+                assert_eq!(parent, root.path());
+                assert_eq!(fs::read(&output)?, b"complete");
+                Err(io::Error::other("authored postcommit flush failure"))
+            })
+            .unwrap_err();
+        assert!(
+            matches!(error, SyncError::DirectorySynchronization { ref path, .. } if path == &output)
+        );
+        assert!(stage_bytes(&output, b"retry").is_err());
+        assert_eq!(fs::read(&output)?, b"complete");
+        Ok(())
+    }
 
     #[test]
     fn staging_failure_keeps_final_name_retryable() {

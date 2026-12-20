@@ -651,3 +651,74 @@ fn joined_chain_refines_coherently_without_tearing_apart() {
     )
     .unwrap();
 }
+
+#[test]
+fn p077_benchmark_file_sync() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let input = root.path().join("input.srt");
+    let output = root.path().join("output.srt");
+    let wav = root.path().join("audio.wav");
+    let pcm = samples(&[(1000, 1650)]);
+    let text = srt([(750, 1760)]);
+    std::fs::write(&input, &text)?;
+    subsync_rs::audio::write_wav_pcm16(&wav, 16_000, &pcm)?;
+    let config = SyncConfig {
+        max_offset_ms: 0,
+        max_split_offset_ms: 0,
+        fps_search: false,
+        snap_ms: 0,
+        end_adjust_ms: 150,
+        ..SyncConfig::default()
+    };
+    subsync_rs::sync_file_to_wav(&wav, &input, &output, &config)?;
+    let mut doc = SubtitleDocument::parse(&text, Some(&input))?;
+    subsync_rs::sync_subtitles_with_pcm(&mut doc, &pcm, 16_000, &config, None)?;
+    assert_eq!(doc.serialize()?, std::fs::read_to_string(output)?);
+    let mut vad_only = SubtitleDocument::parse(&text, Some(&input))?;
+    let vad = extract_speech_activity(&pcm, 16_000, 10);
+    sync_subtitles_with_vad(&mut vad_only, &vad, &config)?;
+    assert_ne!(doc.cues, vad_only.cues);
+    Ok(())
+}
+
+#[test]
+fn p111_skip_inactive_waveform() -> Result<(), Box<dyn std::error::Error>> {
+    let intervals = [(1000, 1650), (2400, 3200), (3990, 4670), (5820, 6310)];
+    let pcm = samples(&intervals);
+    let text = srt(intervals.map(|(a, b)| (a + 138, b + 93)));
+    for (snap_ms, end_adjust_ms) in [(0, 0), (350, 0), (0, 600), (350, 600)] {
+        let config = SyncConfig {
+            snap_ms,
+            end_adjust_ms,
+            ..SyncConfig::default()
+        };
+        let mut plain = SubtitleDocument::parse(&text, None)?;
+        let mut traced = SubtitleDocument::parse(&text, None)?;
+        let mut trace = subsync_rs::SyncDiagnostics::default();
+        let a = subsync_rs::sync_subtitles_with_pcm(&mut plain, &pcm, 16_000, &config, None)?;
+        let b = subsync_rs::sync_subtitles_with_pcm(
+            &mut traced,
+            &pcm,
+            16_000,
+            &config,
+            Some(&mut trace),
+        )?;
+        assert_eq!(plain.serialize()?, traced.serialize()?);
+        assert_eq!(
+            (a.cues_snapped, a.cues_end_adjusted),
+            (b.cues_snapped, b.cues_end_adjusted)
+        );
+        assert_eq!(trace.cue_decisions.len(), intervals.len());
+        assert!(
+            trace.cue_decisions.iter().all(|cue| cue
+                .waveform
+                .as_ref()
+                .unwrap()
+                .bars
+                .chars()
+                .count()
+                == 32)
+        );
+    }
+    Ok(())
+}

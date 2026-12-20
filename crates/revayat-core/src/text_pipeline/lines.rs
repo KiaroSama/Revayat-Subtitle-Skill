@@ -125,6 +125,10 @@ fn original(line: &[Token<'_>]) -> String {
     line.iter().map(|(part, _)| *part).collect()
 }
 
+fn speaker_dash(c: char) -> bool {
+    matches!(c, '-' | '\u{2013}' | '\u{2014}')
+}
+
 fn trailing_speaker_dash(parts: &[String], line: &[Token<'_>]) -> Option<(usize, char)> {
     let mut prose = parts
         .iter()
@@ -138,8 +142,8 @@ fn trailing_speaker_dash(parts: &[String], line: &[Token<'_>]) -> Option<(usize,
     }
     let body = body.trim_matches(py_space);
     let dash = body.chars().next_back()?;
-    if !matches!(dash, '-' | '–' | '—')
-        || body.starts_with(['-', '–', '—'])
+    if !speaker_dash(dash)
+        || body.starts_with(speaker_dash)
         || !body.strip_suffix(dash)?.ends_with(' ')
         || !body
             .chars()
@@ -156,6 +160,7 @@ pub(super) fn editor_safe(
     kind: &str,
     direction: &str,
     context: AssContext,
+    repair_persian: bool,
 ) -> Result<String, String> {
     if !matches!(direction, "rtl" | "ltr") {
         return Err("ValueError: Paragraph direction must be ltr or rtl".into());
@@ -166,15 +171,19 @@ pub(super) fn editor_safe(
         .map(|line| {
             line.iter()
                 .map(|(part, show)| {
-                    if *show {
-                        part.chars().filter(|&c| !BIDI.contains(c)).collect()
-                    } else {
-                        (*part).into()
+                    if !show {
+                        return Ok((*part).into());
                     }
+                    let part = if repair_persian {
+                        super::prose::repair_persian_prose(part)?
+                    } else {
+                        std::borrow::Cow::Borrowed(*part)
+                    };
+                    Ok(part.chars().filter(|&c| !BIDI.contains(c)).collect())
                 })
-                .collect()
+                .collect::<Result<Vec<_>, String>>()
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     let speaker_dashes = match (direction, prepared.as_slice(), original_lines.as_slice()) {
         ("rtl", [left, right], [left_line, right_line]) => {
             trailing_speaker_dash(left, left_line).zip(trailing_speaker_dash(right, right_line))
@@ -375,8 +384,11 @@ pub(super) fn wrap_with_context(
     }
     let starts: Vec<_> = std::iter::once(0)
         .chain(visible.iter().enumerate().skip(1).filter_map(|(i, line)| {
-            (breaks[i - 1] == r"\n" || line.starts_with("- ") || line.starts_with("– "))
-                .then_some(i)
+            (breaks[i - 1] == r"\n"
+                || line
+                    .strip_prefix(speaker_dash)
+                    .is_some_and(|rest| rest.starts_with(' ')))
+            .then_some(i)
         }))
         .chain(std::iter::once(lines.len()))
         .collect();

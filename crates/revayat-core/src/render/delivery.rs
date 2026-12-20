@@ -1,5 +1,6 @@
 use super::sampling::{
-    MAX_RENDER_FRAMES, SAMPLER_VERSION, changed_indices, requested_fonts, samples,
+    MAX_RENDER_FRAMES, MAX_REQUESTED_FONTS, SAMPLER_VERSION, changed_indices, requested_fonts,
+    samples,
 };
 use crate::png_validation::{MAX_PNG_BYTES, decode_dimensions};
 use crate::publication::{create_dir_all_synced, rename_noreplace, sync_directory_path};
@@ -91,11 +92,20 @@ pub fn load_build(build: &Path) -> Result<(Value, Documents), String> {
         .and_then(Path::parent)
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    let expected = workspace::assemble(work, manifest["output_format"].as_str())?;
+    load_build_snapshot(build, manifest, &expected)
+}
+
+pub(crate) fn load_build_snapshot(
+    build: &Path,
+    manifest: Value,
+    expected: &Edition,
+) -> Result<(Value, Documents), String> {
     let Edition {
         manifest: expected,
         files,
         glossary,
-    } = workspace::assemble(work, manifest["output_format"].as_str())?;
+    } = expected;
     if !crate::runtime::same_json(manifest.clone(), expected.clone())? {
         return Err(value_error(
             "Build manifest or workspace modified; rebuild and review the new edition",
@@ -112,7 +122,7 @@ pub fn load_build(build: &Path) -> Result<(Value, Documents), String> {
             "Build must remain at its original workspace path",
         ));
     }
-    if !crate::runtime::same_json(read_record(build, "glossary.json")?, glossary)? {
+    if !crate::runtime::same_json(read_record(build, "glossary.json")?, glossary.clone())? {
         return Err(value_error(
             "Build glossary differs from the reviewed continuity glossary",
         ));
@@ -157,6 +167,7 @@ pub(crate) fn verified_sync_episodes(
     }
     let mut verified = Vec::new();
     for episode in episodes {
+        crate::process_control::check_cancellation()?;
         let id = string(&episode["id"]);
         let path = local_path(build, &format!("sync/{id}.json"))?;
         match fs::symlink_metadata(&path) {
@@ -195,7 +206,25 @@ pub fn check_delivery(
     selected: Option<&HashSet<&str>>,
 ) -> Result<Delivery, String> {
     let (manifest, docs) = load_build(build)?;
+    check_delivery_snapshot(build, manifest, &docs, require_review, selected)
+}
+
+pub(crate) fn check_delivery_snapshot(
+    build: &Path,
+    manifest: Value,
+    docs: &Documents,
+    require_review: bool,
+    selected: Option<&HashSet<&str>>,
+) -> Result<Delivery, String> {
     let all_episodes = items(&manifest["episodes"]);
+    if let Some(ids) = selected {
+        let known: HashSet<_> = all_episodes.iter().map(|ep| string(&ep["id"])).collect();
+        if ids.iter().any(|id| !known.contains(id)) {
+            return Err(value_error(
+                "Delivery selection contains an unknown episode ID",
+            ));
+        }
+    }
     let sync_verified_episodes = verified_sync_episodes(build, all_episodes)?;
     let sync_verified =
         !all_episodes.is_empty() && sync_verified_episodes.len() == all_episodes.len();
@@ -217,6 +246,7 @@ pub fn check_delivery(
     let deadline = Instant::now() + Duration::from_secs(900);
     let renders = local_path(build, "renders")?;
     for episode in episodes {
+        crate::process_control::check_cancellation()?;
         let id = string(&episode["id"]);
         let at = format!("renders/{id}.json");
         let evidence = validation::render_record(read_record(build, &at)?, at)?;
@@ -282,7 +312,7 @@ pub fn check_delivery(
         for font in validation::array(
             recipe["requested_fonts"].clone(),
             "render receipt.requested_fonts".into(),
-            10_000,
+            MAX_REQUESTED_FONTS as i64,
         )? {
             validation::string(font, "render receipt.requested_fonts".into(), false)?;
         }
@@ -489,6 +519,9 @@ pub fn package(build: &Path, output: &Path) -> Result<Value, String> {
         ..
     } = check_delivery(build, true, None)?;
     check_output(output)?;
+    let output_label = display_path(output)?;
+    let glossary = build.join("glossary.json");
+    let glossary_label = display_path(&glossary)?;
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -504,6 +537,7 @@ pub fn package(build: &Path, output: &Path) -> Result<Value, String> {
         .compression_method(CompressionMethod::Deflated)
         .unix_permissions(0o644);
     for episode in items(&manifest["episodes"]) {
+        crate::process_control::check_cancellation()?;
         archive
             .start_file(string(&episode["file"]), options)
             .map_err(value_error)?;
@@ -523,6 +557,7 @@ pub fn package(build: &Path, output: &Path) -> Result<Value, String> {
         return Err(value_error("ZIP content validation failed"));
     }
     for (index, episode) in items(&manifest["episodes"]).iter().enumerate() {
+        crate::process_control::check_cancellation()?;
         let entry = archive.by_index(index).map_err(value_error)?;
         if entry.name().map_err(value_error)? != names[index] {
             return Err(value_error("ZIP content validation failed"));
@@ -549,6 +584,7 @@ pub fn package(build: &Path, output: &Path) -> Result<Value, String> {
     drop(current);
     drop(zip_handle);
     check_output(output)?;
+    crate::process_control::check_cancellation()?;
     rename_noreplace(&path, output).map_err(io_error)?;
     path.disable_cleanup(true);
     sync_directory_path(parent).map_err(|e| {
@@ -558,7 +594,7 @@ pub fn package(build: &Path, output: &Path) -> Result<Value, String> {
         ))
     })?;
     Ok(
-        json!({"zip":display_path(output)?,"sha256":zip_hash["sha256"],"episodes":names.len(),"glossary":display_path(&build.join("glossary.json"))?,"backgrounds":backgrounds,"sync_verified":sync_verified,"sync_verified_episodes":sync_verified_episodes}),
+        json!({"zip":output_label,"sha256":zip_hash["sha256"],"episodes":names.len(),"glossary":glossary_label,"backgrounds":backgrounds,"sync_verified":sync_verified,"sync_verified_episodes":sync_verified_episodes}),
     )
 }
 
@@ -611,4 +647,37 @@ mod windows_tests {
         assert!(target.is_dir());
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn p099_receipt_meaning() -> Result<(), String> {
+    let root = tempfile::tempdir().map_err(io_error)?;
+    let build = root.path();
+    let episodes = [
+        json!({"id": "S01E01", "sha256": "1".repeat(64)}),
+        json!({"id": "S01E02", "sha256": "2".repeat(64)}),
+    ];
+    assert!(verified_sync_episodes(build, &episodes)?.is_empty());
+    fs::create_dir(build.join("sync")).map_err(io_error)?;
+    let receipt = |id, hash: &Value| {
+        crate::runtime::files::write_json(
+            &build.join(format!("sync/{id}.json")),
+            &json!({"receipt_version": 1, "subtitle_out_sha256": hash}),
+        )
+    };
+    receipt("S01E02", &episodes[1]["sha256"])?;
+    assert_eq!(verified_sync_episodes(build, &episodes)?, ["S01E02"]);
+    receipt("S01E01", &episodes[0]["sha256"])?;
+    assert_eq!(
+        verified_sync_episodes(build, &episodes)?,
+        ["S01E01", "S01E02"]
+    );
+    receipt("S01E02", &episodes[0]["sha256"])?;
+    assert!(
+        verified_sync_episodes(build, &episodes)
+            .unwrap_err()
+            .contains("Stale sync receipt for S01E02")
+    );
+    Ok(())
 }

@@ -205,8 +205,8 @@ impl FrameJob<'_> {
     fn decoded_frame(
         &self,
         sample: &Value,
-        filename: &str,
         hardware: Option<HardwareDecoder>,
+        run: impl FnOnce(&[String], Option<&Path>, Duration) -> Result<std::process::Output, RunError>,
     ) -> Result<Option<Vec<u8>>, String> {
         let Self {
             stage,
@@ -222,6 +222,16 @@ impl FrameJob<'_> {
                 "Render exceeded its 900-second episode budget; existing evidence remains intact",
             ));
         }
+        let path = tempfile::Builder::new()
+            .prefix("attempt-")
+            .suffix(".png")
+            .tempfile_in(stage)
+            .map_err(io_error)?
+            .into_temp_path();
+        let filename = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| value_error("Frame scratch path has no UTF-8 filename"))?;
         let command = args_at(
             executable,
             video,
@@ -230,7 +240,7 @@ impl FrameJob<'_> {
             filename,
             hardware,
         );
-        let output = run_process(
+        let output = run(
             &command,
             Some(stage),
             remaining.min(Duration::from_secs(if hardware.is_some() {
@@ -245,7 +255,6 @@ impl FrameJob<'_> {
             (Err(error), _) => return Err(format_run_error(error)),
             (Ok(_), _) => {}
         }
-        let path = stage.join(filename);
         if !fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() >= 100) {
             return Ok(None);
         }
@@ -267,8 +276,7 @@ impl FrameJob<'_> {
         let filename = format!("frame-{:04}.png", i + 1);
         let mut accelerated = None;
         for &decoder in decoders {
-            let attempt = format!("frame-{:04}-{}.png", i + 1, decoder.accelerator);
-            if let Some(raw) = self.decoded_frame(&sample, &attempt, Some(decoder))? {
+            if let Some(raw) = self.decoded_frame(&sample, Some(decoder), run_process)? {
                 accelerated = Some((raw, decoder));
                 break;
             }
@@ -276,7 +284,7 @@ impl FrameJob<'_> {
         let (raw, backend) = match accelerated {
             Some((raw, decoder)) => (raw, Some(decoder)),
             None => (
-                self.decoded_frame(&sample, &filename, None)?
+                self.decoded_frame(&sample, None, run_process)?
                     .ok_or_else(|| value_error("FFmpeg produced no image at the requested time"))?,
                 None,
             ),
@@ -386,6 +394,57 @@ mod tests {
                     .any(|pair| pair == ["-hwaccel", expected])
             );
         }
+    }
+
+    #[test]
+    fn p094_bound_render_scratch() -> Result<(), String> {
+        let root = tempfile::tempdir().map_err(io_error)?;
+        let staged_frames = root.path().join("accepted");
+        fs::create_dir(&staged_frames).map_err(io_error)?;
+        let marker = staged_frames.join("prior.png");
+        fs::write(&marker, b"existing").map_err(io_error)?;
+        let job = FrameJob {
+            stage: root.path(),
+            staged_frames: &staged_frames,
+            executable: "ffmpeg",
+            video: Some("movie.mp4"),
+            filter: "ass=input.ass",
+            deadline: Instant::now() + Duration::from_secs(30),
+        };
+        let bytes = vec![7; 200];
+        let render = |fatal, args: &[String], cwd: Option<&Path>, _: Duration| {
+            fs::write(cwd.unwrap().join(args.last().unwrap()), &bytes).map_err(RunError::Io)?;
+            if fatal {
+                return Err(RunError::Invalid("injected fatal decode"));
+            }
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::default(),
+                stdout: vec![],
+                stderr: b"[h264] Format yuv420p chosen by get_format().".to_vec(),
+            })
+        };
+        let sample = json!({"time_seconds": 1.0});
+        let gpu = HardwareDecoder {
+            accelerator: "cuda",
+            pixel_format: "cuda",
+        };
+        assert!(
+            job.decoded_frame(&sample, Some(gpu), |a, c, d| render(false, a, c, d))?
+                .is_none()
+        );
+        assert_eq!(fs::read_dir(root.path()).map_err(io_error)?.count(), 1);
+        assert_eq!(
+            job.decoded_frame(&sample, None, |a, c, d| render(false, a, c, d))?,
+            Some(bytes.clone())
+        );
+        assert_eq!(fs::read_dir(root.path()).map_err(io_error)?.count(), 1);
+        assert!(
+            job.decoded_frame(&sample, None, |a, c, d| render(true, a, c, d))
+                .is_err()
+        );
+        assert_eq!(fs::read_dir(root.path()).map_err(io_error)?.count(), 1);
+        assert_eq!(fs::read(marker).map_err(io_error)?, b"existing");
+        Ok(())
     }
 
     #[test]

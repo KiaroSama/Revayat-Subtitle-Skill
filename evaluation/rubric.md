@@ -2,7 +2,7 @@
 
 Use this rubric after reading the source, supplied context and series glossary.
 It structures a coordinator's review; it never accepts a translation automatically.
-An unseen wording is not a failure merely because `score.py` does not list it.
+An unseen wording is not a failure merely because `revayat-subtitle score` does not list it.
 
 ## Five dimensions
 

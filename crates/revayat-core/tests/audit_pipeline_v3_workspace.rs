@@ -418,7 +418,8 @@ fn path_markers_and_inventory_refuse_lossy_filename_conversion() -> Check {
 
 #[test]
 fn recipe_upgrade_preserves_the_previous_generation_and_requires_fresh_evidence() -> Check {
-    for (generation, normalization) in [(13, 12), (17, 14), (18, 15), (19, 16), (20, 17)] {
+    for (generation, normalization) in [(13, 12), (17, 14), (18, 15), (19, 16), (20, 17), (21, 18)]
+    {
         check_recipe_upgrade(json!({
             "version": generation,
             "normalization": normalization,
@@ -476,7 +477,7 @@ fn check_recipe_upgrade(old_recipe: serde_json::Value) -> Check {
     assert_eq!(built["input_identity"], edition.manifest["input_identity"]);
     assert_eq!(
         built["generation_recipe"],
-        json!({"version": 21, "normalization": 18, "timing": "floor-centisecond"})
+        json!({"version": 22, "normalization": 19, "timing": "floor-centisecond"})
     );
     assert!(
         !Path::new(built["build"].as_str().ok_or("build path")?)
@@ -489,5 +490,31 @@ fn check_recipe_upgrade(old_recipe: serde_json::Value) -> Check {
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     assert_eq!(after, before);
+    Ok(())
+}
+
+#[test]
+fn p128_integer_bridge_contract() -> Check {
+    use revayat_core::workflow::contract_json::{dump, dump_json};
+    for sorted in [false, true] {
+        for valid in ["0", "-0", "-120", "1000000000000000000000000000000"] {
+            let marker = json!({"$int": valid});
+            assert_eq!(dump(&marker, sorted, false)?, valid);
+            assert_eq!(
+                dump_json(&marker, sorted, false)?,
+                format!("{{\"$int\": \"{valid}\"}}")
+            );
+        }
+        for invalid in ["", "-", "000", "-00", "+1", "1 ", "1e3", "1.0", "1,null"] {
+            let marker = json!({"$int": invalid});
+            assert!(
+                dump(&marker, sorted, false)
+                    .unwrap_err()
+                    .starts_with("ValueError:")
+            );
+            assert!(dump_json(&marker, sorted, false)?.contains("$int"));
+        }
+        assert!(dump(&json!({"$int": 48}), sorted, false).is_err());
+    }
     Ok(())
 }

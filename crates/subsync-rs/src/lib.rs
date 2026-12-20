@@ -7,6 +7,8 @@ mod error;
 pub mod formats;
 mod input;
 mod publication;
+#[doc(hidden)]
+pub use publication::same_planned_path;
 pub mod vad;
 
 pub use align::validate_reported_timing;
@@ -137,13 +139,19 @@ pub fn sync_subtitles_with_vad(
     sync_subtitles_with_vad_diagnostics(doc, vad, config, None)
 }
 
+/// Replace diagnostics on success and preserve their previous contents on failure.
 pub fn sync_subtitles_with_vad_diagnostics(
     doc: &mut SubtitleDocument,
     vad: &VadResult,
     config: &SyncConfig,
     diagnostics: Option<&mut SyncDiagnostics>,
 ) -> Result<SyncReport, SyncError> {
-    sync_detected(doc, vad, config, diagnostics, None)
+    let mut fresh = diagnostics.as_ref().map(|_| SyncDiagnostics::default());
+    let report = sync_detected(doc, vad, config, fresh.as_mut(), None)?;
+    if let Some((target, trace)) = diagnostics.zip(fresh) {
+        *target = trace;
+    }
+    Ok(report)
 }
 
 fn sync_detected(
@@ -293,6 +301,7 @@ pub fn sync_file_to_video_with_timeout(
     )
 }
 
+/// Synchronize from video and replace diagnostics only after successful publication.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_file_to_video_with_diagnostics(
     video: &Path,
@@ -302,27 +311,29 @@ pub fn sync_file_to_video_with_diagnostics(
     config: &SyncConfig,
     json_report: Option<&Path>,
     timeout: Duration,
-    mut diagnostics: Option<&mut SyncDiagnostics>,
+    diagnostics: Option<&mut SyncDiagnostics>,
 ) -> Result<SyncReport, SyncError> {
-    let mut trace = None;
-    let (bytes, mut report) =
-        prepare_file(input, output, config, diagnostics.as_deref_mut(), || {
-            Ok((
-                audio::VIDEO_SAMPLE_RATE,
-                audio::extract_with_trace(
-                    video,
-                    ffmpeg_bin,
-                    timeout,
-                    &config.audio_stream,
-                    &mut trace,
-                )?,
-            ))
-        })?;
-    if let Some(diagnostics) = diagnostics {
-        diagnostics.audio_probe = trace;
-    }
+    publication::reject_output_alias(output, json_report)?;
+    let mut fresh = diagnostics.as_ref().map(|_| SyncDiagnostics::default());
+    let mut probe = None;
+    let (bytes, mut report) = prepare_file(input, output, config, fresh.as_mut(), |_| {
+        Ok((
+            audio::VIDEO_SAMPLE_RATE,
+            audio::extract_with_trace(
+                video,
+                ffmpeg_bin,
+                timeout,
+                &config.audio_stream,
+                &mut probe,
+            )?,
+        ))
+    })?;
     report.video_path = Some(video.to_string_lossy().into_owned());
     publish_result(output, &bytes, &report, json_report)?;
+    if let Some((target, mut trace)) = diagnostics.zip(fresh) {
+        trace.audio_probe = probe;
+        *target = trace;
+    }
     Ok(report)
 }
 
@@ -346,7 +357,7 @@ pub fn sync_file_to_wav_with_report(
     sync_file_to_wav_with_diagnostics(wav, input, output, config, json_report, None)
 }
 
-/// Synchronize from WAV and optionally record alignment decisions.
+/// Synchronize from WAV and replace diagnostics only after successful publication.
 pub fn sync_file_to_wav_with_diagnostics(
     wav: &Path,
     input: &Path,
@@ -355,11 +366,23 @@ pub fn sync_file_to_wav_with_diagnostics(
     json_report: Option<&Path>,
     diagnostics: Option<&mut SyncDiagnostics>,
 ) -> Result<SyncReport, SyncError> {
-    let (bytes, mut report) = prepare_file(input, output, config, diagnostics, || {
-        audio::read_wav_pcm16(wav)
+    if validate_audio_stream(&config.audio_stream)? != "a:0" {
+        return Err(SyncError::Config(
+            "--audio-stream requires video input".into(),
+        ));
+    }
+    publication::reject_output_alias(output, json_report)?;
+    let mut fresh = diagnostics.as_ref().map(|_| SyncDiagnostics::default());
+    let (bytes, mut report) = prepare_file(input, output, config, fresh.as_mut(), |doc| {
+        audio::read_wav_with_preflight(wav, |rate, samples| {
+            align::preflight_pcm(&doc.cues, config, rate, samples)
+        })
     })?;
     report.wav_path = Some(wav.to_string_lossy().into_owned());
     publish_result(output, &bytes, &report, json_report)?;
+    if let Some((target, trace)) = diagnostics.zip(fresh) {
+        *target = trace;
+    }
     Ok(report)
 }
 
@@ -368,7 +391,7 @@ fn prepare_file(
     output: &Path,
     config: &SyncConfig,
     diagnostics: Option<&mut SyncDiagnostics>,
-    load_audio: impl FnOnce() -> Result<(u32, Vec<i16>), SyncError>,
+    load_audio: impl FnOnce(&SubtitleDocument) -> Result<(u32, Vec<i16>), SyncError>,
 ) -> Result<(Vec<u8>, SyncReport), SyncError> {
     check_cancelled()?;
     config.validate()?;
@@ -397,15 +420,37 @@ fn prepare_file(
             "output extension does not match the input subtitle format".into(),
         ));
     }
-    let (rate, pcm) = load_audio()?;
-    let vad = extract_speech_activity_cancellable(&pcm, rate, FRAME_MS)?;
-    let waveform = align::Waveform::new(&pcm, rate)?;
+    let (rate, pcm) = load_audio(&doc)?;
+    let mut report = sync_subtitles_with_pcm(&mut doc, &pcm, rate, config, diagnostics)?;
     drop(pcm);
-    let mut report = sync_detected(&mut doc, &vad, config, diagnostics, Some(&waveform))?;
     let bytes = doc.serialize()?.into_bytes();
     report.subtitle_in = Some(input.to_string_lossy().into_owned());
     report.subtitle_out = Some(output.to_string_lossy().into_owned());
     Ok((bytes, report))
+}
+
+/// Align decoded PCM using the same VAD and waveform pipeline as file synchronization.
+/// On failure, any previously supplied diagnostics remain intact.
+pub fn sync_subtitles_with_pcm(
+    doc: &mut SubtitleDocument,
+    pcm: &[i16],
+    rate: u32,
+    config: &SyncConfig,
+    diagnostics: Option<&mut SyncDiagnostics>,
+) -> Result<SyncReport, SyncError> {
+    check_cancelled()?;
+    config.validate()?;
+    align::preflight_pcm(&doc.cues, config, rate, pcm.len() as u64)?;
+    let vad = extract_speech_activity_cancellable(pcm, rate, FRAME_MS)?;
+    let mut fresh = diagnostics.as_ref().map(|_| SyncDiagnostics::default());
+    let waveform = (config.snap_ms != 0 || config.end_adjust_ms != 0 || fresh.is_some())
+        .then(|| align::Waveform::new(pcm, rate))
+        .transpose()?;
+    let report = sync_detected(doc, &vad, config, fresh.as_mut(), waveform.as_ref())?;
+    if let Some((target, trace)) = diagnostics.zip(fresh) {
+        *target = trace;
+    }
+    Ok(report)
 }
 
 #[doc(hidden)]
@@ -455,4 +500,39 @@ mod cancel_tests {
         super::reset_cancel();
         assert!(super::check_cancelled().is_ok());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn p111_skip_inactive_waveform_counts_construction() -> Result<(), SyncError> {
+    let text = "1\n00:00:01,000 --> 00:00:02,000\nAuthored\n";
+    let pcm = [0; 16000];
+    for (snap_ms, end_adjust_ms, read_trace, expected) in [
+        (0, 0, false, 0),
+        (0, 0, true, 1),
+        (350, 0, false, 1),
+        (0, 600, false, 1),
+        (350, 600, false, 1),
+    ] {
+        let mut doc = SubtitleDocument::parse(text, None)?;
+        let mut trace = SyncDiagnostics::default();
+        let config = SyncConfig {
+            snap_ms,
+            end_adjust_ms,
+            ..SyncConfig::default()
+        };
+        let before = align::BUILD_COUNT.get();
+        assert!(matches!(
+            sync_subtitles_with_pcm(
+                &mut doc,
+                &pcm,
+                16_000,
+                &config,
+                read_trace.then_some(&mut trace),
+            ),
+            Err(SyncError::NoSpeech)
+        ));
+        assert_eq!(align::BUILD_COUNT.get() - before, expected);
+    }
+    Ok(())
 }

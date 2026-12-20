@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(crate) const TEXT_LIMIT: u64 = 16 * 1024 * 1024;
@@ -41,8 +41,10 @@ pub(crate) fn execute_with_processing(command: Command, processing: ProcessingMo
         Command::Convert {
             options,
             translator_mode,
-        } => return write_ready(convert(options, translator_mode)?),
-        Command::TranslatorAss(options) => return write_ready(convert(options, true)?),
+        } => return write_ready(convert(options, translator_mode, files::MAX_JSON_BYTES)?),
+        Command::TranslatorAss(options) => {
+            return write_ready(convert(options, true, files::MAX_JSON_BYTES)?);
+        }
         Command::Sync(args) => {
             report_sync_mode(processing);
             return sync_bridge::run_sync(args).map(|()| 0);
@@ -140,7 +142,7 @@ fn prepare(args: PrepareArgs) -> Result<Value, String> {
     )
 }
 
-fn load_subtitle(path: &Path) -> Result<SubtitleDocument> {
+fn load_subtitle(path: &Path, limit: u64) -> Result<(SubtitleDocument, u64)> {
     let kind = path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -155,12 +157,28 @@ fn load_subtitle(path: &Path) -> Result<SubtitleDocument> {
         metadata.is_file() && !files::linked(&metadata),
         "Conversion requires a regular .srt or .ass input file"
     );
-    let raw = files::read_limited(path, TEXT_LIMIT).map_err(core_error)?;
+    let raw = files::read_limited(path, limit).map_err(core_error)?;
+    let bytes = raw.len() as u64;
     let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
-    document::parse(std::str::from_utf8(raw)?, &kind).map_err(core_error)
+    Ok((
+        document::parse(std::str::from_utf8(raw)?, &kind).map_err(core_error)?,
+        bytes,
+    ))
 }
 
-fn convert(args: ConvertArgs, translator_mode: bool) -> Result<Value> {
+fn load_donors(paths: &[PathBuf], mut remaining: u64) -> Result<Vec<(String, SubtitleDocument)>> {
+    paths.iter().map(|path| {
+        let stem = path.file_stem().and_then(|stem| stem.to_str())
+            .ok_or_else(|| anyhow!("Donor filename is not valid UTF-8"))?;
+        let (donor, bytes) = load_subtitle(path, remaining.min(TEXT_LIMIT)).map_err(|error| {
+            anyhow!("Cannot load donor {stem} with {remaining} bytes left in the cumulative donor budget. {error}")
+        })?;
+        remaining -= bytes;
+        Ok((stem.to_owned(), donor))
+    }).collect()
+}
+
+fn convert(args: ConvertArgs, translator_mode: bool, donor_budget: u64) -> Result<Value> {
     ensure!(
         args.out
             .extension()
@@ -180,7 +198,7 @@ fn convert(args: ConvertArgs, translator_mode: bool) -> Result<Value> {
         args.outline.is_finite() && args.shadow.is_finite(),
         "Outline and shadow must be finite numbers"
     );
-    let primary = load_subtitle(&args.input)?;
+    let (primary, _) = load_subtitle(&args.input, TEXT_LIMIT)?;
     let bold = args.bold || (!args.no_bold && document::source_default_style_is_bold(&primary));
     let style = subtitle_formats::build_ass_style_with_margins(
         "Default".into(),
@@ -206,17 +224,7 @@ fn convert(args: ConvertArgs, translator_mode: bool) -> Result<Value> {
         ..Options::default()
     };
     let (doc, stats) = if translator_mode {
-        let donors = args
-            .donor
-            .iter()
-            .map(|path| {
-                let stem = path
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .ok_or_else(|| anyhow!("Donor filename is not valid UTF-8"))?;
-                Ok((stem.to_owned(), load_subtitle(path)?))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let donors = load_donors(&args.donor, donor_budget)?;
         subtitle_formats::translator_ass(&primary, &donors, args.source_comments, &options)
             .map_err(core_error)?
     } else {
@@ -265,5 +273,67 @@ fn supervise(timeout: f64, command: &[String]) -> Result<i32> {
         }
         Err(RunError::Cancelled) => Ok(130),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn p114_donor_budget() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("input.srt");
+        let first = dir.path().join("first.srt");
+        let second = dir.path().join("second.srt");
+        let output = dir.path().join("worksheet.ass");
+        let cue = |text: &str| format!("\u{feff}1\n00:00:01,000 --> 00:00:02,000\n{text}\n");
+        fs::write(&input, cue("Primary dialogue"))?;
+        let one = cue("One donor");
+        let two = cue("Other donor");
+        fs::write(&first, &one)?;
+        fs::write(&second, &two)?;
+        let args = || -> Result<ConvertArgs> {
+            let cli = crate::cli::Cli::try_parse_from([
+                "test",
+                "translator-ass",
+                input.to_str().expect("fixture path"),
+                "--out",
+                output.to_str().expect("fixture path"),
+                "--donor",
+                first.to_str().expect("fixture path"),
+                "--donor",
+                second.to_str().expect("fixture path"),
+                "--donor",
+                first.to_str().expect("fixture path"),
+                "--source-comments",
+            ])?;
+            let Command::TranslatorAss(options) = cli.command else {
+                unreachable!()
+            };
+            Ok(options)
+        };
+        let exact = (one.len() * 2 + two.len()) as u64;
+        convert(args()?, true, exact)?;
+        let worksheet = fs::read_to_string(&output)?;
+        assert!(
+            worksheet.contains("Primary dialogue")
+                && worksheet.contains("One donor")
+                && worksheet.contains("Other donor")
+        );
+        assert!(worksheet.find("One donor") < worksheet.find("Other donor"));
+        fs::remove_file(&output)?;
+        assert!(
+            convert(args()?, true, exact - 1)
+                .expect_err("repeated donor counts toward budget")
+                .to_string()
+                .contains("cumulative donor budget")
+        );
+        assert!(!output.exists());
+        fs::remove_file(&second)?;
+        assert!(convert(args()?, true, exact).is_err());
+        assert!(!output.exists());
+        Ok(())
     }
 }

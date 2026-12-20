@@ -9,6 +9,28 @@ pub(super) struct Global {
     pub(super) candidates: Vec<i64>,
 }
 
+pub(super) fn timeline_size(
+    cues: &[SubtitleCue],
+    audio_frames: usize,
+    frame_ms: u32,
+    config: &SyncConfig,
+) -> Result<(usize, usize), SyncError> {
+    let frame = i64::from(frame_ms);
+    let bound = config.max_offset_ms / frame;
+    let margin = config.max_split_offset_ms / frame;
+    let lag = (bound + margin) as usize;
+    let subtitle_end = cues.iter().map(|cue| cue.end_ms).max().unwrap_or(0);
+    let needed = (scale(subtitle_end, FPS_RATIOS[2]).div_ceil(frame as u64))
+        .min(audio_frames as u64 + lag as u64) as usize;
+    let n = needed
+        .max(audio_frames)
+        .checked_add(lag)
+        .and_then(usize::checked_next_power_of_two)
+        .filter(|&len| len <= MAX_TIMELINE_FRAMES)
+        .ok_or_else(|| SyncError::Audio("timeline exceeds the FFT frame limit".into()))?;
+    Ok((needed, n))
+}
+
 pub(super) fn global_match(
     cues: &[SubtitleCue],
     weights: &[f32],
@@ -17,19 +39,10 @@ pub(super) fn global_match(
     mut diagnostics: Option<&mut SyncDiagnostics>,
 ) -> Result<Global, SyncError> {
     check_cancelled()?;
+    let (needed, n) = timeline_size(cues, weights.len(), frame_ms, config)?;
     let frame = i64::from(frame_ms);
     let bound = config.max_offset_ms / frame;
     let margin = config.max_split_offset_ms / frame;
-    let lag = (bound + margin) as usize;
-    let subtitle_end = cues.iter().map(|cue| cue.end_ms).max().unwrap_or(0);
-    let needed = (scale(subtitle_end, FPS_RATIOS[2]).div_ceil(frame as u64))
-        .min(weights.len() as u64 + lag as u64) as usize;
-    let n = needed
-        .max(weights.len())
-        .checked_add(lag)
-        .and_then(usize::checked_next_power_of_two)
-        .filter(|&len| len <= MAX_TIMELINE_FRAMES)
-        .ok_or_else(|| SyncError::Audio("timeline exceeds the FFT frame limit".into()))?;
     let mut planner = FftPlanner::<f32>::new();
     let forward = planner.plan_fft_forward(n);
     let inverse = planner.plan_fft_inverse(n);
@@ -161,4 +174,24 @@ fn stats(signal: &[f32], n: usize) -> (f64, f64) {
         .map(|&value| f64::from(value))
         .fold((0.0, 0.0), |(s, sq), value| (s + value, sq + value * value));
     (sum, (squares - sum * sum / n as f64).max(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn p090_preflight_timeline() {
+        let config = SyncConfig {
+            max_offset_ms: 100,
+            max_split_offset_ms: 30,
+            ..SyncConfig::default()
+        };
+        for rate in [8000, 16_000, 44_100] {
+            let last = (MAX_TIMELINE_FRAMES as u64 - 13) * u64::from(rate / 100);
+            assert!(super::super::preflight_pcm(&[], &config, rate, last).is_ok());
+            assert!(super::super::preflight_pcm(&[], &config, rate, last - 1).is_ok());
+            assert!(super::super::preflight_pcm(&[], &config, rate, last + 1).is_err());
+        }
+    }
 }

@@ -58,11 +58,13 @@ Recovery exclusively moves a verified new live tree into its recorded quarantine
 before restoring old bytes. Interrupted/failing quarantine cleanup does not block
 old restoration; changed foreign live state is never accepted as a partial owned tree. All previous tree bytes/directories must
 fit the bounded complete inventory (10,000 entries, 16 MiB/file, 256 MiB total),
-or installation refuses before moving old targets. Journal size is at most16 MiB.
+or installation refuses before moving old targets. Journal size is at most 16 MiB.
 
 ```text
 revayat-subtitle install --recover "RECOVERY/transaction-ID/journal.json" --recovery-dir "RECOVERY"
 ```
+
+If registry reconciliation is pending after publication, keep the installed files and retry with the matching installer. Recovery leaves unknown or changed staging and disposal files in place with an active journal. Inspect them before retrying.
 
 Explicit recovery restores the complete old trees or original absence only for
 an uncommitted owned transaction. A committed journal does not authorize uninstall.
@@ -74,8 +76,10 @@ certification. Cleanup warnings preserve the actual success/failure/cancellation
 
 ## CLI execution logs
 
-Every run writes a new UTF-8 file inside the skill's `logs/`, named
-`revayat-subtitle_YYYY-MM-DD_HH-mm-ss_UTC.log`; installers use `install_...`.
+After argument parsing, standard commands write UTF-8 logs to the project’s
+`logs/` when the executable is in `bin/`. Otherwise look beside the executable.
+Look for `Command=install` in `revayat-subtitle_YYYY-MM-DD_HH-mm-ss_UTC.log`.
+Help, version and the legacy `subsync` command do not start that log.
 Collisions receive a suffix. Entries use UTC `[timestamp] [LEVEL] [COMPONENT] Message`.
 `REVAYAT_LOG_DIR` overrides the directory; read-only installations fall back to stderr.
 
@@ -90,3 +94,7 @@ before sharing logs and remove old files when no longer needed.
 Missing shell, web search, image viewing, video or fonts must be reported accurately.
 Neutral-background rendering does not prove audiovisual synchronization. File and
 image hashes do not certify translation quality or that a reviewer actually read them.
+
+## Batch input limits
+
+Keep lint JSON reports within 64 MiB. For donor comparisons, each input is limited to 16 MiB and the combined inputs to 64 MiB. Split larger batches before retrying.

@@ -24,7 +24,7 @@ contracts; their marker objects are distinct from ordinary persisted JSON.
 - `effective_times` accepts only `ass` and `srt`, validates the supported interval,
   and refuses an ASS interval collapsed by centisecond quantization.
 
-Generation recipe `20` and normalization recipe `17` (see [`RECIPE_VERSION`](src/workflow/workspace.rs)) identify the current
+Generation recipe `22` and normalization recipe `19` (see [`RECIPE_VERSION`](src/workflow/workspace.rs)) identify the current
 generation behavior. Rebuilding keeps prior sources, decisions, editions, and
 image records intact; visual approval does not transfer to a new edition.
 

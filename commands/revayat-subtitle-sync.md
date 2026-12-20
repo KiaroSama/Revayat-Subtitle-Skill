@@ -8,8 +8,10 @@ with `$ARGUMENTS`. Accept exactly one video or WAV input, a source subtitle and 
 new output path. Ask for missing paths. Pass each path as one argument.
 
 ```text
-revayat-subtitle sync --video "episode.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json"
+revayat-subtitle sync --video "episode.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --diagnostics "waveform.json"
 ```
+
+Choose fresh paths. Inspect each zero-based cue decision in the [waveform guide](../skills/revayat-subtitle/references/audio-sync.md#per-cue-waveform). Diagnostics save evidence. Alignment also runs without them. State which cues you actually heard.
 
 Use `--wav` in place of `--video` for mono 16-bit PCM WAV input. The compatibility
 `revayat-subtitle subsync` command accepts the same paths. Report offset, FPS ratio, splits and

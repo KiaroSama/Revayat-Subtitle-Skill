@@ -168,7 +168,15 @@ pub fn check_delivery(
     let build = workspace_path(&build)?;
     let ids = episode_ids
         .as_ref()
-        .map(|v| iterable(v).map(|ids| ids.iter().map(string).collect::<HashSet<_>>()))
+        .map(|v| {
+            iterable(v)?
+                .iter()
+                .map(|id| {
+                    id.as_str()
+                        .ok_or_else(|| value_error("Delivery episode IDs must be strings"))
+                })
+                .collect::<Result<HashSet<_>, _>>()
+        })
         .transpose()?;
     let delivery::Delivery {
         manifest,

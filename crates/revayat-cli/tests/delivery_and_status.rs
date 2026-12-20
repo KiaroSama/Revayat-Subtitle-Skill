@@ -437,3 +437,38 @@ fn separate_identical_frames_pass_but_hardlinked_frames_fail() -> Result<()> {
     assert!(String::from_utf8(refused.stderr)?.contains("aliased"));
     Ok(())
 }
+
+#[test]
+fn p097_status_snapshot() -> Result<()> {
+    let w = Work::prepare()?;
+    let build = w.evidence(true)?;
+    let alternate = report(
+        w.run(&["build", "--work", "work", "--output-format", "srt"])?,
+        0,
+    )?;
+    let baseline = report(w.status()?, 0)?;
+    assert_eq!(baseline, report(w.status()?, 0)?);
+    let editions = baseline["editions"].as_array().expect("edition list");
+    assert_eq!(editions.len(), 2);
+    assert!(
+        editions
+            .iter()
+            .any(|row| row["identity"] == build["identity"] && row["state"] == "complete")
+    );
+    assert!(
+        editions
+            .iter()
+            .any(|row| row["identity"] == alternate["identity"] && row["state"] == "pending")
+    );
+    let evidence = read(&build_path(&build).join("renders/S01E01.json"))?;
+    let png = build_path(&build).join(evidence["frames"][0]["file"].as_str().expect("image"));
+    let previous = fs::read(&png)?;
+    fs::write(&png, b"changed")?;
+    assert_status(&w.status()?, 2);
+    fs::write(&png, previous)?;
+    assert_eq!(baseline, report(w.status()?, 0)?);
+    let original = w.work().join("sources/s0001.srt");
+    fs::write(original, SOURCE.replace("First", "Changed"))?;
+    assert_status(&w.status()?, 2);
+    Ok(())
+}

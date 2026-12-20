@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use revayat_core::runtime::diagnostic::redact;
 use std::{
     env,
     ffi::OsString,
@@ -10,9 +11,8 @@ use std::{
     time::Duration,
 };
 use subsync_rs::{
-    SyncConfig, SyncDiagnostics, SyncError, audio::DEFAULT_FFMPEG_TIMEOUT,
+    SyncConfig, SyncDiagnostics, SyncError, audio::DEFAULT_FFMPEG_TIMEOUT, same_planned_path,
     sync_file_to_video_with_diagnostics, sync_file_to_wav_with_diagnostics, validate_audio_stream,
-    write_new_file,
 };
 
 const USAGE: &str = "Usage: revayat-subtitle subsync (--video PATH | --wav PATH) --in PATH --out PATH\n       [--ffmpeg PATH] [--ffmpeg-timeout 300] [--max-offset-sec 60]\n       [--max-split-offset-ms 15000] [--split-penalty 7.0] [--snap-ms 350] [--lead-in-ms 50] [--end-adjust-ms 600]\n       [--no-fps-search] [--json-report PATH] [--audio-stream SELECTOR] [--diagnostics PATH]";
@@ -56,6 +56,7 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
     }
     let mut args = args.drain(..);
     let mut diagnostics_path = None;
+    let mut stream_explicit = false;
     let mut config = SyncConfig::default();
     let (mut video, mut wav, mut input, mut output, mut json_report) =
         (None, None, None, None, None);
@@ -106,7 +107,8 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
         match flag {
             "--diagnostics" => diagnostics_path = Some(PathBuf::from(value()?)),
             "--audio-stream" => {
-                config.audio_stream = validate_audio_stream(&value()?.to_string_lossy())?
+                config.audio_stream = validate_audio_stream(&value()?.to_string_lossy())?;
+                stream_explicit = true;
             }
             "--video" => video = Some(PathBuf::from(value()?)),
             "--wav" => wav = Some(PathBuf::from(value()?)),
@@ -142,58 +144,77 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
             _ => return Err(invalid(format!("unknown option: {flag}\n{USAGE}"))),
         }
     }
+    if stream_explicit && wav.is_some() {
+        return Err(invalid("--audio-stream requires video input"));
+    }
     let input = input.ok_or_else(|| invalid("--in is required"))?;
     let output = output.ok_or_else(|| invalid("--out is required"))?;
-    let mut outputs = vec![check_new_output(&output, "--out")?];
-    for (flag, path) in [
-        ("--json-report", json_report.as_deref()),
-        ("--diagnostics", diagnostics_path.as_deref()),
+    let output_target = check_new_output(&output, "--out")?;
+    let report_target = json_report
+        .as_deref()
+        .map(|path| check_new_output(path, "--json-report"))
+        .transpose()?;
+    let diagnostics_target = diagnostics_path
+        .as_deref()
+        .map(|path| check_new_output(path, "--diagnostics"))
+        .transpose()?;
+    for (first, second) in [
+        (Some(output_target.as_path()), report_target.as_deref()),
+        (Some(output_target.as_path()), diagnostics_target.as_deref()),
+        (report_target.as_deref(), diagnostics_target.as_deref()),
     ] {
-        let Some(path) = path else {
-            continue;
-        };
-        let target = check_new_output(path, flag)?;
-        if outputs
-            .iter()
-            .any(|existing| same_output(existing, &target))
+        if first
+            .zip(second)
+            .is_some_and(|(a, b)| same_planned_path(a, b))
         {
             return Err(invalid(
                 "--out, --json-report and --diagnostics must name different files",
             ));
         }
-        outputs.push(target);
     }
+    let scratch =
+        tempfile::tempdir().map_err(|e| SyncError::io("Create sync scratch directory", e))?;
+    let staged = scratch
+        .path()
+        .join(output_target.file_name().expect("checked filename"));
     let mut diagnostics = SyncDiagnostics::default();
-    let report = match (video, wav) {
+    let trace = diagnostics_target.as_ref().map(|_| &mut diagnostics);
+    let mut report = match (video, wav) {
         (Some(video), None) => sync_file_to_video_with_diagnostics(
             &video,
             &input,
-            &output,
+            &staged,
             &ffmpeg,
             &config,
-            json_report.as_deref(),
+            None,
             ffmpeg_timeout,
-            diagnostics_path.as_ref().map(|_| &mut diagnostics),
+            trace,
         )?,
-        (None, Some(wav)) => sync_file_to_wav_with_diagnostics(
-            &wav,
-            &input,
-            &output,
-            &config,
-            json_report.as_deref(),
-            diagnostics_path.as_ref().map(|_| &mut diagnostics),
-        )?,
+        (None, Some(wav)) => {
+            sync_file_to_wav_with_diagnostics(&wav, &input, &staged, &config, None, trace)?
+        }
         _ => return Err(invalid("choose exactly one of --video or --wav")),
     };
-    if let Some(path) = diagnostics_path {
-        serde_json::to_vec_pretty(&diagnostics)
-            .map_err(SyncError::Json)
-            .and_then(|bytes| write_new_file(&path, &bytes))
-            .map_err(|source| SyncError::ReportPublication {
-                subtitle_path: output,
-                source: Box::new(source),
-            })?;
-    }
+    report.subtitle_out = Some(output.to_string_lossy().into_owned());
+    let bytes = fs::read(staged).map_err(|e| SyncError::io("Read complete subtitle", e))?;
+    let trace = diagnostics_target
+        .as_ref()
+        .map(|_| serde_json::to_value(&diagnostics))
+        .transpose()
+        .map_err(SyncError::Json)?;
+    revayat_cli::sync_bridge::publish_sync_outputs(
+        &output_target,
+        &bytes,
+        report_target.as_deref().map(|path| (path, &report)),
+        diagnostics_target.as_deref().zip(trace.as_ref()),
+        || Ok(()),
+        subsync_rs::check_cancelled,
+    )
+    .map_err(|error| {
+        error
+            .downcast::<SyncError>()
+            .unwrap_or_else(|error| SyncError::io("Publish sync output", io::Error::other(error)))
+    })?;
     let mut json = serde_json::to_vec_pretty(&report).map_err(SyncError::Json)?;
     json.push(b'\n');
     io::stdout()
@@ -202,7 +223,7 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
         .map_err(|e| SyncError::io("Write JSON report", e))
 }
 
-fn check_new_output(path: &Path, flag: &str) -> Result<(PathBuf, OsString), SyncError> {
+fn check_new_output(path: &Path, flag: &str) -> Result<PathBuf, SyncError> {
     match fs::symlink_metadata(path) {
         Ok(_) => {
             return Err(invalid(format!(
@@ -227,38 +248,17 @@ fn check_new_output(path: &Path, flag: &str) -> Result<(PathBuf, OsString), Sync
             "{flag} parent must be an existing directory"
         )));
     }
-    Ok((parent, name))
-}
-
-fn same_output(left: &(PathBuf, OsString), right: &(PathBuf, OsString)) -> bool {
-    if left.0 != right.0 {
-        return false;
-    }
-    if cfg!(windows) {
-        left.1.to_string_lossy().to_lowercase() == right.1.to_string_lossy().to_lowercase()
-    } else {
-        left.1 == right.1
-    }
+    Ok(parent.join(name))
 }
 
 fn safe_error(message: &str) -> String {
-    let mut safe = String::new();
-    for (index, word) in message.split_whitespace().enumerate() {
-        if index != 0 {
-            safe.push(' ');
-        }
-        if let Some((scheme, rest)) = word.split_once("://") {
-            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-            if let Some((credentials, _)) = authority.rsplit_once('@') {
-                safe.push_str(scheme);
-                safe.push_str("://[redacted]@");
-                safe.push_str(&rest[credentials.len() + 1..]);
-                continue;
-            }
-        }
-        safe.push_str(word);
-    }
-    safe.chars().take(1024).collect()
+    redact(message)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(1024)
+        .collect()
 }
 
 pub(super) fn execute() -> ExitCode {
@@ -299,5 +299,27 @@ mod tests {
         assert!(!write_version("-v".as_ref(), &mut output)?);
         assert!(output.is_empty());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn p052_legacy_error_privacy_redacts_before_flattening_and_truncation() {
+    let message = format!(
+        "Authored failure https://fixture-user:fixture-pass@example.invalid password=fixture-field\nAuthorization: Bearer fixture-auth\n{}",
+        "é".repeat(1024)
+    );
+    let safe = safe_error(&message);
+    assert!(safe.starts_with("Authored failure https://[REDACTED]@example.invalid"));
+    assert!(safe.contains("Authorization: [REDACTED]"));
+    assert_eq!(safe.chars().count(), 1024);
+    assert_eq!(safe.lines().count(), 1);
+    for hidden in [
+        "fixture-user",
+        "fixture-pass",
+        "fixture-field",
+        "fixture-auth",
+    ] {
+        assert!(!safe.contains(hidden));
     }
 }

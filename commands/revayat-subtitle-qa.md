@@ -11,7 +11,7 @@ revayat-subtitle qa --build "BUILD"
 
 Report source or output changes first, then missing cue/image reviews, incorrect
 episode coverage, and other errors with the affected path or cue. Use the repair
-table in `references/troubleshooting.md`. On success, report episodes, reviewed
+table in [troubleshooting](../skills/revayat-subtitle/references/troubleshooting.md). On success, report episodes, reviewed
 cues, reviewed frames, embedded-font policy and the background used for rendering.
 
 Distinguish checked file integrity from editorial accuracy. The command cannot

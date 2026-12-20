@@ -149,3 +149,41 @@ fn writes_distinct_diagnostics_when_preflight_passes() {
     let parsed: serde_json::Value = serde_json::from_slice(&fs::read(&diag).unwrap()).unwrap();
     assert_eq!(parsed["cue_decisions"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn p115_one_sync_path_policy() {
+    let fixture = Fixture::new();
+    fixture.write_subtitle("\n");
+    let directory = fixture.directory.path();
+    std::fs::create_dir(directory.join("nested")).unwrap();
+    for (alias, rejected) in [
+        ("./chosen.srt", true),
+        ("nested/../chosen.srt", true),
+        ("CHOSEN.SRT", cfg!(windows)),
+        ("absent.json", false),
+    ] {
+        for mode in ["subsync", "sync"] {
+            let result = run({
+                let mut command = Command::new(env!("CARGO_BIN_EXE_revayat-subtitle"));
+                command
+                    .current_dir(directory)
+                    .env("REVAYAT_LOG_DIR", directory.join("logs"))
+                    .args([mode, "--wav"])
+                    .arg(&fixture.wav)
+                    .arg("--in")
+                    .arg(&fixture.subtitle)
+                    .args(["--out", "chosen.srt", "--diagnostics", alias]);
+                command
+            });
+            assert_eq!(
+                result.status.success(),
+                !rejected,
+                "{mode} {alias}: {result:?}"
+            );
+            if !rejected {
+                std::fs::remove_file(directory.join("chosen.srt")).unwrap();
+                std::fs::remove_file(directory.join(alias)).unwrap();
+            }
+        }
+    }
+}

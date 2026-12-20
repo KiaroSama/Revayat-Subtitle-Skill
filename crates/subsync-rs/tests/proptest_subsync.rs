@@ -72,3 +72,30 @@ Dialogue stays private
         prop_assert!(!serde_json::to_string(&diagnostics).unwrap().contains("Dialogue stays private"));
     }
 }
+
+#[test]
+fn p093_rasterize_overlap() {
+    use subsync_rs::{SubtitleCue, align::build_subtitle_activity};
+    let cues: Vec<_> = [(2, 5), (6, 9), (14, 97), (30, 46), (40, 300), (300, 311)]
+        .into_iter()
+        .map(|(start_ms, end_ms)| SubtitleCue { start_ms, end_ms })
+        .collect();
+    for (frames, width) in [(32, 10_u32), (4, 10), (0, 10), (4, 0), (32, 7)] {
+        let old: Vec<_> = (0..frames)
+            .map(|index| {
+                let start = index as u64 * u64::from(width);
+                let end = start + u64::from(width);
+                if width == 0 {
+                    return 0.0;
+                }
+                cues.iter()
+                    .map(|cue| {
+                        cue.end_ms.min(end).saturating_sub(cue.start_ms.max(start)) as f32
+                            / width as f32
+                    })
+                    .fold(0.0_f32, f32::max)
+            })
+            .collect();
+        assert_eq!(build_subtitle_activity(&cues, frames, width), old);
+    }
+}

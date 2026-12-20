@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, ensure};
 use revayat_cli::install::{distribution, transaction};
 use serde_json::Value;
 use std::{
@@ -331,6 +331,213 @@ fn plugin_install_includes_all_manifests_commands_and_nested_skills() -> Result<
         assert_eq!(fs::read(target.join(path))?, fs::read(root().join(path))?);
     }
     assert!(!target.join(".opencode/plugins").exists());
+    Ok(())
+}
+
+#[test]
+fn p065_older_plugin_payload() -> Result<()> {
+    let (_temp, source) = install_bundle(true)?;
+    let stage = tempfile::tempdir()?;
+    let destination = stage.path().join("dest");
+    let recovery = stage.path().join("recovery");
+    fs::create_dir_all(source.join("integrations/opencode"))?;
+    fs::write(
+        source.join("integrations/opencode/index.ts"),
+        b"export default {};\n",
+    )?;
+    fs::write(source.join("package.json"), br#"{"name":"revayat-subtitle","exports":"./integrations/opencode/index.ts","pi":{"skills":["./skills"]}}"#)?;
+    fs::write(
+        source.join(".opencode/opencode.json"),
+        br#"{"plugins":["../"]}"#,
+    )?;
+    let plan = |plugin| {
+        transaction::plan_install(
+            &source,
+            std::slice::from_ref(&destination),
+            plugin,
+            false,
+            Some(&recovery),
+            false,
+        )
+    };
+    let error = plan(true).expect_err("preflight must reject the retired entry point");
+    assert!(error.to_string().contains("matching installer"));
+    assert!(error.to_string().contains("omit --plugin"));
+    assert!(!destination.exists() && !recovery.exists());
+    transaction::execute_plan(plan(false)?, stage.path())?;
+    assert_eq!(
+        fs::read(destination.join("SKILL.md"))?,
+        fs::read(source.join(SKILL).join("SKILL.md"))?
+    );
+    Ok(())
+}
+
+fn discovery(path: &str, data: &Value, bundle: &Path) -> Result<()> {
+    let required = ["revayat-subtitle", "revayat-subtitle-sync"];
+    ensure!(
+        !data.to_string().contains("integrations/opencode"),
+        "Retired registration in {path}"
+    );
+    match path {
+        "package.json" => ensure!(
+            data["pi"]["skills"] == serde_json::json!(["./skills"]),
+            "Missing Pi discovery"
+        ),
+        ".opencode/opencode.json" => ensure!(
+            data["skills"] == serde_json::json!(["./skills"]) && data.get("plugins").is_none(),
+            "Missing native OpenCode discovery"
+        ),
+        ".codex-plugin/plugin.json" => {
+            ensure!(data["skills"] == "./skills/", "Missing Codex skill root")
+        }
+        ".muse-plugin/plugin.json" => {
+            let routes = data["capabilities"]["skills"]
+                .as_array()
+                .ok_or_else(|| anyhow!("Missing Muse skills"))?;
+            for name in required {
+                let expected = format!("skills/{name}/SKILL.md");
+                ensure!(
+                    routes
+                        .iter()
+                        .any(|route| route["id"] == name && route["path"] == expected),
+                    "Missing Muse route {name}"
+                );
+            }
+        }
+        "plugin.json" | "gemini-extension.json" => (),
+        _ => {
+            let paths = registered(&data["skills"]);
+            for name in required {
+                let expected = format!("./skills/{name}");
+                ensure!(
+                    paths.contains(&expected.as_str()),
+                    "Missing skill {name} in {path}"
+                );
+            }
+            for relative in paths {
+                let relative = relative
+                    .strip_prefix("./")
+                    .ok_or_else(|| anyhow!("Nonlocal skill in {path}"))?;
+                ensure!(
+                    revayat_cli::install::files::manifest_name(relative)
+                        && bundle.join(relative).join("SKILL.md").is_file(),
+                    "Missing skill {relative} in {path}"
+                );
+            }
+        }
+    }
+    for name in required {
+        ensure!(
+            bundle.join(format!("skills/{name}/SKILL.md")).is_file(),
+            "Missing bundled skill {name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn p087_native_discovery_contract() -> Result<()> {
+    let (_temp, installed) = install_bundle(true)?;
+    for bundle in [root(), installed.clone()] {
+        for relative in PLUGINS.iter().copied().chain([".opencode/opencode.json"]) {
+            let data = serde_json::from_slice(&fs::read(bundle.join(relative))?)?;
+            discovery(relative, &data, &bundle)?;
+        }
+        assert!(
+            fs::read_to_string(bundle.join(".hermes-plugin/plugin.yaml"))?
+                .lines()
+                .any(|line| line == format!("version: \"{VERSION}\""))
+        );
+    }
+    let mut pi = manifest("package.json")?;
+    pi["pi"] = Value::Null;
+    assert!(discovery("package.json", &pi, &installed).is_err());
+    let mut open = manifest(".opencode/opencode.json")?;
+    open["skills"] = serde_json::json!(["./integrations/opencode/index.ts"]);
+    assert!(discovery(".opencode/opencode.json", &open, &installed).is_err());
+    let mut claude = manifest(".claude-plugin/plugin.json")?;
+    claude["skills"]
+        .as_array_mut()
+        .expect("skills")
+        .push(serde_json::json!("./skills/missing"));
+    assert!(discovery(".claude-plugin/plugin.json", &claude, &installed).is_err());
+    Ok(())
+}
+
+fn inventory_matches(actual: &[&str], expected: &[&str]) -> bool {
+    let distinct = actual.iter().copied().collect::<BTreeSet<_>>();
+    actual.len() == distinct.len() && distinct == expected.iter().copied().collect()
+}
+
+#[test]
+fn p118_manifest_enumeration() -> Result<()> {
+    let ci = text(".github/workflows/ci.yml")?;
+    let release = text(".github/workflows/release.yml")?;
+    let inventory = |workflow: &str, expected: &[&str]| {
+        workflow.lines().any(|line| {
+            line.trim()
+                .strip_prefix("for manifest in ")
+                .and_then(|list| list.strip_suffix("; do"))
+                .is_some_and(|list| {
+                    inventory_matches(&list.split_whitespace().collect::<Vec<_>>(), expected)
+                })
+        })
+    };
+    assert!(inventory(&ci, PLUGINS) && inventory(&release, PLUGINS));
+    assert!(inventory(&ci, CATALOGS));
+    assert!(release.contains("marketplaces=$(git ls-files -- ':(glob)**/marketplace.json')"));
+    assert!(release.contains("done <<< \"$marketplaces\""));
+    let tracked = std::process::Command::new("git")
+        .current_dir(root())
+        .args([
+            "ls-files",
+            "--",
+            ":(glob)**/marketplace.json",
+            ":(glob)**/plugin.json",
+            "package.json",
+            "gemini-extension.json",
+        ])
+        .output()?;
+    assert!(tracked.status.success());
+    let tracked = String::from_utf8(tracked.stdout)?;
+    let expected = PLUGINS.iter().chain(CATALOGS).copied().collect::<Vec<_>>();
+    assert!(inventory_matches(
+        &tracked.lines().collect::<Vec<_>>(),
+        &expected
+    ));
+    let tree = distribution::payloads(&root(), true, false)?;
+    let metadata = tree[distribution::NAME]
+        .iter()
+        .filter_map(|(_, path)| {
+            let path = path.to_string_lossy().replace('\\', "/");
+            (!path.starts_with("skills/")
+                && !path.starts_with("commands/")
+                && (path.ends_with(".json") || path.ends_with(".yaml")))
+            .then_some(path)
+        })
+        .collect::<Vec<_>>();
+    let packaged = expected
+        .iter()
+        .copied()
+        .chain([
+            "mcp.json",
+            ".opencode/opencode.json",
+            ".hermes-plugin/plugin.yaml",
+        ])
+        .collect::<Vec<_>>();
+    assert!(inventory_matches(
+        &metadata.iter().map(String::as_str).collect::<Vec<_>>(),
+        &packaged
+    ));
+    assert!(!inventory_matches(&PLUGINS[1..], PLUGINS));
+    assert!(!inventory_matches(
+        &[PLUGINS, &[PLUGINS[0]]].concat(),
+        PLUGINS
+    ));
+    assert!(!inventory_matches(
+        &[CATALOGS, &[".unknown/marketplace.json"]].concat(),
+        CATALOGS
+    ));
     Ok(())
 }
 

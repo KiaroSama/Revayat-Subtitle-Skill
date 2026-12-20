@@ -1,8 +1,8 @@
 use super::contract::{items, string, value_error};
-use crate::markup::{clean_empty_lines, paragraph_direction, remap_resets, uncomment};
+use crate::markup::{clean_empty_lines, paragraph_direction, remap_resets_with, uncomment};
 use crate::subtitle_formats as formats;
 use crate::subtitle_formats::document::{Cue, Document};
-use crate::text_pipeline::editor_safe_text;
+use crate::text_pipeline::reviewed_editor_safe_text;
 use crate::validation;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -148,9 +148,10 @@ pub fn reviewed_cues(
             }
             direction.into()
         };
-        let text = editor_safe_text(
+        let text = reviewed_editor_safe_text(
             text,
             kind,
+            language,
             &direction,
             formats::document::ass_bidi_context(doc, cue),
         )?;
@@ -330,18 +331,18 @@ pub fn donor(
                 .push(("[Fonts]".into(), (*lines).clone()));
         }
     }
-    let mapping = Value::Object(mapping);
     for cue in &mut cues {
         let style = cue
             .fields
             .get_mut("style")
             .ok_or_else(|| value_error("Donor references an undefined style"))?;
         let key = formats::ass_style_name(style.clone(), true)?;
-        *style = mapping[&key]
-            .as_str()
+        *style = mapping
+            .get(&key)
+            .and_then(Value::as_str)
             .ok_or_else(|| value_error("Donor references an undefined style"))?
             .into();
-        cue.text = remap_resets(std::mem::take(&mut cue.text), mapping.clone())?;
+        cue.text = remap_resets_with(std::mem::take(&mut cue.text), |name| mapping.get(name))?;
     }
     base.styles = candidate.styles;
     base.sections = candidate.sections;

@@ -79,6 +79,29 @@ fn cancellation_child_fixture() -> Result<()> {
                 .spawn()?;
             let _ = child.wait()?;
         }
+        "workflow" => {
+            let prepare = |work: &str| {
+                revayat_cli::run_from([
+                    "revayat-subtitle",
+                    "prepare",
+                    "episode.srt",
+                    "--work",
+                    work,
+                    "--series",
+                    "Cancellation",
+                    "--season",
+                    "1",
+                ])
+            };
+            fs::write("episode.srt", "1\n00:00:01,000 --> 00:00:02,000\nHello.\n")?;
+            assert_eq!(prepare("published"), 0);
+            let committed = fs::read_dir("published")?.count();
+            assert!(committed > 0);
+            request_cancel();
+            assert_eq!(prepare("next"), 130);
+            assert!(!Path::new("next").exists());
+            assert_eq!(fs::read_dir("published")?.count(), committed);
+        }
         "owner" => {
             let wake = marker.clone();
             let canceller = thread::spawn(move || -> Result<()> {
@@ -189,5 +212,24 @@ fn cli_interrupt_returns_130_after_stopping_its_owned_descendant() -> Result<()>
         .next()
         .ok_or_else(|| anyhow!("missing log"))??;
     assert!(fs::read_to_string(log.path())?.contains("exit_code=130"));
+    Ok(())
+}
+
+#[test]
+fn p084_cancel_publication() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let args = argv()?;
+    let output = Command::new(&args[0])
+        .args(&args[1..])
+        .current_dir(root.path())
+        .env(ROLE, "workflow")
+        .env(MARKER, root.path().join("workflow"))
+        .env("REVAYAT_LOG_DIR", root.path().join("logs"))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
 }

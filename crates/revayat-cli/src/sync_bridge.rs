@@ -1,7 +1,7 @@
 //! In-process subtitle synchronization and supervised executable fallback.
 
 mod worker_report;
-use worker_report::{parse_report, validate_worker_output};
+use worker_report::{parse_report, validate_diagnostics, validate_worker_output};
 
 use clap::Args;
 use revayat_core::{
@@ -22,6 +22,8 @@ pub const SYNC_TIMEOUT: f64 = 300.0;
 const AUDIO_LIMIT: u64 = audio::MAX_WAV_BYTES;
 const SUBTITLE_LIMIT: u64 = subsync_rs::MAX_SUBTITLE_BYTES;
 const REPORT_LIMIT: usize = 8 * 1024 * 1024;
+// Serialized UTF-8 bytes including the trailing newline, in every CLI mode.
+const DIAGNOSTICS_LIMIT: usize = 64 * 1024 * 1024;
 const WORKER_FLAG: &str = "--revayat-sync-worker";
 
 #[derive(Args, Debug)]
@@ -195,7 +197,7 @@ fn executable(path: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-fn path_text(path: &Path) -> anyhow::Result<&str> {
+pub(crate) fn path_text(path: &Path) -> anyhow::Result<&str> {
     path.to_str()
         .ok_or_else(|| anyhow::anyhow!("Synchronization requires UTF-8 paths"))
 }
@@ -259,9 +261,15 @@ pub fn sync_subtitle_to_video(
         anyhow::ensure!(
             first
                 .zip(second)
-                .is_none_or(|(a, b)| !same_destination(a, b)),
+                .is_none_or(|(a, b)| !subsync_rs::same_planned_path(a, b)),
             "Sync subtitle, JSON report and diagnostics must use different output files"
         );
+    }
+    let input_text = path_text(&input)?;
+    let output_text = path_text(&output)?;
+    path_text(&checked_output)?;
+    for destination in report.iter().chain(&diagnostics) {
+        path_text(destination)?;
     }
     let text = String::from_utf8(read_subtitle(&input, false)?)?;
     let original = SubtitleDocument::parse(&text, Some(&input))?;
@@ -291,6 +299,7 @@ pub fn sync_subtitle_to_video(
             (false, path)
         }
     };
+    let media_text = path_text(&media)?;
     let ffmpeg = path_text(options.ffmpeg)?;
     let scratch = tempfile::tempdir()?;
     let extension = match format {
@@ -345,44 +354,77 @@ pub fn sync_subtitle_to_video(
             timeout,
         )?
     };
-    data["video_path"] = if is_video { json!(media) } else { Value::Null };
-    data["wav_path"] = if is_video { Value::Null } else { json!(media) };
-    data["subtitle_in"] = json!(input);
-    data["subtitle_out"] = json!(output);
+    data["video_path"] = json!(is_video.then_some(media_text));
+    data["wav_path"] = json!((!is_video).then_some(media_text));
+    data["subtitle_in"] = json!(input_text);
+    data["subtitle_out"] = json!(output_text);
     data["receipt_version"] = json!(1);
     data["subtitle_in_sha256"] = json!(input_digest);
     data["subtitle_out_sha256"] = json!(digest_bytes(&bytes));
-    let subtitle = stage_file(&checked_output, |file| {
-        file.write_all(&bytes).map_err(Into::into)
-    })?;
-    let receipt = report
-        .as_deref()
-        .map(|path| stage_json(path, &data))
-        .transpose()?;
-    let diagnostic = diagnostics
-        .as_deref()
-        .zip(trace.as_ref())
-        .map(|(path, trace)| stage_json(path, trace))
-        .transpose()?;
-    if !matches!(options.backend, Backend::InProcess) {
-        deadline_remaining(began, timeout, options.timeout)?;
-    }
-    subsync_rs::check_cancelled()?;
-    publish_stage(subtitle, &checked_output)?;
-    for (stage, destination) in [receipt.zip(report), diagnostic.zip(diagnostics)]
-        .into_iter()
-        .flatten()
-    {
-        subsync_rs::check_cancelled().map_err(|source| SyncError::ReportPublication {
-            subtitle_path: output.clone(),
-            source: Box::new(source),
-        })?;
-        publish_stage(stage, &destination).map_err(|e| SyncError::ReportPublication {
-            subtitle_path: output.clone(),
-            source: Box::new(SyncError::io("Publish sync JSON", e)),
-        })?;
-    }
+    publish_sync_outputs(
+        &checked_output,
+        &bytes,
+        report.as_deref().map(|path| (path, &data)),
+        diagnostics.as_deref().zip(trace.as_ref()),
+        || {
+            if !matches!(options.backend, Backend::InProcess) {
+                deadline_remaining(began, timeout, options.timeout)?;
+            }
+            Ok(())
+        },
+        subsync_rs::check_cancelled,
+    )?;
     Ok(data)
+}
+
+#[doc(hidden)]
+pub fn publish_sync_outputs(
+    output: &Path,
+    bytes: &[u8],
+    receipt: Option<(&Path, &impl serde::Serialize)>,
+    diagnostics: Option<(&Path, &Value)>,
+    before_publish: impl FnOnce() -> anyhow::Result<()>,
+    check_cancelled: impl Fn() -> Result<(), SyncError>,
+) -> anyhow::Result<()> {
+    let subtitle = stage_file(output, |file| Ok(file.write_all(bytes)?))?;
+    let receipt = receipt
+        .map(|(path, data)| Ok::<_, anyhow::Error>((stage_json(path, data)?, path)))
+        .transpose()?;
+    let diagnostics = diagnostics
+        .map(|(path, data)| {
+            Ok::<_, anyhow::Error>((
+                stage_file(path, |file| {
+                    write_diagnostics(file, data, DIAGNOSTICS_LIMIT)
+                })?,
+                path,
+            ))
+        })
+        .transpose()?;
+    before_publish()?;
+    check_cancelled()?;
+    publish_stage(subtitle, output)?;
+    let mut receipt_published = false;
+    for (role, artifact) in [("receipt", receipt), ("diagnostics", diagnostics)] {
+        let Some((stage, destination)) = artifact else {
+            continue;
+        };
+        let publish = || {
+            check_cancelled().map_err(io::Error::other)?;
+            publish_stage(stage, destination)
+        };
+        publish().map_err(|e| SyncError::ReportPublication {
+            subtitle_path: output.to_owned(),
+            source: Box::new(SyncError::io(
+                format!(
+                    "Publish sync {role} at {} (receipt published: {receipt_published})",
+                    destination.display(),
+                ),
+                e,
+            )),
+        })?;
+        receipt_published |= role == "receipt";
+    }
+    Ok(())
 }
 
 fn source_for(is_video: bool, path: &Path) -> Source<'_> {
@@ -396,12 +438,6 @@ fn source_for(is_video: bool, path: &Path) -> Source<'_> {
 fn checked_destination(path: Option<&Path>) -> anyhow::Result<Option<PathBuf>> {
     path.map(|path| new_destination(&std::path::absolute(path)?))
         .transpose()
-}
-
-fn same_destination(a: &Path, b: &Path) -> bool {
-    a == b
-        || (cfg!(windows)
-            && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
 }
 
 fn read_subtitle(path: &Path, artifact: bool) -> anyhow::Result<Vec<u8>> {
@@ -517,18 +553,19 @@ fn run_worker(
     let stdout = std::str::from_utf8(&result.stdout)?;
     let (data, worker_report) = parse_report(stdout)?;
     let bytes = read_subtitle(staged_output, true)?;
-    validate_worker_output(&bytes, original, &worker_report, config)?;
+    let emitted = validate_worker_output(&bytes, original, &worker_report, config)?;
     let trace = diagnostic
         .map(|path| {
             let file = open_artifact(&path)?;
             let mut bytes = Vec::new();
-            file.take(REPORT_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+            file.take(DIAGNOSTICS_LIMIT as u64 + 1)
+                .read_to_end(&mut bytes)?;
             anyhow::ensure!(
-                bytes.len() <= REPORT_LIMIT,
+                bytes.len() <= DIAGNOSTICS_LIMIT,
                 "Sync diagnostics exceed the byte limit"
             );
             let mut value: Value = serde_json::from_slice(&bytes)?;
-            validate_diagnostics(&value)?;
+            validate_diagnostics(&value, &original.cues, &emitted.cues, &worker_report)?;
             value["audio_probe"] = serde_json::to_value(probe)?;
             Ok::<_, anyhow::Error>(value)
         })
@@ -536,63 +573,37 @@ fn run_worker(
     Ok((data, bytes, trace))
 }
 
-fn valid_waveform(w: &Value) -> bool {
-    w.as_object().is_some_and(|obj| obj.len() == 3)
-        && w["advanced_ms"].as_u64().is_some_and(|n| n <= 210)
-        && w["extended_ms"].as_u64().is_some_and(|n| n <= 250)
-        && w["bars"]
-            .as_str()
-            .is_some_and(|s| s.chars().count() == 32 && s.chars().all(|c| ('▁'..='█').contains(&c)))
-}
-
-fn validate_diagnostics(value: &Value) -> anyhow::Result<()> {
-    // A worker may return timing data, but its arbitrary strings must stay private.
-    let fields = value
-        .as_object()
-        .ok_or_else(|| anyhow::anyhow!("Invalid sync diagnostics"))?;
-    anyhow::ensure!(
-        fields.len() == 4 && fields.get("audio_probe") == Some(&Value::Null),
-        "Invalid sync diagnostics header"
-    );
-    for (name, allowed) in [
-        (
-            "global_candidates",
-            &["fps_ratio", "offset_ms", "score"][..],
-        ),
-        ("split_segments", &["start_cue", "end_cue", "shift_ms"][..]),
-        (
-            "cue_decisions",
-            &[
-                "cue_index",
-                "start_before_ms",
-                "end_before_ms",
-                "start_after_ms",
-                "end_after_ms",
-            ][..],
-        ),
-    ] {
-        let entries = fields
-            .get(name)
-            .and_then(Value::as_array)
-            .ok_or_else(|| anyhow::anyhow!("Missing sync diagnostics field {name}"))?;
-        anyhow::ensure!(
-            entries
-                .iter()
-                .all(|item| item.as_object().is_some_and(|fields| {
-                    let wave = fields.get("waveform");
-                    fields.len() == allowed.len() + usize::from(wave.is_some())
-                        && allowed
-                            .iter()
-                            .all(|key| fields.get(*key).is_some_and(Value::is_number))
-                        && wave.is_none_or(|w| name == "cue_decisions" && valid_waveform(w))
-                })),
-            "Invalid sync diagnostics field {name}"
-        );
+fn write_diagnostics(file: &mut impl Write, data: &Value, limit: usize) -> anyhow::Result<()> {
+    struct BoundedWriter<'a, W> {
+        writer: &'a mut W,
+        remaining: usize,
     }
+    impl<W: Write> Write for BoundedWriter<'_, W> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if bytes.len() > self.remaining {
+                return Err(io::Error::other("Sync diagnostics exceed the byte limit"));
+            }
+            let written = self.writer.write(bytes)?;
+            self.remaining -= written;
+            Ok(written)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.writer.flush()
+        }
+    }
+    let mut writer = BoundedWriter {
+        writer: file,
+        remaining: limit,
+    };
+    serde_json::to_writer_pretty(&mut writer, data)?;
+    writeln!(writer)?;
     Ok(())
 }
 
-fn stage_json(destination: &Path, data: &Value) -> anyhow::Result<tempfile::NamedTempFile> {
+fn stage_json(
+    destination: &Path,
+    data: &impl serde::Serialize,
+) -> anyhow::Result<tempfile::NamedTempFile> {
     stage_file(destination, |file| {
         serde_json::to_writer_pretty(&mut *file, data)?;
         writeln!(file)?;
@@ -608,7 +619,10 @@ fn publish_stage(stage: tempfile::NamedTempFile, destination: &Path) -> io::Resu
         sync_directory_path(parent).map_err(|error| {
             io::Error::new(
                 error.kind(),
-                format!("Output committed; directory synchronization failed: {error}"),
+                format!(
+                    "Output committed at {}; directory synchronization failed: {error}",
+                    destination.display()
+                ),
             )
         })?;
     }

@@ -417,7 +417,7 @@ fn stages_both_files_before_declaring_a_worker_result() -> anyhow::Result<()> {
 #[test]
 fn waveform_worker_fields_are_bounded_and_cannot_contain_dialogue() {
     let wave = serde_json::json!({"advanced_ms":30,"extended_ms":60,"bars":"▁█".repeat(16)});
-    assert!(super::valid_waveform(&wave));
+    assert!(super::worker_report::valid_waveform(&wave));
     for (key, value) in [
         ("bars", serde_json::json!("a".repeat(32))),
         ("bars", serde_json::json!("▁".repeat(33))),
@@ -427,6 +427,138 @@ fn waveform_worker_fields_are_bounded_and_cannot_contain_dialogue() {
     ] {
         let mut invalid = wave.clone();
         invalid[key] = value;
-        assert!(!super::valid_waveform(&invalid));
+        assert!(!super::worker_report::valid_waveform(&invalid));
     }
+}
+
+#[test]
+fn p085_normalize_diagnostic_size() {
+    let value = json!({"bars": "▁".repeat(32)});
+    let size = serde_json::to_vec_pretty(&value).unwrap().len() + 1;
+    assert!(size > value["bars"].as_str().unwrap().chars().count());
+    let mut output = Vec::new();
+    write_diagnostics(&mut output, &value, size).unwrap();
+    assert_eq!(output.len(), size);
+    assert_eq!(output.last(), Some(&b'\n'));
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("diagnostics.json");
+    let result = stage_file(&target, |file| write_diagnostics(file, &value, size - 1));
+    assert!(result.unwrap_err().to_string().contains("byte limit"));
+    assert!(!target.exists());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn p063_verify_worker_trace() {
+    let cues = [
+        subsync_rs::SubtitleCue {
+            start_ms: 100,
+            end_ms: 200,
+        },
+        subsync_rs::SubtitleCue {
+            start_ms: 300,
+            end_ms: 400,
+        },
+    ];
+    let report = timing_report(2, 0);
+    let valid = json!({
+        "audio_probe": null,
+        "global_candidates": [{"fps_ratio": 1.0, "offset_ms": 0, "score": 0.5}],
+        "split_segments": report.split_segments,
+        "cue_decisions": [
+            {"cue_index": 0, "start_before_ms": 100, "end_before_ms": 200, "start_after_ms": 100, "end_after_ms": 200},
+            {"cue_index": 1, "start_before_ms": 300, "end_before_ms": 400, "start_after_ms": 300, "end_after_ms": 400}
+        ]
+    });
+    assert!(validate_diagnostics(&valid, &cues, &cues, &report).is_ok());
+    for change in 0..6 {
+        let mut value = valid.clone();
+        match change {
+            0 => {
+                value["cue_decisions"].as_array_mut().unwrap().pop();
+            }
+            1 => value["cue_decisions"][1]["cue_index"] = json!(0),
+            2 => value["cue_decisions"][1]["cue_index"] = json!(1.5),
+            3 => value["cue_decisions"].as_array_mut().unwrap().swap(0, 1),
+            4 => value["cue_decisions"][0]["end_after_ms"] = json!(201),
+            _ => value["split_segments"][0]["shift_ms"] = json!(10),
+        }
+        assert!(
+            validate_diagnostics(&value, &cues, &cues, &report).is_err(),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn p073_identify_sidecar_failure() -> anyhow::Result<()> {
+    for receipt_fails in [true, false] {
+        let root = tempfile::tempdir()?;
+        let subtitle = root.path().join("aligned.srt");
+        let receipt = root.path().join("receipt.json");
+        let diagnostic = root.path().join("trace.json");
+        let winner = if receipt_fails { &receipt } else { &diagnostic };
+        let value = serde_json::json!({"authored": 1});
+        let error = publish_sync_outputs(
+            &subtitle,
+            b"staged subtitle",
+            Some((&receipt, &value)),
+            Some((&diagnostic, &value)),
+            || Ok(fs::write(winner, b"independent winner")?),
+            subsync_rs::check_cancelled,
+        )
+        .unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("Subtitle output is complete"));
+        assert!(error.contains(if receipt_fails {
+            "Publish sync receipt"
+        } else {
+            "Publish sync diagnostics"
+        }));
+        assert!(error.contains(&format!("receipt published: {}", !receipt_fails)));
+        assert!(error.contains(winner.to_str().unwrap()));
+        assert_eq!(fs::read(&subtitle)?, b"staged subtitle");
+        assert_eq!(fs::read(winner)?, b"independent winner");
+        if receipt_fails {
+            assert!(!diagnostic.exists());
+        } else {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&fs::read(receipt)?)?,
+                value
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn p073_cancel_after_receipt() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let subtitle = root.path().join("aligned.srt");
+    let receipt = root.path().join("receipt.json");
+    let diagnostics = root.path().join("trace.json");
+    let value = json!({"cue": 1});
+    let error = publish_sync_outputs(
+        &subtitle,
+        b"complete",
+        Some((&receipt, &value)),
+        Some((&diagnostics, &value)),
+        || Ok(()),
+        || {
+            if receipt.exists() {
+                Err(SyncError::Cancelled)
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("Publish sync diagnostics"));
+    assert!(error.contains("receipt published: true"));
+    assert_eq!(fs::read(subtitle)?, b"complete");
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(receipt)?)?, value);
+    assert!(!diagnostics.exists());
+    assert_eq!(fs::read_dir(root.path())?.count(), 2);
+    Ok(())
 }

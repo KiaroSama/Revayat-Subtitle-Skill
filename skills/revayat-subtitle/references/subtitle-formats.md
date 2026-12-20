@@ -98,8 +98,8 @@ Style reset `\r` does not leave drawing mode. Drawing assignments inside support
 same structural explanation and visual review as ordinary `\p` drawing changes.
 Transforms with more than three nonempty comma-terminated arguments before the
 backslash argument are ignored by libass; their nested tags do not change drawing
-state. Generation recipe 21 and normalization 18 include format-aware conversion,
-conservative watermark detection, final emitted-link checks, editor-safe logical text, and literal JSON input identities. The renderer
+state. Generation recipe 22 and normalization 19 include format-aware conversion,
+conservative watermark detection, final emitted-link checks, editor-safe logical text, target-aware letter normalization and literal JSON input identities. The renderer
 requires fresh evidence for the new edition.
 Original sources, decisions and old editions stay intact; approvals do not transfer.
 Drawing-mode brace scanning uses raw vector boundaries, not prose escape rules.

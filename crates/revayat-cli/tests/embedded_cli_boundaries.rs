@@ -3,7 +3,12 @@
 use anyhow::Result;
 use revayat_cli::{cli::Command, commands, run_from};
 use serde_json::{Value, json};
-use std::{ffi::OsStr, fs};
+use std::{
+    ffi::OsStr,
+    fs,
+    path::Path,
+    process::{Command as Process, Output},
+};
 
 macro_rules! cli {
     ($($arg:expr),+ $(,)?) => {
@@ -125,6 +130,93 @@ fn lint_batch_reports_then_repairs_each_file_and_refuses_repeated_stdin() -> Res
     assert_eq!(cli!("lint", "--check", "--json", &first, &second), 0);
     assert_eq!(cli!("lint", "--fix", "--in-place", "-"), 2);
     assert_eq!(cli!("lint", "-", "-"), 2);
+    Ok(())
+}
+
+fn lint_check(root: &Path, inputs: &[&Path], json: bool) -> Result<Output> {
+    let mut cmd = Process::new(env!("CARGO_BIN_EXE_revayat-subtitle"));
+    cmd.env("REVAYAT_LOG_DIR", root.join("logs"))
+        .env("TEMP", root)
+        .env("TMP", root)
+        .env("TMPDIR", root)
+        .args(["lint", "--check"]);
+    if json {
+        cmd.arg("--json");
+    }
+    Ok(cmd.args(inputs).output()?)
+}
+
+#[test]
+fn p109_signal_truncated_lint() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("text.txt");
+    for (text, changes, suggestions, hidden) in [
+        ("كي\n".repeat(40), 40, 0, ""),
+        ("كي\n".repeat(41), 41, 0, "1 additional line(s) hidden"),
+        ("سلام — خداحافظ\n".repeat(30), 0, 30, ""),
+        (
+            "سلام — خداحافظ\n".repeat(31),
+            0,
+            31,
+            "1 additional suggestion(s) hidden",
+        ),
+        ("كي ".repeat(41), 1, 0, ""),
+        ("درود".into(), 0, 0, ""),
+    ] {
+        fs::write(&file, text)?;
+        let output = lint_check(dir.path(), &[&file], false)?;
+        let expected_status = i32::from(changes + suggestions > 0);
+        assert_eq!(output.status.code(), Some(expected_status));
+        let display = String::from_utf8(output.stdout)?;
+        assert_eq!(
+            display.contains("Rerun with --json"),
+            !hidden.is_empty(),
+            "{display}"
+        );
+        assert!(display.contains(hidden));
+        let output = lint_check(dir.path(), &[&file], true)?;
+        assert_eq!(output.status.code(), Some(expected_status));
+        let raw = String::from_utf8(output.stdout)?;
+        let report: Value = serde_json::from_str(&raw)?;
+        assert!(!raw.contains("Rerun with --json"));
+        assert_eq!(report["changes"].as_array().map(Vec::len), Some(changes));
+        assert_eq!(
+            report["suggestions"].as_array().map(Vec::len),
+            Some(suggestions)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn p113_lint_batch_memory() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let first = dir.path().join("first.txt");
+    let second = dir.path().join("second.txt");
+    let third = dir.path().join("third.txt");
+    fs::write(&first, "مي روم 123")?;
+    fs::write(&second, "سلام — خداحافظ")?;
+    fs::write(&third, "درود")?;
+    let mut expected = Vec::new();
+    let inputs = [&*first, &*second, &*third];
+    for input in inputs {
+        let output = lint_check(dir.path(), &[input], true)?;
+        let mut report: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(report.as_object().map(serde_json::Map::len), Some(3));
+        report["file"] = json!(input);
+        expected.push(report);
+    }
+    let output = lint_check(dir.path(), &inputs, true)?;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout)?,
+        json!(expected)
+    );
+    fs::remove_file(&third)?;
+    let stopped = lint_check(dir.path(), &inputs, true)?;
+    assert_eq!(stopped.status.code(), Some(2));
+    assert!(stopped.stdout.is_empty());
+    assert_eq!(fs::read_dir(dir.path())?.count(), 3);
     Ok(())
 }
 

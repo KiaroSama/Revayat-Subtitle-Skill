@@ -336,3 +336,24 @@ fn persian_linter_keeps_ambiguous_wet_and_locates_only_unprotected_hints() -> Ch
     );
     Ok(())
 }
+
+#[test]
+fn p127_srt_embedded_timing() -> Check {
+    for newline in ["\n", "\r\n"] {
+        let first = "1\n00:00:00,000 --> 00:00:01,000\nFirst --> arrow prose\nSecond line";
+        let second = "00:00:02,000 --> 00:00:03,000\nNext";
+        let valid = format!("{first}\n \t\n2\n{second}\n").replace('\n', newline);
+        let parsed = document::parse(&valid, "srt")?;
+        assert_eq!(parsed.cues.len(), 2);
+        assert_eq!(parsed.cues[0].text, "First --> arrow prose\nSecond line");
+        for extra in ["", "2\n"] {
+            let invalid = format!("{first}\n{extra}{second}\n").replace('\n', newline);
+            assert!(
+                document::parse(&invalid, "srt")
+                    .unwrap_err()
+                    .contains("SRT cue 1 contains an embedded timing line")
+            );
+        }
+    }
+    Ok(())
+}

@@ -6,7 +6,7 @@ pub mod install;
 mod sync_batch;
 pub mod sync_bridge;
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches};
 use revayat_core::runtime::{LogLevel, OperationalLog, diagnostic::redact};
 use std::{
     ffi::OsString,
@@ -20,7 +20,12 @@ pub fn run() -> i32 {
 
 /// Run a command from argv, including its executable name, and return its exit code.
 pub fn run_from(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> i32 {
-    let args = match cli::Cli::try_parse_from(args) {
+    let args = match cli::Cli::command()
+        .try_get_matches_from(args)
+        .and_then(|mut matches| {
+            cli::validate_install_path(&matches)?;
+            cli::Cli::from_arg_matches_mut(&mut matches)
+        }) {
         Ok(args) => args,
         Err(error) if !error.use_stderr() => {
             return match error.print() {
@@ -50,6 +55,8 @@ pub fn run_from(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> 
     } else {
         revayat_core::render::ProcessingMode::Cpu
     };
+    let installation = matches!(&args.command, cli::Command::Install(options)
+        if !options.dry_run && options.recover.is_none());
     let mut status = match commands::execute_with_processing(args.command, processing) {
         Ok(status) => status,
         Err(error) => {
@@ -60,7 +67,7 @@ pub fn run_from(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> 
             print_error(&message)
         }
     };
-    if revayat_core::process_control::cancel_requested() {
+    if revayat_core::process_control::cancel_requested() && !(installation && status == 0) {
         status = 130;
     }
     if status <= 1 {

@@ -46,11 +46,7 @@ pub(super) fn refine_group_shifts(
             0.0
         };
         let base_voiced = group_fraction(plan, signals.voiced_union, indices, base);
-        let anchored = segments.iter().any(|seg| {
-            seg.start_ms.saturating_add(80) >= first_start
-                && seg.start_ms <= first_start.saturating_add(150)
-                && seg.end_ms > first_start
-        });
+        let anchored = nearby_anchor(segments, first_start);
         let already_covered =
             open_voiced >= 0.35 && (base_bin >= 0.65 || (base_bin >= 0.45 && base_voiced >= 0.75));
         let containing_segment = segments
@@ -179,6 +175,14 @@ pub(super) fn refine_group_shifts(
 pub(super) fn joined_gap(previous_end: u64, next_start: u64) -> Option<u64> {
     let gap = next_start.saturating_sub(previous_end);
     (gap <= 150).then_some(gap)
+}
+
+fn nearby_anchor(segments: &[crate::vad::TimeSpan], target: u64) -> bool {
+    let first = segments.partition_point(|seg| seg.start_ms < target.saturating_sub(80));
+    segments[first..]
+        .iter()
+        .take_while(|seg| seg.start_ms <= target.saturating_add(150))
+        .any(|seg| seg.end_ms > target)
 }
 
 fn group_fraction(
@@ -516,6 +520,42 @@ mod tests {
                 );
                 assert_eq!(changed, usize::from(expected != 2000));
                 assert_eq!(transformed[1], cue(next_start, next_start + 1400));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod anchor_search_tests {
+    use super::*;
+
+    #[test]
+    fn p092_bounded_onset_search() {
+        use crate::vad::TimeSpan;
+        let dense = (0..100_000)
+            .map(|i| TimeSpan {
+                start_ms: i * 10,
+                end_ms: i * 10 + 6,
+            })
+            .collect::<Vec<_>>();
+        let sparse = [
+            TimeSpan {
+                start_ms: 20,
+                end_ms: 100,
+            },
+            TimeSpan {
+                start_ms: 250,
+                end_ms: 300,
+            },
+        ];
+        for spans in [dense.as_slice(), sparse.as_slice(), &[]] {
+            for target in [0_u64, 1, 80, 99, 100, 101, 300, 550_000, u64::MAX] {
+                let old = spans.iter().any(|seg| {
+                    seg.start_ms.saturating_add(80) >= target
+                        && seg.start_ms <= target.saturating_add(150)
+                        && seg.end_ms > target
+                });
+                assert_eq!(nearby_anchor(spans, target), old, "{target}");
             }
         }
     }

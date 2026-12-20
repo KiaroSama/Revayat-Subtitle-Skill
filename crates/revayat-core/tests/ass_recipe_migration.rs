@@ -140,8 +140,8 @@ fn check_migration(text: &str, recipe: (u8, u8), had_false_latin_character: bool
     assert_ne!(fresh["identity"], old["identity"]);
     assert_eq!(fresh["input_identity"], old["input_identity"]);
     assert_eq!(fresh["version"], 2);
-    assert_eq!(fresh["generation_recipe"]["version"], 21);
-    assert_eq!(fresh["generation_recipe"]["normalization"], 18);
+    assert_eq!(fresh["generation_recipe"]["version"], 22);
+    assert_eq!(fresh["generation_recipe"]["normalization"], 19);
     assert_eq!(fresh["generation_recipe"]["timing"], "floor-centisecond");
     assert_eq!(fresh, workspace::build(&work, None)?);
     let fresh_dir = Path::new(fresh["build"].as_str().ok_or("missing build path")?);

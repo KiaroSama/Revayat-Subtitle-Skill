@@ -2,7 +2,7 @@ use crate::{SyncError, check_cancelled, publication::stage_file};
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use std::{
     fs::{self, File},
-    io::{self, BufWriter, Read, Seek, Write},
+    io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     path::Path,
     process::{Command, ExitStatus, Stdio},
     thread,
@@ -113,7 +113,7 @@ pub fn extract_with_trace(
     };
     let probe = probe_audio_stream(&video, ffmpeg_bin, probe_deadline, &stream)?;
     deadline.remaining()?;
-    let map_spec = map_selector(&stream, probe.first_index);
+    let map_spec = map_selector(&stream, probe.first_index)?;
 
     if probe.has_center {
         match extract_stream(&video, ffmpeg_bin, deadline, true, &map_spec) {
@@ -206,13 +206,14 @@ struct AudioProbe {
     first_index: Option<u32>,
 }
 
-fn map_selector(stream: &str, first_index: Option<u32>) -> String {
-    if stream.starts_with("a:m:language:")
-        && let Some(index) = first_index
-    {
-        format!("0:{index}")
+fn map_selector(stream: &str, first_index: Option<u32>) -> Result<String, SyncError> {
+    if stream.starts_with("a:m:language:") {
+        let index = first_index.ok_or_else(|| {
+            SyncError::Audio("could not resolve one language-selected audio stream; use a numeric selector or a working FFprobe".into())
+        })?;
+        Ok(format!("0:{index}"))
     } else {
-        format!("0:{stream}")
+        Ok(format!("0:{stream}"))
     }
 }
 
@@ -472,35 +473,55 @@ fn terminate(child: &mut dyn ChildWrapper) -> io::Result<ExitStatus> {
     }
 }
 
+/// Read RIFF/WAVE mono PCM16 with one format and one data chunk, in either order.
 pub fn read_wav_pcm16(path: &Path) -> Result<(u32, Vec<i16>), SyncError> {
-    let wav = crate::input::read_bytes(path, MAX_WAV_BYTES, "Read WAV input")?;
-    if wav.get(..4) != Some(b"RIFF") || wav.get(8..12) != Some(b"WAVE") {
+    read_wav_with_preflight(path, |_, _| Ok(()))
+}
+
+pub(crate) fn read_wav_with_preflight(
+    path: &Path,
+    preflight: impl FnOnce(u32, u64) -> Result<(), SyncError>,
+) -> Result<(u32, Vec<i16>), SyncError> {
+    let read_error = |e| SyncError::io("Read WAV input", e);
+    check_cancelled()?;
+    let mut wav = crate::open_bounded_regular_file(path, MAX_WAV_BYTES).map_err(read_error)?;
+    let initial = wav.metadata().map_err(read_error)?;
+    let mut riff = [0; 12];
+    if initial.len() < riff.len() as u64 {
         return Err(SyncError::Audio("expected a RIFF/WAVE file".into()));
     }
-    let declared = 8 + u64::from(u32_at(&wav, 4)?);
-    let end = usize::try_from(declared)
-        .ok()
-        .filter(|&n| (12..=wav.len()).contains(&n))
-        .ok_or_else(|| SyncError::Audio("invalid RIFF length".into()))?;
+    wav.read_exact(&mut riff).map_err(read_error)?;
+    if &riff[..4] != b"RIFF" || &riff[8..] != b"WAVE" {
+        return Err(SyncError::Audio("expected a RIFF/WAVE file".into()));
+    }
+    let end = 8 + u64::from(u32_at(&riff, 4)?);
+    if !(12..=initial.len()).contains(&end) {
+        return Err(SyncError::Audio("invalid RIFF length".into()));
+    }
     let mut offset = 12;
     let mut rate = None;
     let mut data = None;
     while offset < end {
-        let header = wav
-            .get(offset..end)
-            .and_then(|bytes| bytes.get(..8))
-            .ok_or_else(|| SyncError::Audio("truncated WAV chunk header".into()))?;
-        let len = u32_at(header, 4)? as usize;
+        check_cancelled()?;
+        if end - offset < 8 {
+            return Err(SyncError::Audio("truncated WAV chunk header".into()));
+        }
+        wav.seek(SeekFrom::Start(offset)).map_err(read_error)?;
+        let mut header = [0; 8];
+        wav.read_exact(&mut header).map_err(read_error)?;
+        let len = u64::from(u32_at(&header, 4)?);
         offset += 8;
-        let chunk = wav
-            .get(offset..end)
-            .and_then(|bytes| bytes.get(..len))
-            .ok_or_else(|| SyncError::Audio("truncated WAV chunk".into()))?;
+        if len > end - offset {
+            return Err(SyncError::Audio("truncated WAV chunk".into()));
+        }
         match &header[..4] {
             b"fmt " => {
                 if rate.is_some() {
                     return Err(SyncError::Audio("duplicate WAV format chunk".into()));
                 }
+                let mut format = [0; 40];
+                let chunk = &mut format[..len.min(40) as usize];
+                wav.read_exact(chunk).map_err(read_error)?;
                 if chunk.len() < 16
                     || !pcm_format(chunk)?
                     || u16_at(chunk, 2)? != 1
@@ -511,20 +532,45 @@ pub fn read_wav_pcm16(path: &Path) -> Result<(u32, Vec<i16>), SyncError> {
                 }
                 rate = Some(wav_rate(u32_at(chunk, 4)?)?);
             }
-            b"data" if data.is_none() => data = Some(chunk),
+            b"data" if data.is_none() => data = Some((offset, len)),
+            b"data" => return Err(SyncError::Audio("duplicate WAV data chunk".into())),
             _ => {}
         }
-        offset += len;
-        if !len.is_multiple_of(2) {
-            if offset == end {
-                return Err(SyncError::Audio("missing WAV padding byte".into()));
-            }
-            offset += 1;
+        offset += len + len % 2;
+        if offset > end {
+            return Err(SyncError::Audio("missing WAV padding byte".into()));
         }
     }
     let rate = rate.ok_or_else(|| SyncError::Audio("missing WAV format chunk".into()))?;
-    let data = data.ok_or_else(|| SyncError::Audio("missing WAV data chunk".into()))?;
-    Ok((rate, decode_pcm(data)?))
+    let (offset, len) = data.ok_or_else(|| SyncError::Audio("missing WAV data chunk".into()))?;
+    if len == 0 || !len.is_multiple_of(2) {
+        return Err(SyncError::Audio(
+            "PCM data is empty or ends in a partial sample".into(),
+        ));
+    }
+    preflight(rate, len / 2)?;
+    wav.seek(SeekFrom::Start(offset)).map_err(read_error)?;
+    let pcm = decode_pcm_region(&mut wav, len, "Read WAV PCM")?;
+    let final_meta = wav.metadata().map_err(read_error)?;
+    let named_meta = fs::metadata(path).map_err(read_error)?;
+    if !same_wav_snapshot(&initial, &final_meta) || !same_wav_snapshot(&initial, &named_meta) {
+        return Err(SyncError::Audio("WAV input changed while reading".into()));
+    }
+    check_cancelled()?;
+    Ok((rate, pcm))
+}
+
+fn same_wav_snapshot(initial: &fs::Metadata, current: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (initial.dev(), initial.ino()) != (current.dev(), current.ino()) {
+            return false;
+        }
+    }
+    initial.len() == current.len()
+        && initial.modified().ok() == current.modified().ok()
+        && initial.created().ok() == current.created().ok()
 }
 
 pub fn write_wav_pcm16(path: &Path, sample_rate: u32, samples: &[i16]) -> Result<(), SyncError> {
@@ -592,6 +638,14 @@ fn decode_pcm_reader(reader: &mut impl Read, expected_len: u64) -> Result<Vec<i1
     if expected_len > MAX_PCM_BYTES {
         return Err(SyncError::Ffmpeg(BYTE_LIMIT.into()));
     }
+    decode_pcm_region(reader, expected_len, "Read FFmpeg PCM")
+}
+
+fn decode_pcm_region(
+    reader: &mut impl Read,
+    expected_len: u64,
+    operation: &str,
+) -> Result<Vec<i16>, SyncError> {
     let mut out = Vec::with_capacity((expected_len / 2) as usize);
     let mut buffer = [0; 65536];
     let mut carry = 0;
@@ -599,9 +653,10 @@ fn decode_pcm_reader(reader: &mut impl Read, expected_len: u64) -> Result<Vec<i1
     while remaining > 0 {
         check_cancelled()?;
         let limit = buffer.len().min(remaining as usize + carry);
-        let count = reader
-            .read(&mut buffer[carry..limit])
-            .map_err(|error| SyncError::io("Read FFmpeg PCM", error))?;
+        let count = match reader.read(&mut buffer[carry..limit]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result.map_err(|error| SyncError::io(operation, error))?,
+        };
         if count == 0 {
             break;
         }
@@ -624,21 +679,6 @@ fn decode_pcm_reader(reader: &mut impl Read, expected_len: u64) -> Result<Vec<i1
         return Err(SyncError::Audio("invalid PCM sample length".into()));
     }
     Ok(out)
-}
-
-fn decode_pcm(data: &[u8]) -> Result<Vec<i16>, SyncError> {
-    if data.is_empty() || !data.len().is_multiple_of(2) {
-        return Err(SyncError::Audio(
-            "PCM data is empty or ends in a partial sample".into(),
-        ));
-    }
-    Ok(data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .copied()
-        .map(i16::from_le_bytes)
-        .collect())
 }
 
 #[cfg(test)]

@@ -26,7 +26,7 @@
 
 Revayat Subtitle is a skill for translating and reviewing subtitles, with tools to convert ASS and SRT, check rendered frames, and align cues to dialogue audio. Persian is the default translation language. The final ZIP contains the reviewed episode subtitles; the series glossary is delivered separately.
 
-Version `3.7.0` ships one Rust executable, `revayat-subtitle`, with built-in sync. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
+Version `3.8.0` ships one Rust executable, `revayat-subtitle`, with built-in sync. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
 
 ## Install
 
@@ -77,6 +77,8 @@ The plugin exposes `translate-subtitles`, `revayat-subtitle-resume`, `revayat-su
 Use `--processing cpu` (default) to decode in software. Use `--processing gpu` with `render --video` for hardware decoding where available. The renderer reports fallback. Subtitle shaping, audio alignment and text editing run on the CPU.
 
 Sync changes timestamps only. To remove old direction marks, keep the synced file and run `revayat-subtitle convert aligned.ass --out editor.ass --keep-watermarks` on a copy. Check line breaks and mixed-script punctuation in the target player.
+
+A standalone download does not include the font file. For the bundled Persian font, put the executable in the matching checkout’s `bin/`, or pass `--fonts-dir` to render with a trusted font directory. Check actual rendered glyphs even if the media filters are ready.
 
 For visual rendering and audio extraction, put `ffmpeg` and `ffprobe` on `PATH`. Rendering needs FFmpeg built with `libass` and the `subtitles` filter. Run `revayat-subtitle doctor` to check prerequisites; `ready: true` does not replace checking the actual rendered subtitles.
 
@@ -169,6 +171,8 @@ Run `revayat-subtitle <subcommand> --help` for command options. The CLI accepts 
 `revayat-subtitle subsync` preserves the former standalone options for SRT and ASS. It can write a JSON timing report. For `status` and `handoff`, exit `0` means complete, `1` means valid but pending, and `2` means invalid or stale. See [status and handoff contracts](skills/revayat-subtitle/references/workflow.md#read-only-status-and-editorial-handoffs).
 
 ## Logging
+
+With `bin/revayat-subtitle`, logs go to `logs/` at the project root, regardless of the working directory. For a standalone executable outside a bin directory, look beside that executable. Set `REVAYAT_LOG_DIR` to choose a directory explicitly.
 
 `revayat-subtitle` execution uses UTF-8 logs named `logs/revayat-subtitle_YYYY-MM-DD_HH-mm-ss_UTC.log`, with a suffix when a filename would collide. Each line uses `[YYYY-MM-DD HH:mm:ss UTC] [LEVEL] [COMPONENT] Message`. Logs record progress, failures, and exit status without subtitle bodies or secrets. The levels are `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL`; use `--log-level` for more detail. Logs are not deleted automatically. Review local path information before sharing one with a bug report. Agent activity logs are separate from these CLI logs. The `revayat-subtitle subsync` command writes its JSON result to stdout and diagnostics to stderr; use `--json-report` to save its result, or run through `revayat-subtitle sync` for operational file logging.
 

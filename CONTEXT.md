@@ -42,8 +42,8 @@ provided fonts, background and unique images to their sample times and cue IDs.
 Editable inspection notes do not redefine that receipt.
 
 **Sync receipt**: An optional versioned JSON record at `sync/<episode_id>.json`
-inside the edition. It records alignment measurements and binds the exact input
-and output subtitle bytes by SHA-256. A receipt is stale if its output digest
+inside the edition. The primary CLI records measurements and input and output SHA-256 digests.
+Delivery requires only version 1 and a matching output digest for each supplied receipt. A receipt is stale if its output digest
 no longer matches the edition's subtitle. It does not replace playback review.
 
 **Parallel editorial assignment**: A user-consented, disjoint episode or cue range

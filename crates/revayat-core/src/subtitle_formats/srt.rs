@@ -30,19 +30,27 @@ pub(super) fn parse_srt(data: &str, doc: &mut Document) -> Result<(), String> {
             .next()
             .filter(|_| digits.is_match(cue))
             .ok_or_else(|| invalid("Malformed SRT cue; expected a number and timestamp line"))?;
-        let (start, end) = row
-            .split_once(" --> ")
-            .filter(|(_, b)| !b.contains(" --> "))
-            .ok_or_else(|| invalid("Malformed SRT timestamp line"))?;
-        push_cue(
-            doc,
-            timestamp(start, "srt")?,
-            timestamp(end, "srt")?,
-            lines.next().unwrap_or("").into(),
-            IndexMap::new(),
-        )?;
+        let (start, end) = timing_row(row)?;
+        let body = lines.next().unwrap_or("");
+        if body
+            .lines()
+            .any(|line| line.contains(" --> ") && timing_row(line).is_ok())
+        {
+            return Err(invalid(&format!(
+                "SRT cue {cue} contains an embedded timing line; add a cue separator"
+            )));
+        }
+        push_cue(doc, start, end, body.into(), IndexMap::new())?;
     }
     Ok(())
+}
+
+fn timing_row(row: &str) -> Result<(i64, i64), String> {
+    let (start, end) = row
+        .split_once(" --> ")
+        .filter(|(_, b)| !b.contains(" --> "))
+        .ok_or_else(|| invalid("Malformed SRT timestamp line"))?;
+    Ok((timestamp(start, "srt")?, timestamp(end, "srt")?))
 }
 
 pub(super) fn serialize_srt(cues: &[Cue], order: &[usize]) -> Result<String, String> {

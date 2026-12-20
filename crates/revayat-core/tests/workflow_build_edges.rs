@@ -302,7 +302,7 @@ fn generation_upgrade_preserves_history_reviews_and_sources() -> Check {
     assert_eq!(fresh["input_identity"], *input_identity);
     assert_eq!(
         fresh["generation_recipe"],
-        json!({"version":21,"normalization":18,"timing":"floor-centisecond"})
+        json!({"version":22,"normalization":19,"timing":"floor-centisecond"})
     );
     assert!(!build_path(&fresh)?.join("renders").exists());
     assert_eq!(snapshot(&paths)?, before);
@@ -357,6 +357,104 @@ fn import_refuses_symlinked_explicit_inputs() -> Check {
         let work = root.path().join("work");
         err(prepare(&[link], &work), "Symbolic-link subtitle inputs");
         assert!(!work.exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn p057_preserve_target_letters() -> Check {
+    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let input = "1\n00:00:01,000 --> 00:00:03,000\n\u{064a}\u{0643}\u{0629}\n";
+    let work = reviewed(root.path(), &[input], false)?;
+    let mut project = workspace::read_record(&work, "project.json")?;
+    for (language, expected) in [
+        ("ar", "\u{064a}\u{0643}\u{0629}"),
+        ("ar-EG", "\u{064a}\u{0643}\u{0629}"),
+        ("fa", "\u{06cc}\u{06a9}\u{0647}"),
+        ("FA-ir", "\u{06cc}\u{06a9}\u{0647}"),
+        ("fa-Latn", "\u{064a}\u{0643}\u{0629}"),
+    ] {
+        project["target_language"] = json!(language);
+        files::write_json(&work.join("project.json"), &project)?;
+        let edition = workspace::assemble(&work, Some("ass"))?;
+        let text = std::str::from_utf8(&edition.files["S01E01.ass"]).map_err(|e| e.to_string())?;
+        let doc = revayat_core::subtitle_formats::document::parse(text, "ass")?;
+        assert_eq!(doc.cues[0].text, expected, "{language}");
+        assert_eq!((doc.cues[0].start, doc.cues[0].end), (1000, 3000));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn p060_preflight_edition_paths() -> Check {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let work = reviewed(root.path(), &[SOURCE], false)?;
+    let hostile = root.path().join(OsStr::from_bytes(b"parent-\xff"));
+    fs::rename(&work, &hostile).map_err(|e| e.to_string())?;
+    err(workspace::build(&hostile, None), "valid UTF-8");
+    assert!(!hostile.join("builds").exists());
+    let unicode = root.path().join("Caf\u{e9}");
+    fs::rename(hostile, &unicode).map_err(|e| e.to_string())?;
+    let build = build_path(&workspace::build(&unicode, None)?)?;
+    revayat_core::render::renderer::render(&build, "S01E01", None, None, None, true)?;
+    let path = build.join("renders/S01E01.json");
+    let mut evidence = workspace::read_record(&build, "renders/S01E01.json")?;
+    for frame in evidence["frames"]
+        .as_array_mut()
+        .ok_or("missing render frames")?
+    {
+        frame["reviewed"] = json!(true);
+        frame["note"] = json!("Mechanical test fixture");
+    }
+    files::write_json(&path, &evidence)?;
+    let invalid = root.path().join(OsStr::from_bytes(b"edition-\xff.zip"));
+    err(delivery::package(&build, &invalid), "valid UTF-8");
+    assert!(!invalid.exists());
+    let output = root.path().join("Caf\u{e9}.zip");
+    let packaged = delivery::package(&build, &output)?;
+    assert_eq!(packaged["episodes"], 1);
+    err(delivery::package(&build, &output), "already exists");
+    Ok(())
+}
+
+#[test]
+fn p079_validate_import_project() -> Check {
+    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let input = root.path().join("Caf\u{e9}");
+    fs::create_dir(&input).map_err(|e| e.to_string())?;
+    write(&input.join("episode.srt"), SOURCE)?;
+    let zip = root.path().join("episodes.zip");
+    let mut archive = ZipWriter::new(fs::File::create(&zip).map_err(|e| e.to_string())?);
+    archive
+        .start_file("episode.srt", SimpleFileOptions::default())
+        .map_err(|e| e.to_string())?;
+    archive
+        .write_all(SOURCE.as_bytes())
+        .map_err(|e| e.to_string())?;
+    archive.finish().map_err(|e| e.to_string())?;
+    let work = root.path().join("nested").join("work");
+    let imported = prepare(&[input, zip], &work)?;
+    let state = revayat_core::status::read_workspace(&work)?;
+    assert_eq!(imported["sources"], state.workspace.project["sources"]);
+    #[cfg(unix)]
+    {
+        let whitespace = root.path().join(" ");
+        fs::create_dir(&whitespace).map_err(|e| e.to_string())?;
+        write(&whitespace.join("episode.srt"), SOURCE)?;
+        let refused = root.path().join("refused");
+        err(prepare(&[whitespace], &refused), "origin.root_label");
+        assert!(!refused.exists());
+        assert!(
+            !fs::read_dir(root.path())
+                .map_err(|e| e.to_string())?
+                .any(|entry| entry.is_ok_and(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".subtitle-import-")))
+        );
     }
     Ok(())
 }

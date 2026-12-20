@@ -139,15 +139,15 @@ fn report_with_metadata(
     inspect: impl Fn(&Path) -> std::io::Result<fs::Metadata>,
 ) -> Result<Value, String> {
     let WorkspaceState {
-        workspace:
-            Workspace {
-                project,
-                documents: docs,
-                sheets,
-            },
+        workspace,
         glossary,
         unassigned,
     } = read_workspace(work)?;
+    let Workspace {
+        project,
+        documents: docs,
+        sheets,
+    } = &workspace;
     let mut pending = 0;
     let mut first_pending = None;
     for source in items(&project["sources"]) {
@@ -161,7 +161,7 @@ fn report_with_metadata(
     }
     let glossary_ready = glossary["terms_reviewed"] == true;
     if glossary_ready {
-        review::verify_glossary(glossary, string(&project["series"]))?;
+        review::verify_glossary(glossary.clone(), string(&project["series"]))?;
     }
     let complete = pending == 0
         && glossary_ready
@@ -238,18 +238,23 @@ fn report_with_metadata(
                 json!({"identity": name, "state": "stale", "episodes": 0, "visual_pending": 0});
             let format = string(&manifest["output_format"]);
             workspace::format(format)?;
-            let mut matches = false;
-            if complete {
-                let expected = match expected_by_format.entry(format.to_owned()) {
+            let expected = if complete {
+                Some(match expected_by_format.entry(format.to_owned()) {
                     Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => entry.insert(
-                        workspace::assemble(work, Some(format))?.manifest["identity"].clone(),
-                    ),
-                };
-                matches = *expected == name;
-            }
-            if matches {
-                let (verified, _) = delivery::load_build(&path)?;
+                    Entry::Vacant(entry) => entry.insert(workspace::assemble_snapshot(
+                        &workspace,
+                        &glossary,
+                        Some(format),
+                    )?),
+                })
+            } else {
+                None
+            };
+            if let Some(expected) =
+                expected.filter(|expected| expected.manifest["identity"] == name)
+            {
+                let (verified, build_docs) =
+                    delivery::load_build_snapshot(&path, manifest, expected)?;
                 let episodes = items(&verified["episodes"]);
                 let mut existing = HashSet::new();
                 let mut missing = 0;
@@ -274,8 +279,15 @@ fn report_with_metadata(
                         .count();
                 }
                 let edition_ready = visual_pending == 0 && missing == 0;
+                let episode_count = episodes.len();
                 let sync_verified = if edition_ready {
-                    let result = delivery::check_delivery(&path, true, None)?;
+                    let result = delivery::check_delivery_snapshot(
+                        &path,
+                        verified,
+                        &build_docs,
+                        true,
+                        None,
+                    )?;
                     ready = true;
                     result.sync_verified
                 } else if existing.is_empty() {
@@ -283,14 +295,32 @@ fn report_with_metadata(
                         && delivery::verified_sync_episodes(&path, episodes)?.len()
                             == episodes.len()
                 } else {
-                    delivery::check_delivery(&path, false, Some(&existing))?.sync_verified
+                    delivery::check_delivery_snapshot(
+                        &path,
+                        verified.clone(),
+                        &build_docs,
+                        false,
+                        Some(&existing),
+                    )?
+                    .sync_verified
                 };
-                item["episodes"] = json!(episodes.len());
+                item["episodes"] = json!(episode_count);
                 item["sync_verified"] = json!(sync_verified);
                 item["visual_pending"] = json!(visual_pending + missing);
                 item["state"] = json!(if edition_ready { "complete" } else { "pending" });
             }
             editions.push(item);
+        }
+    }
+    if !expected_by_format.is_empty() {
+        let fresh = read_workspace(work)?;
+        if !crate::runtime::same_json(fresh.workspace.project, project.clone())?
+            || !crate::runtime::same_json(json!(fresh.workspace.sheets), json!(sheets))?
+            || !crate::runtime::same_json(fresh.glossary, glossary)?
+        {
+            return Err(value_error(
+                "Workspace changed during status; retry with stable inputs",
+            ));
         }
     }
     editions.sort_by(|a, b| string(&a["identity"]).cmp(string(&b["identity"])));
@@ -352,6 +382,56 @@ mod tests {
         let expected = io_error(fs::symlink_metadata(builds.join("missing")).unwrap_err());
         assert_eq!(report_with_metadata(&work, inspect), Err(expected));
         assert!(!unknown.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn p097_reuses_a_format_assembly_and_rechecks_sources() -> Result<(), String> {
+        use crate::runtime::files::write_json;
+        use crate::workflow::import::{ImportOptions, prepare};
+
+        let dir = tempfile::tempdir().map_err(io_error)?;
+        let source = dir.path().join("authored.srt");
+        fs::write(&source, "1\n00:00:01,000 --> 00:00:02,000\nAuthored\n").map_err(io_error)?;
+        let work = dir.path().join("work");
+        prepare(
+            &[source],
+            &work,
+            &ImportOptions {
+                series: "Fixture",
+                season: 1,
+                encoding: "utf-8",
+                glossary: None,
+                language: "en",
+                output_format: "srt",
+            },
+        )?;
+        let mut project = read_record(&work, "project.json")?;
+        project["episodes"] = json!([{"id": "S01E01", "base": "s0001", "comparison": "Fixture"}]);
+        write_json(&work.join("project.json"), &project)?;
+        let sheet = "worksheets/s0001.json";
+        let mut rows = read_record(&work, sheet)?;
+        rows[0]["action"] = json!("preserve");
+        rows[0]["reviewed"] = json!(true);
+        write_json(&work.join(sheet), &rows)?;
+        write_json(
+            &work.join("glossary.json"),
+            &json!({
+                "series": "Fixture", "terms_reviewed": true, "terms": [],
+                "research": [{"url": "https://example.org/fixture", "note": "Fixture"}]
+            }),
+        )?;
+        workspace::build(&work, None)?;
+        workspace::build(&work, Some("ass"))?;
+
+        workspace::ASSEMBLIES.set(0);
+        assert_eq!(report(&work)?["editions"].as_array().unwrap().len(), 2);
+        assert_eq!(workspace::ASSEMBLIES.get(), 2);
+        let inspect = |path: &Path| {
+            fs::write(work.join("sources/s0001.srt"), b"changed during status")?;
+            fs::symlink_metadata(path)
+        };
+        assert!(report_with_metadata(&work, inspect).is_err());
         Ok(())
     }
 

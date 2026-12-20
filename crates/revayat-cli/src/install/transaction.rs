@@ -4,6 +4,7 @@ use super::{
     journal::{existing, overlaps, path, path_key},
     recovery, registry,
 };
+use revayat_core::process_control::cancel_requested;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -299,19 +300,51 @@ pub fn execute_plan(plan: Plan, home: &Path) -> io::Result<Vec<Option<PathBuf>>>
     execute_owned(plan, &owner, home)
 }
 
-pub fn execute_owned(
+pub fn execute_owned(plan: Plan, owner: &Path, home: &Path) -> io::Result<Vec<Option<PathBuf>>> {
+    execute_with_checkpoints(plan, owner, home, |_| Ok(()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Checkpoint {
+    BeforeStaging,
+    StagingFile,
+    BeforeTarget,
+    AfterBackup,
+    AfterPublish,
+    BeforeCommit,
+    AfterCommit,
+}
+
+pub(super) fn execute_with_checkpoints(
     mut plan: Plan,
     owner: &Path,
     home: &Path,
+    checkpoint: impl Fn(Checkpoint) -> io::Result<()>,
 ) -> io::Result<Vec<Option<PathBuf>>> {
+    let check = |point| {
+        checkpoint(point)?;
+        if cancel_requested() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Installation cancelled before commit",
+            ));
+        }
+        Ok(())
+    };
+    check(Checkpoint::BeforeStaging)?;
     let targets: Vec<_> = plan.targets.iter().map(|p| p.target.as_path()).collect();
     if targets.iter().any(|p| overlaps(p, owner)) || overlaps(&plan.recovery, owner) {
         return Err(invalid(
             "Installation target or recovery overlaps account state",
         ));
     }
-    registry::refuse_pending(owner, &targets, home)?;
-    registry::check_capacity(owner, home)?;
+    let registry = registry::InstallRegistry::load(owner)?;
+    let completed = registry::pending_completion(&registry, &targets, home)?;
+    let uninstall = if plan.payloads.is_empty() {
+        Some(registry::installed_manifests(&registry, &targets, home)?)
+    } else {
+        None
+    };
     let manifests: BTreeMap<_, _> = plan
         .payloads
         .iter()
@@ -339,11 +372,11 @@ pub fn execute_owned(
         } else {
             (Value::Null, Value::Null)
         };
-        let new = if plan.payloads.is_empty() {
-            let (saved_id, saved_tree) = registry::installed_manifest(owner, target, home)?;
-            if previous_id != saved_id
-                || !manifest_matches(&old, &saved_tree)
-                || !distribution::legacy_binary_modes_match(&old, &saved_tree)
+        let new = if let Some(saved) = &uninstall {
+            let (saved_id, saved_tree) = &saved[i];
+            if &previous_id != saved_id
+                || !manifest_matches(&old, saved_tree)
+                || !distribution::legacy_binary_modes_match(&old, saved_tree)
             {
                 return Err(invalid(
                     "Installed tree changed; preserve it instead of uninstalling",
@@ -360,6 +393,18 @@ pub fn execute_owned(
     if records.is_empty() {
         return Err(invalid("No installation targets selected"));
     }
+    let backups = plan
+        .targets
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            item.previous
+                .map(|_| transaction.join(format!("old-{i:04}")))
+        })
+        .collect::<Vec<_>>();
+    registry::reconcile_completed(registry, owner, home, completed)?;
+    registry::check_capacity(owner, home)?;
+    check(Checkpoint::BeforeTarget)?;
     check_parents(&plan.recovery, &plan.ancestors)?;
     make_parents(&plan.recovery, &mut parents, &mut plan.ancestors)?;
     check_parents(&plan.recovery, &plan.ancestors)?;
@@ -376,21 +421,16 @@ pub fn execute_owned(
     let mut data = json!({"version":1,"id":id,"owner":safe_path(home,true)?,"recovery":plan.recovery,"state":"staging","records":records,"ancestors":ancestors});
     write_bytes(&journal, &json_bytes(&data)?, false)?;
     registry::register(owner, &journal)?;
-    let result: io::Result<Vec<Option<PathBuf>>> = (|| {
-        stage_and_publish(&mut plan, &mut parents, &mut data, owner, &journal)?;
-        transition(&mut data, None, "committed", owner, &journal)?;
-        registry::unregister(owner, &journal, home)?;
-        plan.targets
-            .iter()
-            .enumerate()
-            .map(|(i, item)| {
-                item.previous
-                    .map(|_| path(&data["records"][i]["backup"]).map(Path::to_path_buf))
-                    .transpose()
-            })
-            .collect()
-    })();
-    if result.is_err() {
+    let committed_error = |error: io::Error| {
+        io::Error::other(format!(
+            "Installation changes were published. Registry reconciliation is pending. Journal {}. Backup paths {backups:?}. {error}",
+            journal.display()
+        ))
+    };
+    let result = stage_and_publish(&mut plan, &mut parents, &mut data, owner, &journal, check)
+        .and_then(|()| check(Checkpoint::BeforeCommit))
+        .and_then(|()| transition(&mut data, None, "committed", owner, &journal));
+    if let Err(error) = result {
         let rollback = recovery::restore(&journal, owner, home, false);
         if rollback.is_err() {
             return Err(invalid(&format!(
@@ -407,8 +447,15 @@ pub fn execute_owned(
                 }
             }
         }
+        if matches!(rollback, Ok(false)) {
+            return Err(committed_error(error));
+        }
+        return Err(error);
     }
-    result
+    checkpoint(Checkpoint::AfterCommit)
+        .and_then(|()| registry::unregister(owner, &journal, home))
+        .map_err(committed_error)?;
+    Ok(backups)
 }
 
 fn transition(
@@ -432,8 +479,10 @@ fn stage_and_publish(
     data: &mut Value,
     owner: &Path,
     journal: &Path,
+    check: impl Fn(Checkpoint) -> io::Result<()>,
 ) -> io::Result<()> {
     for (i, item) in plan.targets.iter().enumerate() {
+        check(Checkpoint::BeforeTarget)?;
         let parent = item
             .target
             .parent()
@@ -464,6 +513,7 @@ fn stage_and_publish(
             .get(&item.payload)
             .ok_or_else(|| invalid("Missing installation payload"))?
         {
+            check(Checkpoint::StagingFile)?;
             let target = stage.join(relative);
             let parent = target
                 .parent()
@@ -490,6 +540,7 @@ fn stage_and_publish(
     }
     transition(data, None, "staged", owner, journal)?;
     for (i, item) in plan.targets.iter().enumerate() {
+        check(Checkpoint::BeforeTarget)?;
         let target = &item.target;
         let record = data["records"][i].clone();
         let parent = target
@@ -503,6 +554,7 @@ fn stage_and_publish(
             }
             move_owned(target, path(&record["backup"])?)?;
             transition(data, Some(i), "old-moved", owner, journal)?;
+            check(Checkpoint::AfterBackup)?;
         } else if existing(target)? {
             return Err(invalid("Installation target became occupied"));
         }
@@ -516,6 +568,7 @@ fn stage_and_publish(
             return Err(invalid("Published installation bytes changed"));
         }
         transition(data, Some(i), "published", owner, journal)?;
+        check(Checkpoint::AfterPublish)?;
     }
     Ok(())
 }

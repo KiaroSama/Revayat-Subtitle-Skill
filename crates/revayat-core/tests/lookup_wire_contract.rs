@@ -178,3 +178,24 @@ fn bundled_banks_return_useful_glossary_and_idiom_context() -> Result<(), String
     );
     Ok(())
 }
+
+#[test]
+fn p129_tsv_byte_order_mark() -> Result<(), String> {
+    for bank in [
+        "keep pace\t\u{0647}\u{0645}\u{06af}\u{0627}\u{0645}\r\nlater\u{feff}\tvalue\r\n",
+        "# author\tnot a row\r\nkeep pace\t\u{0647}\u{0645}\u{06af}\u{0627}\u{0645}\r\n",
+    ] {
+        let signed = format!("\u{feff}{bank}");
+        for (text, reverse) in [
+            ("keep pace", false),
+            ("\u{0647}\u{0645}\u{06af}\u{0627}\u{0645}", true),
+            ("later\u{feff}", false),
+        ] {
+            assert_eq!(
+                lookup::lookup_str(text, reverse, &signed)?,
+                lookup::lookup_str(text, reverse, bank)?
+            );
+        }
+    }
+    Ok(())
+}

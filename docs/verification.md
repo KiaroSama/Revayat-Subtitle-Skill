@@ -8,7 +8,7 @@ On the held-out cuts, mean absolute start error fell from 30.3 to 27.8 ms and en
 
 Inspect the per-cue waveforms alongside playback, particularly during music, effects and overlapping speakers. Use a distinct output and diagnostics destination for each test. Verify identical timestamps with and without diagnostics, direct and supervised execution, and rejection of unexpected worker fields.
 
-## Automated checks for v3.7.0
+## Automated checks for v3.8.0
 
 The hosted jobs run these checks from the repository root with Rust `1.100.1`, `rustfmt`, and `clippy`:
 
@@ -69,3 +69,15 @@ On 2026-09-14, four real ASS candidates round-tripped 5,188 events without a str
 - Each release needs results on its own commit. Host support does not mean the skill was run inside every agent UI.
 - Mechanical render and timing checks do not establish translation quality or replace playback review. The earlier selected ASS files did not contain embedded fonts, so their renders do not establish compatibility with those payloads.
 - Recovery and exclusive publication tests do not certify arbitrary power loss or network filesystem behavior. The sync subtitle and optional JSON report have separate final paths; a late report collision can leave the already complete subtitle in place.
+
+## Reading the current checks
+
+The Linux x64 job gates the exact function counts at strictly above 85%. Each status links to the producing run attempt. Rounded labels use extra precision just above the boundary. A rerun that lacks a new measurement must not borrow an earlier attempt’s percentage. Zero-count locations are distinct first-file and first-region line pairs from raw records. They can include instantiations with different hit counts. Use the aggregate functions total for coverage.
+
+The [3.7.0 comparison](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/runs/50666550690/job/156340934275) checked a 600-second synthetic mono WAV on Linux x64. The SHA-256-pinned 3.6.0 reference and candidate each ran one warm-up and five measured runs with `--max-offset-sec 1 --max-split-offset-ms 500 --no-fps-search`. Identical SRT output was required. Median wall times were 64 and 51 ms respectively. That test does not measure listening accuracy, GPU performance or full-film speed.
+
+A reference download error, digest mismatch, command error and changed timing require different fixes. Check release availability first. Verify the signed reference inventory before accepting a new hash. For an intentional timing change, inspect the authored cue diff and add a timing regression before changing the reference in a separate reviewed change. Never refresh the hash simply to pass CI.
+
+The doctor checks named FFmpeg filters. `libass` requires both subtitle filters. `ready` also requires color. `bundled_font_available` reports discovery and `bundled_font_ok` reports the glyph preflight when performed. Check FFprobe separately for track selection. Inspect rendered glyphs regardless of readiness.
+
+Delivery accepts a version-one receipt with a matching output digest. It reports episode IDs separately and only sets `sync_verified` for a complete matching set. Missing evidence is allowed. Mismatched evidence fails. This check does not authenticate the source, evaluate the measurements or replace listening.

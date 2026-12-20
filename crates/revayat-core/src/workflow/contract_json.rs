@@ -114,12 +114,18 @@ fn dump_mode(value: &Value, sorted: bool, ascii: bool, bridge: bool) -> Result<S
                 }
                 out.push_str("-0.0");
             }
-            Value::Object(map)
-                if bridge
-                    && map.len() == 1
-                    && map.get("$int").and_then(Value::as_str).is_some() =>
-            {
-                out.push_str(map["$int"].as_str().unwrap_or_default());
+            Value::Object(map) if bridge && map.len() == 1 && map.contains_key("$int") => {
+                let integer = map["$int"]
+                    .as_str()
+                    .ok_or_else(|| value_error("Invalid bridge integer"))?;
+                let digits = integer.strip_prefix('-').unwrap_or(integer);
+                if digits.is_empty()
+                    || (digits.len() > 1 && digits.starts_with('0'))
+                    || !digits.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return Err(value_error("Invalid bridge integer"));
+                }
+                out.push_str(integer);
             }
             Value::Object(map)
                 if bridge

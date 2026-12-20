@@ -259,3 +259,49 @@ fn reviewed_ass_and_srt_upgrade_emit_separate_rtl_and_latin_styles() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn p058_recover_word_boundary() -> Result<(), String> {
+    let body = "<i>\u{200f}\u{0645}\u{06cc}\u{200f}\u{0631}\u{0648}\u{0645}!</i>";
+    let source = document::parse(
+        &format!("1\n00:00:01,200 --> 00:00:02,900\n{body}\n"),
+        "srt",
+    )?;
+    let literal = body.replace('\u{200f}', "");
+    let repaired = literal.replace("\u{06cc}\u{0631}", "\u{06cc}\u{200c}\u{0631}");
+    for action in ["preserve", "edit"] {
+        let sheet = json!({"id": source.cues[0].id, "source_text": body, "action": action,
+            "reviewed": true, "start_ms": 1200, "end_ms": 2900, "links": [], "text": body});
+        let (cues, _) = review::reviewed_cues(&source, std::slice::from_ref(&sheet), "fa")?;
+        assert_eq!(cues[0].text, repaired);
+        let (cues, _) = review::reviewed_cues(&source, &[sheet], "ar")?;
+        assert_eq!(cues[0].text, literal);
+    }
+    let options = conversion::Options {
+        wrap_lines: false,
+        ..Default::default()
+    };
+    let (converted, _) = conversion::convert(&source, &options)?;
+    assert!(converted.cues[0].text.contains('\u{200c}'));
+    assert!(!converted.cues[0].text.contains(|c| CONTROLS.contains(c)));
+    assert_eq!(
+        conversion::convert(&converted, &options)?.0.cues,
+        converted.cues
+    );
+    Ok(())
+}
+
+#[test]
+fn p059_speaker_em_dash() -> Result<(), String> {
+    for dash in ['-', '\u{2013}', '\u{2014}'] {
+        let authored = format!("{{\\i1}}{dash} First speaker{{\\i0}}\\N{dash} Second speaker");
+        let wrapped =
+            revayat_core::text_pipeline::wrap_subtitle_lines(authored.clone(), Some(8), Some(2))?;
+        assert_eq!(wrapped, authored);
+        let ordinary = format!("First topic\\N{dash}second topic");
+        let wrapped =
+            revayat_core::text_pipeline::wrap_subtitle_lines(ordinary, Some(50), Some(2))?;
+        assert!(wrapped.contains(&format!("{dash}second")));
+    }
+    Ok(())
+}

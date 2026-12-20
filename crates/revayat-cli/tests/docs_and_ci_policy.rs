@@ -392,7 +392,19 @@ fn badges(path: &str) -> Result<()> {
         let (_, rest) = line
             .split_once("](https://kiarosama.github.io/Revayat-Subtitle-Skill/")
             .expect("Pages badge");
-        names.push(rest.split_once(")](").expect("badge link").0);
+        let (name, target) = rest.split_once(")](").expect("badge link");
+        let workflow = if name == "gitleaks.svg" {
+            "gitleaks"
+        } else {
+            "ci"
+        };
+        assert_eq!(
+            target,
+            format!(
+                "https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/{workflow}.yml)"
+            )
+        );
+        names.push(name);
     }
     assert_eq!(names, ["ci.svg", "coverage.svg", "gitleaks.svg"]);
     pinned("badges")?;
@@ -500,5 +512,149 @@ fn generated_build_and_private_state_paths_are_ignored() -> Result<()> {
     let entries: Vec<_> = ignore.lines().collect();
     assert!(entries.windows(rust.len()).any(|block| block == rust));
     assert!(!ignore.lines().any(|entry| entry.starts_with("/rust/*")));
+    Ok(())
+}
+
+#[test]
+fn p080_verify_filtered_coverage() -> Result<()> {
+    let ci = workflow("ci")?;
+    assert!(ci.contains("100 * covered <= 85 * total"));
+    assert!(ci.contains("steps.coverage.outputs.state"));
+    assert!(ci.contains("85.00100000%"));
+    assert!(workflow("badges")?.contains("85.00100000%"));
+    Ok(())
+}
+
+#[test]
+fn p081_badge_attempt_identity() -> Result<()> {
+    assert!(workflow("ci")?.contains("/attempts/$GITHUB_RUN_ATTEMPT"));
+    let page = workflow("badges")?;
+    for signal in [
+        ".run_attempt",
+        "belongs_to_attempt",
+        "value=unavailable",
+        "select(.context == \"coverage\")",
+    ] {
+        assert!(page.contains(signal));
+    }
+    Ok(())
+}
+
+#[test]
+fn p089_release_asset_identity() -> Result<()> {
+    let release = workflow("release")?;
+    for rule in [
+        "$remote.Count -ne $assets.Count",
+        "$match.Count -ne 1",
+        "$match[0].digest -cne $digest",
+        "No changes made.",
+    ] {
+        assert!(release.contains(rule));
+    }
+    assert!(!release.contains("--clobber"));
+    Ok(())
+}
+
+#[test]
+fn p119_badge_contract() -> Result<()> {
+    for path in ["README.md", "README.fa.md"] {
+        badges(path)?;
+    }
+    let page = workflow("badges")?;
+    for guarantee in [
+        "aria-label",
+        "<title>",
+        "passing color=1a7f37",
+        "failing color=cf222e",
+        "for label in CI Gitleaks",
+    ] {
+        assert!(page.contains(guarantee));
+    }
+    Ok(())
+}
+
+#[test]
+fn p121_controlled_reference_updates() -> Result<()> {
+    let ci = workflow("ci")?;
+    for hint in [
+        "download the pinned sync baseline",
+        "Sync baseline digest mismatch",
+        "Sync invocation failed",
+        "Synthetic subtitle changed",
+        "Changed timing rows:",
+    ] {
+        assert!(ci.contains(hint));
+    }
+    Ok(())
+}
+
+#[test]
+fn p126_coverage_location_labels() -> Result<()> {
+    let ci = workflow("ci")?;
+    assert!(ci.contains("zero-count location:"));
+    assert!(ci.contains("sort -u >"));
+    assert!(ci.contains(".totals.functions"));
+    assert!(!ci.contains("uncovered: "));
+    Ok(())
+}
+
+#[test]
+fn p066_score_instructions() -> Result<()> {
+    let guide = text("evaluation/README.md")?;
+    assert!(guide.contains("revayat-subtitle score --answers my-answers.json"));
+    for doc in [guide, text("evaluation/rubric.md")?] {
+        assert!(!doc.contains("score.py") && !doc.contains("tests/check.py"));
+    }
+    Ok(())
+}
+
+#[test]
+fn p067_waveform_command_docs() -> Result<()> {
+    for path in [
+        "commands/revayat-subtitle-sync.md",
+        "skills/revayat-subtitle/ffmpeg/SKILL.md",
+        "skills/revayat-subtitle/references/audio-sync.md",
+    ] {
+        let doc = text(path)?;
+        let mut count = 0;
+        for example in doc
+            .lines()
+            .filter(|line| line.trim_start().starts_with("revayat-subtitle sync "))
+        {
+            let value = |flag| {
+                example
+                    .split_once(flag)
+                    .unwrap()
+                    .1
+                    .split('"')
+                    .nth(1)
+                    .unwrap()
+            };
+            assert_ne!(value("--json-report "), value("--diagnostics "));
+            count += 1;
+        }
+        assert!(count > 0);
+    }
+    assert!(
+        text("skills/revayat-subtitle/references/audio-sync.md")?.contains("--diagnostics-dir")
+    );
+    Ok(())
+}
+
+#[test]
+fn p068_recipe_doc_drift() -> Result<()> {
+    let recipe = revayat_core::workflow::RECIPE_VERSION;
+    for name in ["workflow", "subtitle-formats"] {
+        assert!(
+            text(&format!("{SKILL}/references/{name}.md"))?.contains(&format!(
+                "Generation recipe {} and normalization {}",
+                recipe.generation, recipe.normalization
+            ))
+        );
+    }
+    assert!(text("crates/revayat-core/README.md")?.contains(&format!(
+        "Generation recipe `{}` and normalization recipe `{}`",
+        recipe.generation, recipe.normalization
+    )));
     Ok(())
 }

@@ -60,7 +60,7 @@ fn endpoints(
     } else {
         deltas[mid] as f64
     };
-    validate_worker_output(bytes.as_bytes(), &original, &report, config)
+    validate_worker_output(bytes.as_bytes(), &original, &report, config).map(drop)
 }
 
 fn split(start_cue: usize, end_cue: usize, shift_ms: i64) -> SplitSegment {

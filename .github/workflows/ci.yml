@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       coverage: ${{ steps.coverage.outputs.percent }}
+      coverage_state: ${{ steps.coverage.outputs.state }}
     strategy:
       fail-fast: false
       matrix:
@@ -94,8 +95,8 @@ jobs:
           current="$PWD/target/$RUST_TARGET/release/revayat-subtitle"
           cd "$RUNNER_TEMP"
           curl --fail --silent --show-error --location --retry 3 --proto '=https' \
-            https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases/download/v3.6.0/revayat-subtitle-v3.6.0-linux-x64 -o previous
-          printf '%s  previous\n' 5206dbb8a88394ea44160eb063060e6d67088290d684757141d10a43531609fa | sha256sum -c -
+            https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases/download/v3.6.0/revayat-subtitle-v3.6.0-linux-x64 -o previous || { echo "::error::Could not download the pinned sync baseline"; exit 1; }
+          printf '%s  previous\n' 5206dbb8a88394ea44160eb063060e6d67088290d684757141d10a43531609fa | sha256sum -c - || { echo '::error::Sync baseline digest mismatch'; exit 1; }
           chmod +x previous
           ffmpeg -nostdin -loglevel error -f lavfi -i "aevalsrc=if(lt(mod(t\,3)\,1.2)\,0.1*(sin(2*PI*400*t)+sin(2*PI*1200*t)+sin(2*PI*2400*t))\,0):s=16000:d=600" -c:a pcm_s16le speech.wav
           awk 'function stamp(t){return sprintf("00:%02d:%02d",int(t/60),t%60)} BEGIN {for(i=1;i<199;i++)printf "%d\n%s,050 --> %s,250\nSpeech\n\n",i,stamp(3*i),stamp(3*i+1)}' > cues.srt
@@ -104,16 +105,26 @@ jobs:
               binary=./previous
               if [[ $version == current ]]; then binary="$current"; fi
               start=$(date +%s%N)
-              "$binary" sync --wav speech.wav --in cues.srt --out "$version-$i.srt" --max-offset-sec 1 --max-split-offset-ms 500 --no-fps-search > /dev/null
+              "$binary" sync --wav speech.wav --in cues.srt --out "$version-$i.srt" --max-offset-sec 1 --max-split-offset-ms 500 --no-fps-search > /dev/null || { echo "::error::Sync invocation failed for $version"; exit 1; }
               elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
               if (( i > 0 )); then echo "$elapsed" >> "$version.ms"; fi
             done
-            cmp "previous-$i.srt" "current-$i.srt"
+            if ! cmp "previous-$i.srt" "current-$i.srt"; then
+              echo "::error::Synthetic subtitle changed against the verified 3.6 reference"
+              awk '/ --> / { if (NR==FNR) old[++n]=$0; else if ($0!=old[++m]) changed++ }
+                   END { printf "Changed timing rows: %d (reference %d, candidate %d)\n", changed+(n>m?n-m:0), n, m }' "previous-$i.srt" "current-$i.srt"
+              diff -u "previous-$i.srt" "current-$i.srt" | head -60 || true
+              exit 1
+            fi
           done
+          echo "Runner CPUs available to nproc: $(nproc) (long-input VAD cap: 8)" >> "$GITHUB_STEP_SUMMARY"
           for version in previous current; do
             median=$(sort -n "$version.ms" | sed -n '3p')
             echo "$version median sync: $median ms (600 s synthetic WAV, five runs)" | tee -a "$GITHUB_STEP_SUMMARY"
           done
+      - name: Check the offline sync benchmark
+        if: matrix.runner == 'ubuntu-24.04'
+        run: cargo test --locked -p subsync-rs --example sync_bench
       - name: Test Rust workspace with FFmpeg and libass
         id: coverage
         shell: bash
@@ -138,17 +149,31 @@ jobs:
           # Cancellation tests can interrupt a worker mid-profile. Require usable data and keep the full denominator.
           cargo llvm-cov --workspace --locked --no-fail-fast --failure-mode all --json --output-path "$tools/report.json"
           jq -er '.data[0].totals | {functions, lines, regions}' "$tools/report.json"
+          # A location can have both zero-count and covered instantiations.
           jq -r '.data[0].functions[] | select(.count == 0) | [.filenames[0], .regions[0][0]] | @tsv' "$tools/report.json" |
-            sed 's|^.*/crates/|uncovered: |' | sort -u
+            sed 's|^.*/crates/|zero-count location: |' | sort -u > "$tools/locations"
+          cat "$tools/locations"
+          echo "Distinct zero-count locations (including instantiations): $(wc -l < "$tools/locations")" >> "$GITHUB_STEP_SUMMARY"
           read -r covered total < <(jq -er '.data[0].totals.functions | [.covered, .count] | @tsv' "$tools/report.json")
           (( total > 0 && covered <= total ))
-          percent=$(awk -v n="$covered" -v d="$total" 'BEGIN {printf "%.2f%%", n*100/d}')
+          percentage() {
+            awk -v n="$1" -v d="$2" 'BEGIN {
+              p = n * 100 / d
+              if (p > 85 && sprintf("%.2f", p) == "85.00") printf "%.8f%%", p
+              else printf "%.2f%%", p
+            }'
+          }
+          [[ $(percentage 85001 100000) == 85.00100000% ]]
+          [[ $(percentage 17 20) == 85.00% ]]
+          percent=$(percentage "$covered" "$total")
           echo "Workspace function coverage: $covered of $total ($percent)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "percent=$percent" >> "$GITHUB_OUTPUT"
           if (( 100 * covered <= 85 * total )); then
+              echo "state=failure" >> "$GITHUB_OUTPUT"
               echo "::error::Workspace function coverage must exceed 85%"
               exit 1
           fi
+          echo "state=success" >> "$GITHUB_OUTPUT"
 
   repo-hygiene:
     name: Repo hygiene & code metrics
@@ -255,10 +280,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PERCENT: ${{ needs.rust.outputs.coverage }}
+          STATE: ${{ needs.rust.outputs.coverage_state }}
         run: |
-          [[ "$PERCENT" =~ ^[0-9]+[.][0-9]{2}%$ ]]
-          state=$(awk -v n="$PERCENT" 'BEGIN {print (n+0 > 85 ? "success" : "failure")}')
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context=coverage -f state="$state" -f description="$PERCENT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          [[ "$PERCENT" =~ ^[0-9]+[.][0-9]{2,8}%$ ]]
+          [[ "$STATE" == success || "$STATE" == failure ]]
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context=coverage -f state="$STATE" -f description="$PERCENT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
       - name: Require every validation job to pass
         shell: bash
         env:

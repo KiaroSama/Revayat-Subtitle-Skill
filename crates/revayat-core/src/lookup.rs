@@ -181,6 +181,7 @@ impl LookupEntry {
 }
 
 fn bank_rows(content: &str) -> Vec<LookupEntry> {
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     content
         .split(['\r', '\n'])
         .filter(|line| !line.trim_start_matches(space).starts_with('#'))

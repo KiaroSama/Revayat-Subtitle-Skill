@@ -22,7 +22,7 @@ Use the saved `project.json.target_language` to select the bundled voice guide.
 Read the previous activity log and create a new run log beside the translated
 files, identifying the resumed batch and recording subsequent actions as they occur.
 
-For parallel work, read `references/parallel-editorial.md`: retain an explicit batch
+For parallel work, read [parallel editorial](../skills/revayat-subtitle/references/parallel-editorial.md): retain an explicit batch
 choice, or ask before dispatch. Reconcile saved worker IDs, source/glossary revisions
 and disjoint ranges before retrying missing work; stop abandoned workers first.
 

@@ -278,3 +278,90 @@ fn supervise_can_forward_version_output_from_a_real_cli_child() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn p069_handoff_pending_count() -> Result<()> {
+    let w = Work::prepare()?;
+    let (_, mut result) = w.proposals()?;
+    let worksheet = w.work().join("worksheets/s0001.json");
+    let mut original = read(&worksheet)?;
+    original[1]["reviewed"] = json!(false);
+    original[1]["text"] = Value::Null;
+    write(&worksheet, &original)?;
+    let context = format!("s0001:{}", original[1]["id"].as_str().unwrap());
+    result["status"] = json!("pending");
+    result["rows"][0]["text"] = Value::Null;
+    result["rows"][0]["links"] = json!([context]);
+    write(&w.root().join("result.json"), &result)?;
+    assert_eq!(report(w.handoff()?, 1)?["pending_rows"], 1);
+    assert_eq!(read(&worksheet)?, original);
+
+    let mut linked = original.clone();
+    linked[1]["reviewed"] = json!(true);
+    linked[1]["links"] = json!([format!(
+        "s0001:{}",
+        result["rows"][0]["id"].as_str().unwrap()
+    )]);
+    write(&worksheet, &linked)?;
+    assert_eq!(report(w.handoff()?, 1)?["pending_rows"], 2);
+    write(&worksheet, &original)?;
+
+    result["status"] = json!("complete");
+    result["rows"][0]["text"] = json!("Authored translation");
+    write(&w.root().join("result.json"), &result)?;
+    let report_pending = report(w.handoff()?, 1)?;
+    assert_eq!(report_pending["assignments"][0]["pending_rows"], 0);
+    assert_eq!(report_pending["pending_rows"], 1);
+
+    original[1]["reviewed"] = json!(true);
+    original[1]["text"] = json!("Context translation");
+    write(&worksheet, &original)?;
+    assert_eq!(report(w.handoff()?, 0)?["pending_rows"], 0);
+    result["rows"][0]["links"] = json!([format!(
+        "s0001:{}",
+        result["rows"][0]["id"].as_str().unwrap()
+    )]);
+    write(&w.root().join("result.json"), &result)?;
+    assert_status(&w.handoff()?, 2);
+    assert_eq!(read(&worksheet)?, original);
+    Ok(())
+}
+
+#[test]
+fn p096_handoff_index() -> Result<()> {
+    let w = Work::prepare()?;
+    let (first, result) = w.proposals()?;
+    let a_path = w.root().join("assignment.json");
+    let a_result = w.root().join("result.json");
+    let b_path = w.root().join("assignment-b.json");
+    let b_result = w.root().join("result-b.json");
+    let mut second = first.clone();
+    second["id"] = json!("worker-b");
+    second["assigned_ids"] = first["context_ids"].clone();
+    second["context_ids"] = first["assigned_ids"].clone();
+    let mut proposal = result.clone();
+    proposal["assignment_id"] = second["id"].clone();
+    let rows = read(&w.work().join("worksheets/s0001.json"))?;
+    proposal["rows"] = json!([rows[1]]);
+    write(&b_path, &second)?;
+    write(&b_result, &proposal)?;
+    let review = |results: [&std::path::Path; 2]| {
+        revayat_core::handoff::review_handoff(
+            &w.work(),
+            &[a_path.clone(), b_path.clone()],
+            &results.map(std::path::Path::to_owned),
+        )
+    };
+    let order = [a_result.as_path(), b_result.as_path()];
+    let forward = review(order).map_err(anyhow::Error::msg)?;
+    assert_eq!(
+        forward,
+        review([order[1], order[0]]).map_err(anyhow::Error::msg)?
+    );
+    assert_eq!(forward["assignments"].as_array().unwrap().len(), 2);
+    assert!(forward["assignments"][0].get("context_ids").is_none());
+    second["context_ids"] = second["assigned_ids"].clone();
+    write(&b_path, &second)?;
+    assert!(review(order).unwrap_err().contains("coverage/context"));
+    Ok(())
+}

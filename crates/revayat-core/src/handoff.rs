@@ -119,6 +119,13 @@ fn assignment_id<'a>(value: &'a Value, at: &str) -> Result<&'a str, String> {
         .ok_or_else(|| value_error(format!("{at}: invalid identifier or digest")))
 }
 
+struct Assignment {
+    source: String,
+    source_sha256: Value,
+    glossary_sha256: Value,
+    assigned: BTreeSet<String>,
+}
+
 pub fn review_handoff(
     work: &Path,
     assignments: &[PathBuf],
@@ -142,7 +149,29 @@ pub fn review_handoff(
         .iter()
         .map(|s| (string(&s["id"]), string(&s["sha256"])))
         .collect();
-    let episodes = items(&project["episodes"]);
+    let source_episodes: HashMap<_, _> = items(&project["episodes"])
+        .iter()
+        .flat_map(|episode| {
+            source_keys(episode)
+                .into_iter()
+                .map(move |source| (source, &episode["id"]))
+        })
+        .collect();
+    let same_scope = |left: &str, right: &str| {
+        left == right
+            || source_episodes
+                .get(left)
+                .is_some_and(|id| source_episodes.get(right) == Some(id))
+    };
+    let originals: HashMap<_, HashMap<_, _>> = docs
+        .iter()
+        .map(|(source, doc)| {
+            (
+                source.as_str(),
+                doc.cues.iter().map(|cue| (cue.id.as_str(), cue)).collect(),
+            )
+        })
+        .collect();
     let (mut assignment_map, mut covered) = (HashMap::new(), HashSet::new());
     let mut total = 0;
     for path in assignments {
@@ -179,26 +208,19 @@ pub fn review_handoff(
                 ));
             }
         }
-        if let Some(id) = assignment.get("episode") {
-            let mut mapped = episodes
-                .iter()
-                .filter(|episode| source_keys(episode).contains(&source));
-            if mapped.next().is_none_or(|episode| &episode["id"] != id) || mapped.next().is_some() {
-                return Err(value_error(
-                    "Assignment episode differs from current workspace mapping",
-                ));
-            }
+        if let Some(id) = assignment.get("episode")
+            && source_episodes.get(source) != Some(&id)
+        {
+            return Err(value_error(
+                "Assignment episode differs from current workspace mapping",
+            ));
         }
         let assigned = ids(&assignment["assigned_ids"], "assigned_ids")?;
         let context = ids(&assignment["context_ids"], "context_ids")?;
-        let known: HashSet<_> = docs[source]
-            .cues
-            .iter()
-            .map(|cue| cue.id.as_str())
-            .collect();
+        let known = &originals[source];
         if assigned.is_empty()
             || !assigned.is_disjoint(&context)
-            || assigned.union(&context).any(|&id| !known.contains(id))
+            || assigned.union(&context).any(|&id| !known.contains_key(id))
         {
             return Err(value_error("Assignment coverage/context IDs are invalid"));
         }
@@ -211,7 +233,15 @@ pub fn review_handoff(
         if total > 250_000 {
             return Err(value_error("Handoff exceeds its total row limit"));
         }
-        assignment_map.insert(identifier.to_owned(), assignment);
+        assignment_map.insert(
+            identifier.to_owned(),
+            Assignment {
+                source: source.to_owned(),
+                source_sha256: assignment["source_sha256"].clone(),
+                glossary_sha256: assignment["glossary_sha256"].clone(),
+                assigned: assigned.into_iter().map(str::to_owned).collect(),
+            },
+        );
     }
     let mut effective: HashMap<_, _> = sheets
         .iter()
@@ -221,13 +251,7 @@ pub fn review_handoff(
         })
         .collect();
     let (mut received, mut reports) = (HashSet::new(), Vec::new());
-    let episode_sources: Vec<_> = episodes.iter().map(source_keys).collect();
-    let source_scopes: HashMap<_, _> = episode_sources
-        .iter()
-        .flat_map(|keys| keys.iter().map(move |&source| (source, keys.as_slice())))
-        .collect();
-    let mut links_by_scope = HashMap::new();
-    let mut pending_total = 0;
+    let mut pending_keys = HashSet::new();
     for path in results {
         let result = read_envelope(path, RESULT, &required(RESULT, "activity_log"))?;
         let identifier = assignment_id(&result["assignment_id"], "result.assignment_id")?;
@@ -235,10 +259,10 @@ pub fn review_handoff(
             .get(identifier)
             .filter(|_| received.insert(identifier.to_owned()))
             .ok_or_else(|| value_error("Result assignment is unknown or duplicated"))?;
-        for field in ["source_sha256", "glossary_sha256"] {
-            if result[field] != assignment[field] {
-                return Err(value_error("Result source or glossary revision is stale"));
-            }
+        if result["source_sha256"] != assignment.source_sha256
+            || result["glossary_sha256"] != assignment.glossary_sha256
+        {
+            return Err(value_error("Result source or glossary revision is stale"));
         }
         let state = string(&result["status"]);
         if !matches!(state, "complete" | "pending") {
@@ -258,45 +282,33 @@ pub fn review_handoff(
                 return Err(value_error("Result row has an unsupported field"));
             }
         }
-        let expected = ids(&assignment["assigned_ids"], "assigned_ids")?;
-        if rows.len() != expected.len()
-            || rows
+        if rows.len() != assignment.assigned.len()
+            || !rows
                 .iter()
                 .map(|row| string(&row["id"]))
                 .collect::<BTreeSet<_>>()
-                != expected
+                .into_iter()
+                .eq(assignment.assigned.iter().map(String::as_str))
         {
             return Err(value_error(
                 "Result needs exactly one row per assigned cue, without context-only rows",
             ));
         }
-        let source = string(&assignment["source"]);
+        let source = assignment.source.as_str();
         let doc = &docs[source];
-        let originals: HashMap<_, _> = doc.cues.iter().map(|cue| (cue.id.as_str(), cue)).collect();
-        let sources = source_scopes
-            .get(source)
-            .copied()
-            .unwrap_or_else(|| std::slice::from_ref(&source));
-        let known_links = links_by_scope.entry(sources[0]).or_insert_with(|| {
-            sources
-                .iter()
-                .flat_map(|key| {
-                    docs[*key]
-                        .cues
-                        .iter()
-                        .map(move |cue| format!("{key}:{}", cue.id))
-                })
-                .collect::<HashSet<_>>()
-        });
         let mut count = 0;
         for row in &rows {
             let id = string(&row["id"]);
             let key = format!("{source}:{id}");
-            let cue = originals[id];
-            if items(&row["links"])
-                .iter()
-                .any(|v| !known_links.contains(string(v)))
-            {
+            let cue = originals[source][id];
+            if items(&row["links"]).iter().map(string).any(|link| {
+                !link.split_once(':').is_some_and(|(target, id)| {
+                    same_scope(source, target)
+                        && originals
+                            .get(target)
+                            .is_some_and(|ids| ids.contains_key(id))
+                })
+            }) {
                 return Err(value_error(
                     "Result links must identify original cues in the same episode",
                 ));
@@ -306,6 +318,7 @@ pub fn review_handoff(
             }
             if pending(row) {
                 count += 1;
+                pending_keys.insert(key.clone());
             } else {
                 reviewed_cues(
                     &single_cue(doc, cue),
@@ -320,7 +333,6 @@ pub fn review_handoff(
                 "Result declared status differs from its pending rows",
             ));
         }
-        pending_total += count;
         reports
             .push(json!({"assignment_id": identifier, "rows": rows.len(), "pending_rows": count}));
     }
@@ -334,10 +346,6 @@ pub fn review_handoff(
         let (source, _) = key
             .split_once(':')
             .ok_or_else(|| value_error("Invalid worksheet cue key"))?;
-        let sources = source_scopes
-            .get(source)
-            .copied()
-            .unwrap_or_else(|| std::slice::from_ref(&source));
         let mut unresolved = false;
         for link in items(&row["links"]).iter().map(string) {
             let target = effective
@@ -346,7 +354,7 @@ pub fn review_handoff(
                     link != key.as_str()
                         && link
                             .split_once(':')
-                            .is_some_and(|(source, _)| sources.contains(&source))
+                            .is_some_and(|(target, _)| same_scope(source, target))
                 })
                 .ok_or_else(|| value_error("Result link cannot target itself or a foreign cue"))?;
             if pending(target) {
@@ -357,8 +365,11 @@ pub fn review_handoff(
                 ));
             }
         }
-        pending_total += usize::from(unresolved);
+        if unresolved {
+            pending_keys.insert(key.clone());
+        }
     }
+    let pending_total = pending_keys.len();
     reports.sort_by(|a, b| string(&a["assignment_id"]).cmp(string(&b["assignment_id"])));
     bounded_report(
         json!({"version": 1, "ready": pending_total == 0, "state": if pending_total == 0 {"complete"} else {"pending"}, "assignments": reports, "pending_rows": pending_total, "coordinator_review_required": true, "linguistic_quality_certified": false}),

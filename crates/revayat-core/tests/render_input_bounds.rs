@@ -43,3 +43,38 @@ fn sampling_valid_source_precision_and_shared_frames_are_unchanged() -> Result<(
     );
     Ok(())
 }
+
+#[test]
+fn p075_requested_font_cap() -> Result<(), String> {
+    let mut doc = Document {
+        kind: "ass".into(),
+        style_fields: vec!["fontname".into()],
+        ..Default::default()
+    };
+    doc.styles
+        .insert("Default".into(), vec!["Font00000".into()]);
+    for index in 0..10_000 {
+        doc.cues.push(Cue {
+            text: format!("{{\\fnFont{index:05}}}x"),
+            ..Default::default()
+        });
+    }
+    doc.cues.push(doc.cues[0].clone());
+    let fonts = sampling::requested_fonts(&doc)?;
+    assert_eq!(fonts.len(), 10_000);
+    assert_eq!(fonts[0], "Font00000");
+    assert_eq!(fonts[9_999], "Font09999");
+    doc.styles.insert("Extra".into(), vec!["Over limit".into()]);
+    assert!(
+        sampling::requested_fonts(&doc)
+            .unwrap_err()
+            .contains("unique requested fonts")
+    );
+    doc.kind = "srt".into();
+    doc.cues[0].text = "<font face='Font00000'>duplicate</font>".into();
+    assert_eq!(
+        sampling::requested_fonts(&doc)?,
+        ["Font00000", "Over limit"]
+    );
+    Ok(())
+}

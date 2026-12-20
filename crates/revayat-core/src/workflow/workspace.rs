@@ -32,8 +32,8 @@ pub struct RecipeVersion {
 
 pub const RECIPE_VERSION: RecipeVersion = RecipeVersion {
     // Editor-safe output has distinct bytes and must receive new render approval.
-    normalization: 18,
-    generation: 21,
+    normalization: 19,
+    generation: 22,
 };
 
 pub fn utf8_path(path: &Path) -> Result<&str, String> {
@@ -209,16 +209,32 @@ pub fn format(output: &str) -> Result<(), String> {
 }
 
 pub fn assemble(work: &Path, output_format: Option<&str>) -> Result<Edition, String> {
+    let workspace = load(work)?;
+    let glossary = read_record(work, "glossary.json")?;
+    assemble_snapshot(&workspace, &glossary, output_format)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ASSEMBLIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn assemble_snapshot(
+    workspace: &Workspace,
+    glossary: &Value,
+    output_format: Option<&str>,
+) -> Result<Edition, String> {
+    #[cfg(test)]
+    ASSEMBLIES.set(ASSEMBLIES.get() + 1);
     let Workspace {
         project,
         documents: docs,
         sheets,
-    } = load(work)?;
+    } = workspace;
     let project_format = project.get("output_format").map_or("ass", string);
     format(project_format)?;
     let output = output_format.unwrap_or(project_format);
     format(output)?;
-    let glossary = read_record(work, "glossary.json")?;
     verify_glossary(glossary.clone(), string(&project["series"]))?;
     let font_policy = string(&project["font_policy"]);
     if !matches!(font_policy, "keep" | "remove") {
@@ -238,6 +254,7 @@ pub fn assemble(work: &Path, output_format: Option<&str>) -> Result<Edition, Str
     let (mut assigned, mut names, mut files, mut report) =
         (Vec::new(), HashSet::new(), BTreeMap::new(), Vec::new());
     for episode in episodes {
+        crate::process_control::check_cancellation()?;
         let name = string(&episode["id"]);
         let numbers = episode_identity(name).ok_or_else(|| {
             value_error(
@@ -349,7 +366,7 @@ pub fn assemble(work: &Path, output_format: Option<&str>) -> Result<Edition, Str
                         watermarks.push(json!({"source": key, "cue": cue.id, "reason": reason}));
                         continue;
                     }
-                    if direction == "rtl" {
+                    if crate::markup::persian_prose(language, &direction) {
                         cue.text = crate::text_pipeline::normalize_persian_zwnj(cue.text)?;
                     }
                     cue.text =
@@ -441,7 +458,7 @@ pub fn assemble(work: &Path, output_format: Option<&str>) -> Result<Edition, Str
     Ok(Edition {
         manifest,
         files,
-        glossary,
+        glossary: glossary.clone(),
     })
 }
 
@@ -452,6 +469,7 @@ pub fn build(work: &Path, output_format: Option<&str>) -> Result<Value, String> 
         glossary,
     } = assemble(work, output_format)?;
     let destination = local_path(work, &format!("builds/{}", string(&manifest["identity"])))?;
+    let destination_label = display_path(&destination)?;
     if destination.exists() {
         let old = read_record(&destination, "manifest.json")?;
         if !crate::runtime::same_json(read_record(&destination, "glossary.json")?, glossary)? {
@@ -489,10 +507,12 @@ pub fn build(work: &Path, output_format: Option<&str>) -> Result<Value, String> 
         let sub = edition.join("Sub");
         create_dir_all_synced(&sub).map_err(io_error)?;
         for (name, bytes) in files {
+            crate::process_control::check_cancellation()?;
             publish_bytes(&sub.join(name), &bytes).map_err(io_error)?;
         }
         write_json(&edition.join("manifest.json"), &manifest)?;
         write_json(&edition.join("glossary.json"), &glossary)?;
+        crate::process_control::check_cancellation()?;
         rename_noreplace(&edition, &destination).map_err(io_error)?;
         sync_directory_path(parent).map_err(|e| {
             io_error(std::io::Error::new(
@@ -501,7 +521,7 @@ pub fn build(work: &Path, output_format: Option<&str>) -> Result<Value, String> 
             ))
         })?;
     }
-    let mut result = json!({"build": display_path(&destination)?});
+    let mut result = json!({"build": destination_label});
     if let (Some(result), Value::Object(manifest)) = (result.as_object_mut(), manifest) {
         result.extend(manifest);
     }

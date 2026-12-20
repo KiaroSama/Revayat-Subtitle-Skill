@@ -90,7 +90,7 @@ fn supervise_forwards_utf8_and_real_child_status() -> Result<()> {
             }
             "quiet" => thread::sleep(Duration::from_secs(4)),
             "progress" => {
-                for _ in 0..40 {
+                for _ in 0..120 {
                     println!("tick");
                     stdout().flush()?;
                     thread::sleep(Duration::from_millis(25));
@@ -275,8 +275,8 @@ fn timely_progress_does_not_extend_absolute_wall_deadline() -> Result<()> {
         &child()?,
         &RunOptions {
             env: Some(&env),
-            timeout: Duration::from_millis(700),
-            idle_timeout: Some(Duration::from_millis(400)),
+            timeout: Duration::from_secs(2),
+            idle_timeout: Some(Duration::from_secs(1)),
             ..RunOptions::default()
         },
     )
@@ -536,4 +536,55 @@ redaction! {
     header_token_is_redacted => ("Authorization: Bearer pretend.jwt", "pretend.jwt"),
     url_userinfo_is_redacted => ("https://demo:unreal@example.invalid/path", "demo:unreal"),
     api_key_is_redacted => ("api_key=synthetic-example", "synthetic-example"),
+}
+
+#[test]
+fn installed_binary_logs_in_project_root_from_unrelated_directory() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let bin = root.path().join("bin");
+    let cwd = root.path().join("elsewhere");
+    fs::create_dir(&bin)?;
+    fs::create_dir(&cwd)?;
+    let program = bin.join(format!("revayat-subtitle{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_revayat-subtitle"), &program)?;
+    let run = |override_dir: Option<&Path>| -> Result<()> {
+        let mut cmd = Command::new(&program);
+        cmd.current_dir(&cwd)
+            .env_remove("REVAYAT_LOG_LEVEL")
+            .env_remove("REVAYAT_LOG_DIR");
+        if let Some(path) = override_dir {
+            cmd.env("REVAYAT_LOG_DIR", path);
+        }
+        let result = cmd
+            .args([
+                "install",
+                "--dry-run",
+                "--agent",
+                "opencode",
+                "--scope",
+                "project",
+                "--path",
+            ])
+            .arg(&cwd)
+            .arg("--source")
+            .arg(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .ancestors()
+                    .nth(2)
+                    .unwrap(),
+            )
+            .output()?;
+        assert!(result.status.success(), "{result:?}");
+        Ok(())
+    };
+    run(None)?;
+    let custom = root.path().join("override");
+    run(Some(&custom))?;
+    for dir in [root.path().join("logs"), custom] {
+        let entries = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(entries.len(), 1);
+        assert!(fs::read_to_string(entries[0].path())?.contains("Command=install"));
+    }
+    assert!(!bin.join("logs").exists() && !cwd.join("logs").exists());
+    Ok(())
 }

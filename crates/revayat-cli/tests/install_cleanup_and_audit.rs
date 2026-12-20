@@ -480,6 +480,55 @@ fn uninstall_refuses_unregistered_user_tree() -> Result<()> {
 }
 
 #[test]
+fn p112_batch_uninstall_history() -> Result<()> {
+    let a = Account::new()?;
+    let first = a.home.join("first");
+    let second = a.home.join("second");
+    let execute = |plan| transaction::execute_owned(plan, &a.state, &a.home);
+    execute(transaction::plan_install(
+        &a.source,
+        &[first.clone(), second.clone()],
+        false,
+        false,
+        Some(&a.holding),
+        false,
+    )?)?;
+    let manual = a.home.join("manual");
+    fs::create_dir(&manual)?;
+    fs::write(manual.join("SKILL.md"), b"manual")?;
+    let removal = |other: &Path| {
+        transaction::plan_uninstall(
+            &a.source,
+            &[first.clone(), other.to_owned()],
+            false,
+            Some(&a.holding),
+            false,
+        )
+    };
+    let pending = fs::read(a.pending())?;
+    fs::write(second.join("SKILL.md"), b"changed")?;
+    assert!(execute(removal(&second)?).is_err());
+    assert!(execute(removal(&manual)?).is_err());
+    assert_eq!(fs::read(a.pending())?, pending);
+    assert_eq!(fs::read(first.join("SKILL.md"))?, b"bundled skill");
+    fs::write(second.join("SKILL.md"), b"bundled skill")?;
+    let backups = execute(removal(&second)?)?;
+    assert!(!first.exists() && !second.exists());
+    for backup in backups.into_iter().flatten() {
+        assert_eq!(fs::read(backup.join("SKILL.md"))?, b"bundled skill");
+    }
+    // Occupy a removed destination so preflight reaches the authenticated tombstone.
+    fs::create_dir(&second)?;
+    a.install(&first, false)?;
+    let pending = fs::read(a.pending())?;
+    let error = execute(removal(&second)?).expect_err("removal tombstone");
+    assert!(error.to_string().contains("already removed"), "{error}");
+    assert_eq!(fs::read(a.pending())?, pending);
+    assert_eq!(fs::read(first.join("SKILL.md"))?, b"bundled skill");
+    Ok(())
+}
+
+#[test]
 fn next_install_reconciles_multiple_completed_journals() -> Result<()> {
     let a = Account::new()?;
     let (first, _, _) = a.restored(false)?;

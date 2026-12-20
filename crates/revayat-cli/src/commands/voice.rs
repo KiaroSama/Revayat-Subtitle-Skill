@@ -3,13 +3,14 @@ use crate::cli::{LintArgs, LookupArgs};
 use anyhow::{Result, anyhow, ensure};
 use revayat_core::{
     lookup as terminology, persian_lint,
+    process_control::cancel_requested,
     runtime::{diagnostic::redact, files},
 };
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     env, fs,
-    io::{self, ErrorKind, Read, Write},
+    io::{self, ErrorKind, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -93,7 +94,7 @@ fn is_inline_query_error(error: &io::Error) -> bool {
     }
 }
 
-fn read_text_file(path: &Path) -> Result<(String, fs::Metadata)> {
+fn read_text_file(path: &Path) -> Result<(String, same_file::Handle, fs::Permissions)> {
     ensure!(
         !(cfg!(windows) && is_windows_reserved_device_name(path)),
         "Text input must not name a Windows device: {}",
@@ -110,12 +111,35 @@ fn read_text_file(path: &Path) -> Result<(String, fs::Metadata)> {
         "Text input is a directory: {}",
         path.display()
     );
-    let (bytes, metadata) =
-        files::read_limited_with_metadata(path, TEXT_LIMIT).map_err(core_error)?;
-    Ok((String::from_utf8(bytes)?, metadata))
+    let file = same_file::Handle::from_file(files::open_artifact(path)?)?;
+    let permissions = file.as_file().metadata()?.permissions();
+    let mut bytes = Vec::new();
+    file.as_file()
+        .take(TEXT_LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= TEXT_LIMIT,
+        "Text input exceeds the supported byte limit"
+    );
+    Ok((String::from_utf8(bytes)?, file, permissions))
 }
 
-fn replace_text(path: &Path, text: &str, permissions: fs::Permissions) -> Result<()> {
+fn check_lint_cancelled() -> Result<()> {
+    ensure!(
+        !cancel_requested(),
+        "Lint cancelled. Remaining inputs were skipped"
+    );
+    Ok(())
+}
+
+fn replace_text(
+    path: &Path,
+    text: &str,
+    original: &str,
+    identity: same_file::Handle,
+    permissions: fs::Permissions,
+    before_replace: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     ensure!(
         !permissions.readonly(),
         "Refusing to overwrite read-only file: {}",
@@ -127,20 +151,54 @@ fn replace_text(path: &Path, text: &str, permissions: fs::Permissions) -> Result
         .unwrap_or(Path::new("."));
     let mut tempfile = tempfile::NamedTempFile::new_in(parent)?;
     tempfile.write_all(text.as_bytes())?;
-    tempfile.as_file().set_permissions(permissions)?;
+    tempfile.as_file().set_permissions(permissions.clone())?;
     tempfile.as_file().sync_all()?;
-    let current = fs::symlink_metadata(path)?;
+    before_replace()?;
+    let (current, current_identity, current_permissions) = read_text_file(path)?;
     ensure!(
-        !files::is_link_reparse(&current, path)? && !current.is_dir(),
+        current_identity == identity && current == original && current_permissions == permissions,
         "Text input changed before replacing: {}",
         path.display()
     );
+    drop(current_identity);
+    drop(identity);
+    check_lint_cancelled()?;
     tempfile.persist(path)?;
     revayat_core::publication::sync_directory_path(parent)?;
     Ok(())
 }
 
 pub(super) fn lint(args: LintArgs) -> Result<i32> {
+    lint_with(args, files::MAX_JSON_BYTES, |_| Ok(()))
+}
+
+struct ReportSpool {
+    file: fs::File,
+    remaining: u64,
+}
+
+impl Write for ReportSpool {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() as u64 > self.remaining {
+            return Err(io::Error::other(
+                "Lint JSON report exceeds the supported byte limit",
+            ));
+        }
+        let written = self.file.write(bytes)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+fn lint_with(
+    args: LintArgs,
+    report_limit: u64,
+    before_replace: impl Fn(&Path) -> Result<()>,
+) -> Result<i32> {
     let stdin = PathBuf::from("-");
     let inputs = if args.files.is_empty() {
         std::slice::from_ref(&stdin)
@@ -159,14 +217,26 @@ pub(super) fn lint(args: LintArgs) -> Result<i32> {
         !(args.fix && !args.in_place && inputs.len() > 1),
         "lint --fix with multiple files requires --in-place"
     );
-    let mut reports = Vec::new();
+    let multiple = inputs.len() > 1;
+    let mut reports = if args.json {
+        Some(ReportSpool {
+            file: tempfile::tempfile()?,
+            remaining: report_limit,
+        })
+    } else {
+        None
+    };
+    if multiple && let Some(spool) = &mut reports {
+        spool.write_all(b"[")?;
+    }
     let mut has_findings = false;
-    for path in inputs {
-        let (text, permissions) = if path == &stdin {
+    for (index, path) in inputs.iter().enumerate() {
+        check_lint_cancelled()?;
+        let (text, original_file) = if path == &stdin {
             (read_text(path)?, None)
         } else {
-            let (text, metadata) = read_text_file(path)?;
-            (text, args.in_place.then(|| metadata.permissions()))
+            let (text, identity, permissions) = read_text_file(path)?;
+            (text, args.in_place.then_some((identity, permissions)))
         };
         let normalized = persian_lint::normalize_str(&text, &args.digits).map_err(core_error)?;
         let fixed = &normalized.text;
@@ -176,9 +246,11 @@ pub(super) fn lint(args: LintArgs) -> Result<i32> {
             persian_lint::suggestions_str(if args.fix { fixed } else { &text }, args.style)
                 .map_err(core_error)?;
         if args.fix {
-            if let Some(permissions) = permissions {
+            if let Some((identity, permissions)) = original_file {
                 if *fixed != text {
-                    replace_text(path, fixed, permissions)?;
+                    replace_text(path, fixed, &text, identity, permissions, || {
+                        before_replace(path)
+                    })?;
                 }
                 let _ = writeln!(
                     io::stderr().lock(),
@@ -197,15 +269,31 @@ pub(super) fn lint(args: LintArgs) -> Result<i32> {
             }
             continue;
         }
-        let changes = persian_lint::line_changes(json!(text), json!(fixed)).map_err(core_error)?;
+        let changes =
+            persian_lint::line_changes(Value::String(text), Value::String(normalized.text))
+                .map_err(core_error)?;
         has_findings |= total > 0 || !suggestions.is_empty();
-        if args.json {
-            let mut report =
-                json!({"stats": stats, "changes": changes, "suggestions": suggestions});
-            if inputs.len() > 1 {
-                report["file"] = json!(path.to_string_lossy());
+        if let Some(spool) = &mut reports {
+            #[derive(serde::Serialize)]
+            struct Report<'a> {
+                stats: &'a BTreeMap<String, usize>,
+                changes: &'a Value,
+                suggestions: &'a [Value],
+                #[serde(skip_serializing_if = "Option::is_none")]
+                file: Option<std::borrow::Cow<'a, str>>,
             }
-            reports.push(report);
+            if multiple && index != 0 {
+                spool.write_all(b",\n")?;
+            }
+            serde_json::to_writer_pretty(
+                spool,
+                &Report {
+                    stats,
+                    changes: &changes,
+                    suggestions: &suggestions,
+                    file: multiple.then(|| path.to_string_lossy()),
+                },
+            )?;
         } else {
             let mut stdout = io::stdout().lock();
             if inputs.len() > 1 {
@@ -214,12 +302,14 @@ pub(super) fn lint(args: LintArgs) -> Result<i32> {
             lint_report(&mut stdout, stats, total, &changes, &suggestions)?;
         }
     }
-    if args.json {
-        if let [report] = reports.as_slice() {
-            write_json(report)?;
-        } else {
-            write_json(&Value::Array(reports))?;
+    if let Some(mut spool) = reports {
+        if multiple {
+            spool.write_all(b"]")?;
         }
+        spool.write_all(b"\n")?;
+        spool.file.rewind()?;
+        check_lint_cancelled()?;
+        io::copy(&mut spool.file, &mut io::stdout().lock())?;
     }
     io::stdout().lock().flush()?;
     Ok(i32::from(has_findings))
@@ -259,6 +349,13 @@ fn lint_report(
             field(change, "after")
         )?;
     }
+    if changes.len() > 40 {
+        writeln!(
+            out,
+            "  {} additional line(s) hidden. Rerun with --json to see all entries.",
+            changes.len() - 40
+        )?;
+    }
     if !suggestions.is_empty() {
         writeln!(
             out,
@@ -272,6 +369,13 @@ fn lint_report(
                 field(suggestion, "type"),
                 field(suggestion, "context"),
                 field(suggestion, "hint")
+            )?;
+        }
+        if suggestions.len() > 30 {
+            writeln!(
+                out,
+                "  {} additional suggestion(s) hidden. Rerun with --json to see all entries.",
+                suggestions.len() - 30
             )?;
         }
     }
@@ -412,9 +516,150 @@ pub(super) fn lookup(args: LookupArgs) -> Result<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bundled_data_in_roots, is_windows_reserved_device_name};
+    use super::{bundled_data_in_roots, is_windows_reserved_device_name, lint_with};
+    use crate::cli::LintArgs;
+    use anyhow::Result;
     use revayat_core::runtime::assets::packaged_roots;
-    use std::{fs, path::Path};
+    use std::{
+        env, fs,
+        path::{Path, PathBuf},
+        process::Command,
+    };
+
+    fn lint_args(files: Vec<PathBuf>) -> LintArgs {
+        LintArgs {
+            check: false,
+            fix: true,
+            in_place: true,
+            json: false,
+            style: false,
+            digits: "persian".into(),
+            files,
+        }
+    }
+
+    #[test]
+    fn p055_guard_in_place_lint() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let file = root.path().join("text.txt");
+        let transferred = root.path().join("original.txt");
+        let original = "كي كی";
+        for change in ["bytes", "identity", "permissions", "unchanged"] {
+            fs::write(&file, original)?;
+            let old_permissions = fs::metadata(&file)?.permissions();
+            let result = lint_with(lint_args(vec![file.clone()]), 1000, |path| {
+                match change {
+                    "bytes" => fs::write(path, "لي كی")?,
+                    "identity" => {
+                        fs::rename(path, &transferred)?;
+                        fs::write(path, original)?;
+                    }
+                    "permissions" => {
+                        let mut permissions = old_permissions.clone();
+                        permissions.set_readonly(true);
+                        fs::set_permissions(path, permissions)?;
+                    }
+                    _ => (),
+                }
+                Ok(())
+            });
+            if change == "unchanged" {
+                assert_eq!(result?, 0);
+                assert_eq!(fs::read_to_string(&file)?, "کی کی");
+            } else {
+                assert!(
+                    result
+                        .expect_err("replacement must refuse a changed file")
+                        .to_string()
+                        .contains("changed before replacing")
+                );
+                assert_eq!(
+                    fs::read_to_string(&file)?,
+                    if change == "bytes" {
+                        "لي كی"
+                    } else {
+                        original
+                    }
+                );
+                assert_eq!(
+                    fs::metadata(&file)?.permissions().readonly(),
+                    change == "permissions"
+                );
+            }
+            if change == "identity" {
+                fs::remove_file(&transferred)?;
+            }
+            fs::set_permissions(&file, old_permissions)?;
+            assert_eq!(fs::read_dir(root.path())?.count(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn p082_cancel_lint() -> Result<()> {
+        const ROLE: &str = "REVAYAT_TEST_LINT_CANCEL";
+        if let Ok(role) = std::env::var(ROLE) {
+            let root = tempfile::tempdir()?;
+            let files = ["a", "b", "c"].map(|label| root.path().join(label));
+            for file in &files {
+                fs::write(file, "كي")?;
+            }
+            if role == "first" {
+                revayat_core::process_control::request_cancel();
+            }
+            let result = lint_with(lint_args(files.to_vec()), 1000, |path| {
+                if path == files[1] {
+                    revayat_core::process_control::request_cancel();
+                }
+                Ok(())
+            });
+            assert!(
+                result
+                    .expect_err("batch should stop")
+                    .to_string()
+                    .contains("Remaining inputs were skipped")
+            );
+            assert_eq!(
+                fs::read_to_string(&files[0])?,
+                if role == "first" { "كي" } else { "کی" }
+            );
+            assert_eq!(fs::read_to_string(&files[1])?, "كي");
+            assert_eq!(fs::read_to_string(&files[2])?, "كي");
+            assert_eq!(fs::read_dir(root.path())?.count(), 3);
+            assert_eq!(
+                crate::run_from(["revayat-subtitle", "lint", "--check"]),
+                130
+            );
+            return Ok(());
+        }
+        for role in ["first", "second"] {
+            let output = Command::new(env::current_exe()?)
+                .arg("p082_cancel_lint")
+                .env(ROLE, role)
+                .output()?;
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn p113_spool_budget() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("changes.txt");
+        fs::write(&path, "كي\n")?;
+        let mut args = lint_args(vec![path.clone(), path]);
+        args.fix = false;
+        args.in_place = false;
+        args.json = true;
+        let err = lint_with(args, 10, |_| Ok(())).expect_err("test budget must be enforced");
+        assert!(err.to_string().contains("report exceeds"), "{err}");
+        assert_eq!(fs::read_dir(root.path())?.count(), 1);
+        Ok(())
+    }
 
     #[test]
     fn windows_reserved_device_detector_matches_devices_and_allows_normal_paths() {

@@ -156,8 +156,17 @@ pub fn samples(doc: &Document, all_cues: bool, changed: &[i64]) -> Result<Vec<Va
         .collect())
 }
 
+pub(super) const MAX_REQUESTED_FONTS: usize = 10_000;
+
 pub fn requested_fonts(doc: &Document) -> Result<Vec<String>, String> {
     let mut names = BTreeSet::new();
+    let mut insert = |name: &str| {
+        names.insert(name.to_owned());
+        if names.len() > MAX_REQUESTED_FONTS {
+            return Err("ValueError: More than 10000 unique requested fonts".to_owned());
+        }
+        Ok(())
+    };
     if let Some(index) = doc
         .style_fields
         .iter()
@@ -169,7 +178,7 @@ pub fn requested_fonts(doc: &Document) -> Result<Vec<String>, String> {
                 .ok_or_else(|| "IndexError: style row is shorter than the font field".to_owned())?
                 .trim();
             if !name.is_empty() {
-                names.insert(name.to_owned());
+                insert(name)?;
             }
         }
     }
@@ -178,18 +187,15 @@ pub fn requested_fonts(doc: &Document) -> Result<Vec<String>, String> {
             for (name, arg) in ass_commands(&cue.text)? {
                 let arg = arg.trim();
                 if name == "fn" && !arg.is_empty() {
-                    names.insert(arg.to_owned());
+                    insert(arg)?;
                 }
             }
         } else {
             for tag in srt_tags(&cue.text)? {
                 let fonts = crate::markup::srt_font_names(tag)?;
-                names.extend(
-                    items(&fonts["$set"])
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned),
-                );
+                for name in items(&fonts["$set"]).iter().filter_map(Value::as_str) {
+                    insert(name)?;
+                }
             }
         }
     }

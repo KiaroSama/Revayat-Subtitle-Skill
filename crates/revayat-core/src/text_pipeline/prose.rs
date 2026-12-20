@@ -182,13 +182,30 @@ fn repair_intra_word_rlm(text: &str) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
-pub(super) fn normalize(text: &str, runtime_word_class: Option<&str>) -> Result<String, String> {
-    let protected = pattern!(
+fn protected_spans() -> Result<&'static FancyRegex, String> {
+    Ok(pattern!(
         FancyRegex,
         format!(
             r"{ASS}|{HTML}|`[^`\r\n]*`|\\[NnHh]|(?:[A-Za-z][A-Za-z0-9+.-]*://|[Ww][Ww][Ww]\.|[Tt]\.[Mm][Ee]/)[^\x09-\x0d <>{{}}\\]+|(?:(?<![A-Za-z0-9_])(?=[A-Za-z0-9])|(?<=[A-Za-z0-9_])(?=-))(?:[A-Za-z0-9-]+\.)+[A-Za-z]{{2,}}/[^\x09-\x0d <>{{}}\\]*|[A-Za-z0-9_.+-]+@[A-Za-z0-9_.-]+\.[A-Za-z]{{2,}}|<!--"
         )
-    );
+    ))
+}
+
+pub(super) fn repair_persian_prose(text: &str) -> Result<Cow<'_, str>, String> {
+    if !text.contains('\u{200f}') {
+        return Ok(Cow::Borrowed(text));
+    }
+    let mut output = String::with_capacity(text.len());
+    for segment in segments(text, protected_spans()?) {
+        let (prose, literal) = segment?;
+        output.push_str(&repair_intra_word_rlm(prose));
+        output.push_str(literal);
+    }
+    Ok(Cow::Owned(output))
+}
+
+pub(super) fn normalize(text: &str, runtime_word_class: Option<&str>) -> Result<String, String> {
+    let protected = protected_spans()?;
     let patterns = normalizer_patterns(runtime_word_class)?;
     let mut output = String::with_capacity(text.len());
     for segment in segments(text, protected) {

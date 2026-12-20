@@ -11,6 +11,8 @@ use align_global::{Global, global_match};
 mod align_cue;
 #[path = "waveform.rs"]
 mod waveform;
+#[cfg(test)]
+pub(crate) use waveform::BUILD_COUNT;
 pub(crate) use waveform::Waveform;
 #[path = "align_energy.rs"]
 mod align_energy;
@@ -23,6 +25,28 @@ use align_verify::{Group, TimingPlan, validate_cues};
 pub const FPS_RATIOS: [f64; 5] = [1.0, 23.976 / 25.0, 25.0 / 23.976, 24.0 / 25.0, 25.0 / 24.0];
 /// Largest supported timeline before additional offset padding is considered.
 pub const MAX_TIMELINE_FRAMES: usize = 1 << 22;
+
+pub(crate) fn preflight_pcm(
+    cues: &[SubtitleCue],
+    config: &SyncConfig,
+    rate: u32,
+    sample_count: u64,
+) -> Result<(), SyncError> {
+    if !(8000..=192_000).contains(&rate) {
+        return Err(SyncError::Audio(
+            "sample rate must be between 8000 and 192000 Hz".into(),
+        ));
+    }
+    let duration = sample_count.saturating_mul(1000).div_ceil(u64::from(rate));
+    let frames = duration.div_ceil(u64::from(crate::FRAME_MS));
+    if frames > MAX_TIMELINE_FRAMES as u64 {
+        return Err(SyncError::Audio(
+            "timeline exceeds the FFT frame limit".into(),
+        ));
+    }
+    align_global::timeline_size(cues, frames as usize, crate::FRAME_MS, config)?;
+    Ok(())
+}
 
 pub fn build_subtitle_activity(
     cues: &[SubtitleCue],
@@ -45,17 +69,38 @@ fn build_activity_with_check(
     if frame == 0 {
         return Ok(activity);
     }
+    let mut interiors = Vec::new();
+    let timeline = total_frames as u64;
     for cue in cues.iter().filter(|cue| cue.start_ms < cue.end_ms) {
         checkpoint()?;
-        let range = cue.start_ms / frame..cue.end_ms.div_ceil(frame).min(total_frames as u64);
-        for index in range {
-            if index.is_multiple_of(4096) {
-                checkpoint()?;
+        let first = cue.start_ms / frame;
+        let last = (cue.end_ms - 1) / frame;
+        if first >= timeline {
+            continue;
+        }
+        for index in [first, last] {
+            if index < timeline {
+                let start = index * frame;
+                let covered = cue.end_ms.min(start.saturating_add(frame)) - cue.start_ms.max(start);
+                activity[index as usize] =
+                    activity[index as usize].max(covered as f32 / frame as f32);
             }
-            let start = index * frame;
-            let covered = cue.end_ms.min(start.saturating_add(frame)) - cue.start_ms.max(start);
-            let value = &mut activity[index as usize];
-            *value = value.max(covered as f32 / frame as f32);
+        }
+        let end = last.min(timeline);
+        if first + 1 < end {
+            interiors.push((first as usize + 1, end as usize));
+        }
+    }
+    interiors.sort_unstable();
+    let mut filled = 0;
+    for (start, end) in interiors {
+        checkpoint()?;
+        if start.max(filled) < end {
+            for chunk in activity[start.max(filled)..end].chunks_mut(4096) {
+                checkpoint()?;
+                chunk.fill(1.0);
+            }
+            filled = end;
         }
     }
     Ok(activity)

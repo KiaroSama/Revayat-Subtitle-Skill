@@ -42,8 +42,22 @@ fn authored_inputs(root: &Path) -> Result<()> {
 }
 
 fn command(root: &Path, extra: &[String], env: &BTreeMap<String, String>) -> Result<Output> {
+    command_from(
+        Path::new(env!("CARGO_BIN_EXE_revayat-subtitle")),
+        root,
+        extra,
+        env,
+    )
+}
+
+fn command_from(
+    binary: &Path,
+    root: &Path,
+    extra: &[String],
+    env: &BTreeMap<String, String>,
+) -> Result<Output> {
     let mut argv = vec![
-        env!("CARGO_BIN_EXE_revayat-subtitle").into(),
+        binary.to_str().unwrap().into(),
         "sync".into(),
         "--wav".into(),
         "audio.wav".into(),
@@ -262,5 +276,125 @@ cat "$REVAYAT_TEST_WORKER_REPORT"
         let receipt: Value = serde_json::from_slice(&fs::read(root.join("receipt.json"))?)?;
         assert_eq!(receipt["cues_total"], if fixed_offsets { 1 } else { 4 });
     }
+    Ok(())
+}
+
+#[test]
+fn p076_preview_legacy_worker() -> Result<()> {
+    let isolated = tempfile::tempdir()?;
+    let binary = isolated
+        .path()
+        .join(format!("revayat-subtitle{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_revayat-subtitle"), &binary)?;
+    let mut outputs = Vec::new();
+    for mode in [vec![], vec!["--timeout", "10"], vec!["--sibling-subsync"]] {
+        let root = tempfile::tempdir()?;
+        authored_inputs(root.path())?;
+        let args = [mode.as_slice(), &["--diagnostics", "trace.json"]].concat();
+        let output = command_from(
+            &binary,
+            root.path(),
+            &args.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+            &BTreeMap::new(),
+        )?;
+        assert!(output.status.success(), "{output:?}");
+        let mut receipt: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(
+            receipt,
+            serde_json::from_slice::<Value>(&fs::read(root.path().join("receipt.json"))?)?
+        );
+        for key in ["wav_path", "subtitle_in", "subtitle_out"] {
+            receipt[key] = Value::Null;
+        }
+        outputs.push((
+            fs::read(root.path().join("output.srt"))?,
+            receipt,
+            serde_json::from_slice::<Value>(&fs::read(root.path().join("trace.json"))?)?,
+        ));
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(outputs[0], outputs[2]);
+
+    let root = tempfile::tempdir()?;
+    authored_inputs(root.path())?;
+    let missing = isolated
+        .path()
+        .join(format!("subsync{}", std::env::consts::EXE_SUFFIX));
+    for args in [
+        vec!["--subsync", missing.to_str().unwrap()],
+        vec!["--subsync", missing.to_str().unwrap(), "--sibling-subsync"],
+    ] {
+        let rejected = command_from(
+            &binary,
+            root.path(),
+            &args.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+            &BTreeMap::new(),
+        )?;
+        assert!(!rejected.status.success());
+        assert!(!root.path().join("output.srt").exists());
+        assert!(!root.path().join("receipt.json").exists());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn p063_verify_worker_trace() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    authored_inputs(root)?;
+    let options = ["--diagnostics", "trace.json"].map(str::to_owned);
+    let direct = command(root, &options, &BTreeMap::new())?;
+    assert!(direct.status.success(), "{direct:?}");
+    for (original, reference) in [
+        ("output.srt", "reference.srt"),
+        ("receipt.json", "reference.json"),
+        ("trace.json", "reference-trace.json"),
+    ] {
+        fs::rename(root.join(original), root.join(reference))?;
+    }
+    let worker = root.join("authored-worker");
+    fs::write(
+        &worker,
+        r#"#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --out) cp reference.srt "$2"; shift 2 ;;
+        --diagnostics) cp worker-trace.json "$2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+cat reference.json
+"#,
+    )?;
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700))?;
+    let mut args = options.to_vec();
+    args.extend(["--subsync".into(), worker.to_str().unwrap().to_owned()]);
+    let mut trace: Value = serde_json::from_slice(&fs::read(root.join("reference-trace.json"))?)?;
+    for entry in trace["cue_decisions"].as_array_mut().unwrap() {
+        entry.as_object_mut().unwrap().remove("waveform");
+    }
+    let mut wrong = trace.clone();
+    wrong["cue_decisions"][0]["end_after_ms"] = serde_json::json!(7);
+    fs::write(root.join("worker-trace.json"), wrong.to_string())?;
+    let rejected = command(root, &args, &BTreeMap::new())?;
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("diagnostics timing"));
+    for path in ["output.srt", "receipt.json", "trace.json"] {
+        assert!(!root.join(path).exists());
+    }
+    fs::write(root.join("worker-trace.json"), trace.to_string())?;
+    let accepted = command(root, &args, &BTreeMap::new())?;
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(
+        fs::read(root.join("output.srt"))?,
+        fs::read(root.join("reference.srt"))?
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(root.join("trace.json"))?)?,
+        trace
+    );
     Ok(())
 }

@@ -47,7 +47,7 @@ fn equal(actual: &Value, expected: &Value) -> bool {
     }
     true
 }
-fn python_type(v: &Value) -> &'static str {
+pub(crate) fn plain_python_type(v: &Value) -> &'static str {
     match v {
         Value::Null => "NoneType",
         Value::Bool(_) => "bool",
@@ -65,7 +65,7 @@ fn path<'a>(v: &'a Value, method: &str) -> Result<&'a Path, String> {
         .ok_or_else(|| {
             format!(
                 "AttributeError: '{}' object has no attribute '{method}'",
-                python_type(v)
+                plain_python_type(v)
             )
         })
 }
@@ -93,7 +93,7 @@ pub fn local_path(root: Value, relative: String) -> Result<Value, String> {
     let root = root.get("$path").and_then(Value::as_str).ok_or_else(|| {
         format!(
             "TypeError: unsupported operand type(s) for /: '{}' and 'str'",
-            python_type(&root)
+            plain_python_type(&root)
         )
     })?;
     Ok(json!({"$path":files::local_path(Path::new(root),&relative)?}))

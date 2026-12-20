@@ -31,7 +31,7 @@ Extraction uses `aresample=async=1:first_pts=0` to pad an initially delayed audi
 
 Subtitle and WAV inputs must resolve to regular files. Subtitle input is limited to 32 MiB and WAV input to 1,342,181,376 bytes; reads also enforce the limit if a file grows after opening. Symlinks deliberately selected by the user may resolve to regular inputs. Directories, devices, and named pipes are refused before those reads. The engine still validates WAV structure, supported sample rates, positive cue durations, and bounded alignment timelines.
 
-The engine stages and flushes the complete subtitle and optional JSON report in their destination directories before publishing either path. A staging or write failure leaves those final names available for retry. Publication is exclusive for each individual file. If another writer claims the report name after staging, the subtitle may already have been committed; the error explicitly identifies that complete subtitle and preserves the other writer's report. Two different output paths are not an atomic transaction, so inspect that specific error before choosing a fresh report path.
+The engine stages and flushes the complete subtitle and optional JSON report in their destination directories before publishing either path. A staging or write failure leaves those final names available for retry. Publication is exclusive for each individual file. If another writer claims the report name after staging, the subtitle may already have been committed; the error explicitly identifies that complete subtitle and preserves the other writer's report. On Unix the sync library also flushes the parent directory after publication. A flush error can leave the complete file in place. On Windows the primary CLI uses write-through moves, while the lower-level library makes no additional directory flush guarantee. Two different output paths are not an atomic transaction, so inspect that specific error before choosing a fresh report path.
 
 Ctrl+C requests cooperative cancellation. The executable stops and reaps owned FFmpeg or worker processes before returning exit code `130`; detection and alignment also check cancellation between bounded work units. No new result is published after cancellation is observed. A cancellation between the two individual publications has the same explicit committed-subtitle boundary described above. Embedding the Rust library does not install signal handlers; a host may call `subsync_rs::request_cancel()` to request sticky, process-wide cancellation.
 
@@ -73,10 +73,12 @@ Start snapping uses separate limits. Both primary and recovered onsets obey the 
 ## Sync a season
 
 ```text
-revayat-subtitle sync-batch --videos-dir "videos" --subtitles-dir "originals" --out-dir "aligned" --dry-run
+revayat-subtitle sync-batch --videos-dir "videos" --subtitles-dir "originals" --out-dir "aligned" --diagnostics-dir "aligned/traces" --dry-run
 ```
 
 `sync-batch` pairs files by matching episode stems such as `S01E02` or `S01OVA01`. It rejects ambiguous pairs and an existing output directory. Review the dry run, then omit `--dry-run` to write aligned subtitles and `sync-summary.json` in the new output directory. Review the result for every episode before delivery.
+
+Use the same arguments without `--dry-run` after checking the planned paths. Inspect every episode’s diagnostics separately. A language selector requires FFprobe to identify the first matching stream. If probing fails, verify the track manually and use a numeric selector. The diagnostic JSON budget is 64 MiB per file, separate from the worker report limit.
 
 ## Attach sync evidence to an edition
 
@@ -99,3 +101,7 @@ Endpoint validation replays FPS rounding, format precision, split shifts, ASS gr
 Silence and continuous detected activity both lack the timing anchors needed for alignment and are refused before output publication. A constant tone must not produce a successful FPS correction merely because every cue overlaps detected activity.
 
 If the report shows a split you do not expect, listen on both sides before adjusting `--split-penalty`. If the estimated FPS ratio is wrong, try `--no-fps-search`. If audio is silent, music masks most speech, or the selected audio track differs from the subtitle release, use the matching dialogue track or retime manually. Verify the beginning, middle, and ending by ear and revisit every reported split. Use playback to check signs, songs, and layers that have little or no spoken audio.
+
+## Reading the delivery flag
+
+Version-one delivery checks `receipt_version` and `subtitle_out_sha256`. In a partial set, `sync_verified_episodes` names the matches and `sync_verified` stays false. A stale output digest fails validation. The primary command also records input digest and measurements. The legacy `subsync` report is not a delivery receipt. Neither report proves that the selected speaker was heard.

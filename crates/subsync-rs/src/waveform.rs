@@ -4,8 +4,15 @@ use crate::{diagnostics::WaveformTrace, vad::VadResult};
 
 pub(crate) struct Waveform(Vec<u16>);
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BUILD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Waveform {
     pub(crate) fn new(pcm: &[i16], rate: u32) -> Result<Self, SyncError> {
+        #[cfg(test)]
+        BUILD_COUNT.set(BUILD_COUNT.get() + 1);
         let frames = (pcm.len() as u64 * 100).div_ceil(u64::from(rate)) as usize;
         let mut levels = Vec::with_capacity(frames);
         for i in 0..frames {

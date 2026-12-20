@@ -1,6 +1,8 @@
 use super::contract::{io_error, linked, string, value_error};
 use super::workspace::{MAX_CUES, MAX_FILE, MAX_TOTAL, MAX_WORKSPACE, digest, stage, utf8_path};
-use crate::publication::{publish_bytes, rename_noreplace};
+use crate::publication::{
+    create_dir_all_synced, publish_bytes, rename_noreplace, sync_directory_path,
+};
 use crate::runtime::files::{open_artifact, read_json, write_json};
 use crate::subtitle_formats::document::parse;
 use crate::validation;
@@ -162,12 +164,24 @@ fn inputs(
                 "Symbolic-link subtitle inputs are not accepted",
             ));
         }
-        let root_label = root
-            .file_name()
-            .and_then(|name| name.to_str())
+        let canonical;
+        let filename = if root.file_name().is_some() {
+            root.file_name()
+        } else {
+            canonical = resolve(root)?;
+            canonical.file_name()
+        };
+        let root_label = filename
+            .map(|name| {
+                name.to_str().ok_or_else(|| {
+                    value_error(format!("Input {} origin must use valid UTF-8", i + 1))
+                })
+            })
+            .transpose()?
             .unwrap_or("filesystem-root");
         let root_id = format!("input{:03}", i + 1);
         for candidate in input_candidates(root, Some(excluded))? {
+            crate::process_control::check_cancellation()?;
             let file = open_artifact(&candidate).map_err(|error| {
                 if error.kind() == ErrorKind::InvalidData {
                     value_error(error)
@@ -324,14 +338,15 @@ pub fn prepare(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(io_error)?;
+    create_dir_all_synced(parent).map_err(io_error)?;
     let staging = stage(parent, ".subtitle-import-")?;
     let temporary = staging.path().join("work");
-    fs::create_dir_all(temporary.join("sources")).map_err(io_error)?;
-    fs::create_dir(temporary.join("worksheets")).map_err(io_error)?;
+    create_dir_all_synced(&temporary.join("sources")).map_err(io_error)?;
+    create_dir_all_synced(&temporary.join("worksheets")).map_err(io_error)?;
     let mut sources = Vec::new();
     let (mut total_cues, mut expanded) = (0, 0);
     inputs(paths, staging.path(), |name, kind, raw, origin| {
+        crate::process_control::check_cancellation()?;
         let doc = parse(&decode(&raw, encoding)?, kind)?;
         total_cues += doc.cues.len();
         if total_cues > MAX_CUES {
@@ -354,17 +369,68 @@ pub fn prepare(
         return Err(value_error("No ASS/SRT subtitles found"));
     }
     let project = json!({"version": 2, "series": series, "season": season, "target_language": language, "font_policy": "keep", "output_format": output_format, "sources": sources, "episodes": []});
+    let project = validation::project(project)?;
     write_json(&temporary.join("project.json"), &project)?;
     write_json(&temporary.join("glossary.json"), &terms)?;
-    rename_noreplace(&temporary, work).map_err(io_error)?;
+    publish_workspace(&temporary, work, parent, sync_directory_path)?;
     Ok(
         json!({"work": work_label, "sources": sources, "next": "Read and fill every worksheet; map episodes in project.json"}),
     )
 }
 
+fn publish_workspace(
+    temporary: &Path,
+    work: &Path,
+    parent: &Path,
+    sync: impl Fn(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    sync(temporary).map_err(io_error)?;
+    crate::process_control::check_cancellation()?;
+    rename_noreplace(temporary, work).map_err(io_error)?;
+    sync(parent).map_err(|e| {
+        io_error(std::io::Error::new(
+            e.kind(),
+            format!(
+                "Publication committed at {}; directory synchronization failed: {e}",
+                work.display()
+            ),
+        ))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn p078_durable_prepare() -> Result<(), String> {
+        let root = tempfile::tempdir().map_err(io_error)?;
+        let parent = root.path().join("nested/workspaces");
+        create_dir_all_synced(&parent).map_err(io_error)?;
+        let temporary = parent.join("stage");
+        let work = parent.join("published");
+        fs::create_dir(&temporary).map_err(io_error)?;
+        let failure = || std::io::Error::other("injected directory sync failure");
+        let before = publish_workspace(&temporary, &work, &parent, |_| Err(failure()));
+        assert!(
+            before
+                .unwrap_err()
+                .contains("injected directory sync failure")
+        );
+        assert!(temporary.exists());
+        assert!(!work.exists());
+        let after = publish_workspace(&temporary, &work, &parent, |path| {
+            if path == parent {
+                Err(failure())
+            } else {
+                sync_directory_path(path)
+            }
+        });
+        assert!(after.unwrap_err().contains("Publication committed"));
+        assert!(!temporary.exists());
+        assert!(work.is_dir());
+        Ok(())
+    }
 
     #[test]
     fn traverses_without_reading_owned_stage() -> Result<(), String> {

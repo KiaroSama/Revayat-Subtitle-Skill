@@ -47,13 +47,39 @@ impl Drop for StagedDir {
         if let Some((parent, original)) = &self.original
             && let Some(name) = self.path.file_name()
         {
-            let _ = remove_staging(parent, name, original);
+            warn_on_cleanup_error(
+                remove_staging(parent, name, original).map_err(Into::into),
+                crate::runtime::logging::stderr_line,
+            );
         }
         #[cfg(not(unix))]
         if let Some(original) = &self.original {
-            let _ = remove_owned_staging(&self.path, original);
+            warn_on_cleanup_error(
+                remove_owned_staging(&self.path, original),
+                crate::runtime::logging::stderr_line,
+            );
         }
     }
+}
+
+fn warn_on_cleanup_error(result: std::io::Result<()>, warn: impl FnOnce(&str)) {
+    if result.is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound) {
+        warn("WARNING: Workspace staging cleanup failed.");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn p110_staging_cleanup_warning() {
+    let mut warnings = Vec::new();
+    let mut warn = |line: &str| warnings.push(line.to_owned());
+    warn_on_cleanup_error(Ok(()), &mut warn);
+    warn_on_cleanup_error(Err(std::io::ErrorKind::NotFound.into()), &mut warn);
+    warn_on_cleanup_error(
+        Err(std::io::Error::other("private subtitle data")),
+        &mut warn,
+    );
+    assert_eq!(warnings, ["WARNING: Workspace staging cleanup failed."]);
 }
 
 #[cfg(not(unix))]

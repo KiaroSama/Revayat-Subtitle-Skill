@@ -9,7 +9,7 @@ use std::{
 };
 use subsync_rs::{
     MAX_SUBTITLE_BYTES, SubtitleDocument, SyncConfig, audio, open_bounded_regular_file,
-    sync_subtitles_with_vad, vad,
+    sync_subtitles_with_pcm, sync_subtitles_with_vad, vad,
 };
 
 const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
@@ -71,31 +71,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let start = Instant::now();
         let pcm = audio::extract_pcm_via_ffmpeg(&video, "ffmpeg")?;
         let extract = start.elapsed().as_millis();
+        let config = SyncConfig::default();
+        let mut control = SubtitleDocument::parse(&text, Some(&subtitle))?;
+        let start = Instant::now();
+        sync_subtitles_with_pcm(&mut doc, &pcm, audio::VIDEO_SAMPLE_RATE, &config, None)?;
+        let file_pipeline = start.elapsed().as_millis();
         let start = Instant::now();
         let vad = vad::extract_speech_activity(&pcm, audio::VIDEO_SAMPLE_RATE, 10);
         let vad_ms = start.elapsed().as_millis();
         let start = Instant::now();
-        sync_subtitles_with_vad(&mut doc, &vad, &SyncConfig::default())?;
+        sync_subtitles_with_vad(&mut control, &vad, &config)?;
         let align = start.elapsed().as_millis();
-        let mut errors: Vec<_> = doc
-            .cues
-            .iter()
-            .zip(case.expected_onsets_ms)
-            .map(|(cue, expected)| cue.start_ms.abs_diff(expected))
-            .collect();
-        errors.sort_unstable();
-        let mae = errors.iter().map(|&error| error as f64).sum::<f64>() / errors.len() as f64;
-        let p95 = errors[(errors.len() * 95).div_ceil(100) - 1];
+        let (mae, p95) = start_errors(&doc, &case.expected_onsets_ms);
+        let (control_mae, control_p95) = start_errors(&control, &case.expected_onsets_ms);
         println!(
-            "case={index} extract_ms={extract} vad_ms={vad_ms} align_ms={align} onset_mae_ms={mae:.2} onset_p95_ms={p95}"
+            "case={index} extract_ms={extract} file_pipeline_ms={file_pipeline} vad_only_detect_ms={vad_ms} vad_only_align_ms={align} cue_start_mae_ms={mae:.2} cue_start_p95_ms={p95} vad_only_cue_start_mae_ms={control_mae:.2} vad_only_cue_start_p95_ms={control_p95}"
         );
     }
     Ok(())
 }
 
+fn start_errors(doc: &SubtitleDocument, expected: &[u64]) -> (f64, u64) {
+    let mut errors: Vec<_> = doc
+        .cues
+        .iter()
+        .zip(expected)
+        .map(|(cue, &time)| cue.start_ms.abs_diff(time))
+        .collect();
+    errors.sort_unstable();
+    let mae = errors.iter().map(|&error| error as f64).sum::<f64>() / errors.len() as f64;
+    (mae, errors[(errors.len() * 95).div_ceil(100) - 1])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_nearest_rank_cue_start_error() -> Result<(), subsync_rs::SyncError> {
+        let text = (1..=20)
+            .map(|cue| format!("{cue}\n00:00:{cue:02},000 --> 00:00:{cue:02},500\nAuthored\n\n"))
+            .collect::<String>();
+        let doc = SubtitleDocument::parse(&text, None)?;
+        let expected = (1..=20).map(|cue| cue * 1000 + cue).collect::<Vec<_>>();
+        assert_eq!(start_errors(&doc, &expected), (10.5, 19));
+        Ok(())
+    }
 
     #[test]
     fn benchmark_only_accepts_regular_files_inside_the_corpus() -> io::Result<()> {

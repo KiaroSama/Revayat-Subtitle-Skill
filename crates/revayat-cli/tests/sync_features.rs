@@ -250,6 +250,8 @@ fn batch_keeps_successful_outputs_and_summarizes_a_failed_episode() -> Result<()
         )
     })?;
     assert_eq!(report["episodes"][0]["status"], "failed");
+    assert!(report["episodes"][0].get("diagnostics").is_none());
+    assert!(report["episodes"][0].get("receipt").is_none());
     assert_eq!(report["episodes"][1]["status"], "synced");
     assert_eq!(
         report,
@@ -312,5 +314,250 @@ fn batch_dry_run_pairs_episode_and_ova_and_rejects_collisions() -> Result<()> {
     let output = call(dir, &args)?;
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(fs::read(dir.join("aligned/S01E02.srt"))?, b"preserve");
+    Ok(())
+}
+
+#[test]
+fn p053_batch_reserved_paths() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    fs::create_dir(dir.join("videos"))?;
+    fs::create_dir(dir.join("subs"))?;
+    authored_pair(&dir.join("videos/S01E01.wav"), &dir.join("subs/S01E01.srt"))?;
+    let mut reserved = vec!["sync-summary.json", "S01E01.json", "S01E01.srt"];
+    if cfg!(windows) {
+        reserved.push("Sync-SUMMARY.JSON");
+    }
+    for mode in [false, true] {
+        for leaf in &reserved {
+            let diagnostic = format!("aligned/{leaf}");
+            let mut args = vec![
+                "sync-batch",
+                "--videos-dir",
+                "videos",
+                "--subtitles-dir",
+                "subs",
+                "--out-dir",
+                "aligned",
+                "--diagnostics-dir",
+                &diagnostic,
+            ];
+            if mode {
+                args.push("--dry-run");
+            }
+            let result = call(dir, &args)?;
+            assert_eq!(result.status.code(), Some(2), "{result:?}");
+            assert!(
+                String::from_utf8_lossy(&result.stderr)
+                    .contains("conflicts with a batch output file")
+            );
+            assert!(!dir.join("aligned").exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn p070_wav_stream_contract() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    authored_pair(&dir.join("audio.wav"), &dir.join("source.srt"))?;
+    for mode in ["sync", "subsync"] {
+        for selector in [Some("a:0"), Some("a:1"), None] {
+            let name = format!("{mode}.srt");
+            let mut args = vec![
+                mode,
+                "--wav",
+                "audio.wav",
+                "--in",
+                "source.srt",
+                "--out",
+                &name,
+            ];
+            if let Some(selector) = selector {
+                args.extend(["--audio-stream", selector]);
+            }
+            let result = call(dir, &args)?;
+            assert_eq!(result.status.success(), selector.is_none(), "{result:?}");
+            assert_eq!(dir.join(&name).exists(), selector.is_none());
+        }
+    }
+    let media = Command::new("ffmpeg")
+        .current_dir(dir)
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=16000:cl=mono:d=8",
+            "-i",
+            "audio.wav",
+            "-map",
+            "0:a",
+            "-map",
+            "1:a",
+            "-c:a",
+            "flac",
+            "tracks.mkv",
+        ])
+        .output()?;
+    assert!(media.status.success(), "{media:?}");
+    for args in [vec![], vec!["--timeout", "30"]] {
+        let name = if args.is_empty() {
+            "direct-video.srt"
+        } else {
+            "worker-video.srt"
+        };
+        let mut command = vec![
+            "sync",
+            "--video",
+            "tracks.mkv",
+            "--audio-stream",
+            "a:1",
+            "--in",
+            "source.srt",
+            "--out",
+            name,
+        ];
+        command.extend(args);
+        let output = call(dir, &command)?;
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fs::read(dir.join(name))?, fs::read(dir.join("sync.srt"))?);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn p061_sync_path_encoding() -> Result<()> {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    let bad = dir.join(OsString::from_vec(b"input-\xff".to_vec()));
+    fs::create_dir(&bad)?;
+    let wav = bad.join("S01E01.wav");
+    let subtitle = bad.join("S01E01.srt");
+    authored_pair(&wav, &subtitle)?;
+    let original = fs::read(&subtitle)?;
+    let output = dir.join("aligned.srt");
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_revayat-subtitle"));
+        command.env("REVAYAT_LOG_DIR", dir.join("logs"));
+        command
+    };
+    for timed in [false, true] {
+        let mut command = command();
+        command
+            .args(["sync", "--wav"])
+            .arg(&wav)
+            .arg("--in")
+            .arg(&subtitle)
+            .arg("--out")
+            .arg(&output);
+        if timed {
+            command.args(["--timeout", "10"]);
+        }
+        let result = command.output()?;
+        assert_eq!(result.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("UTF-8 paths"));
+        assert!(!output.exists());
+    }
+    for dry in [false, true] {
+        let mut command = command();
+        command
+            .args(["sync-batch", "--videos-dir"])
+            .arg(&bad)
+            .arg("--subtitles-dir")
+            .arg(&bad)
+            .arg("--out-dir")
+            .arg(dir.join("aligned"));
+        if dry {
+            command.arg("--dry-run");
+        }
+        let result = command.output()?;
+        assert_eq!(result.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("UTF-8 paths"));
+        assert!(!dir.join("aligned").exists());
+    }
+    assert_eq!(fs::read(&subtitle)?, original);
+    Ok(())
+}
+
+#[test]
+fn p086_waveform_batch_evidence() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    for folder in ["vidéos", "subs"] {
+        fs::create_dir(dir.join(folder))?;
+    }
+    for episode in ["S01E01", "S01OVA01"] {
+        authored_pair(
+            &dir.join(format!("vidéos/{episode}.wav")),
+            &dir.join(format!("subs/{episode}.srt")),
+        )?;
+    }
+    let media = Command::new("ffmpeg")
+        .current_dir(dir)
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            "vidéos/S01OVA01.wav",
+            "-c:a",
+            "flac",
+            "vidéos/S01OVA01.mkv",
+        ])
+        .output()?;
+    assert!(media.status.success(), "{media:?}");
+    fs::remove_file(dir.join("vidéos/S01OVA01.wav"))?;
+    let args = [
+        "sync-batch",
+        "--videos-dir",
+        "vidéos",
+        "--subtitles-dir",
+        "subs",
+        "--out-dir",
+        "aligned",
+    ];
+    let output = call(
+        dir,
+        &[
+            args.as_slice(),
+            &["--diagnostics-dir", "aligned/diagnostics", "--dry-run"],
+        ]
+        .concat(),
+    )?;
+    assert!(output.status.success(), "{output:?}");
+    let preview: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(!dir.join("aligned").exists());
+    let output = call(
+        dir,
+        &[
+            args.as_slice(),
+            &["--diagnostics-dir", "aligned/diagnostics"],
+        ]
+        .concat(),
+    )?;
+    assert!(output.status.success(), "{output:?}");
+    let final_rows: Value = serde_json::from_slice(&output.stdout)?;
+    for (preview, actual) in preview["pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(final_rows["episodes"].as_array().unwrap())
+    {
+        assert_eq!(preview["episode"], actual["episode"]);
+        assert_eq!(preview["output"], actual["subtitle"]);
+        for key in ["receipt", "diagnostics"] {
+            assert_eq!(preview[key], actual[key]);
+            assert!(Path::new(actual[key].as_str().unwrap()).is_file());
+        }
+    }
+    let output = call(dir, &[&args[..6], &["other", "--dry-run"]].concat())?;
+    let omitted: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(omitted["pairs"][0].get("diagnostics").is_none());
     Ok(())
 }

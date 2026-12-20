@@ -39,7 +39,7 @@ anything longer or important.
 
 **1. Prep.** Read the source. Name its register (literary, contemporary dialogue, nonfiction,
 official, children's) and audience; see `references/register-guide.md`. Build a terminology brief
-with `revayat-subtitle lookup --json "source.txt"`; it surfaces only the
+with `revayat-subtitle lookup --json --file "source.txt"`; it surfaces only the
 idioms and collocations that occur in this text. If the text has measurements, settle the unit
 policy with the user before drafting (see Numbers and units).
 
@@ -60,7 +60,7 @@ No drafts, lens reports, or back-translations unless asked.
 
 **Route B (Persian → English)** reverses this: draft the English, review for English quality and
 fidelity, and skip the Persian linter for English output. Run
-`revayat-subtitle lookup --reverse "source-fa.txt"` for terminology, and verify names and numbers.
+`revayat-subtitle lookup --reverse --file "source-fa.txt"` for terminology, and verify names and numbers.
 
 ## The machine-Persian checklist
 
@@ -147,3 +147,5 @@ Read on demand, not all up front.
 Reference paths are relative to this skill. Run `revayat-subtitle lint` and
 `revayat-subtitle lookup` from `PATH` or by absolute executable path. Lookup
 returns only matching entries from the bundled idiom and glossary tables.
+
+For a literal phrase use `revayat-subtitle lookup "keep pace"`. For stdin omit the query or use `-`. For a filename use `--file` so a missing file is reported.

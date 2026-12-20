@@ -5,6 +5,23 @@ use clap::{Args, Parser, Subcommand};
 use revayat_core::runtime::LogLevel;
 use std::path::PathBuf;
 
+pub(crate) fn validate_install_path(matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+    if let Some(install) = matches.subcommand_matches("install")
+        && install.value_source("path") == Some(clap::parser::ValueSource::CommandLine)
+        && install
+            .get_one::<String>("scope")
+            .is_some_and(|scope| scope == "user")
+        && !install.contains_id("destination")
+        && !install.contains_id("recover")
+    {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--path requires --scope project for installation or removal",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "revayat-subtitle",

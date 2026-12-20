@@ -138,39 +138,53 @@ pub fn doctor(override_path: Option<&str>) -> Result<Value, String> {
         )?;
         let filters =
             std::str::from_utf8(&bytes).map_err(|e| format!("UnicodeDecodeError: {e}"))?;
-        let available = |name: &str| {
-            filters.match_indices(name).any(|(start, part)| {
-                filters[..start]
-                    .chars()
-                    .next_back()
-                    .is_some_and(char::is_whitespace)
-                    && filters[start + part.len()..]
-                        .chars()
-                        .next()
-                        .is_some_and(char::is_whitespace)
-            })
-        };
-        let ready = ["ass", "subtitles", "color"].into_iter().all(available);
+        let (libass, color) = filter_capabilities(filters);
         Ok(
-            json!({"ready": ready, "ffmpeg": name, "libass": ready, "font_check": "A successful render plus visual inspection is required to verify Persian glyphs"}),
+            json!({"ready": libass && color, "ffmpeg": name, "libass": libass, "font_check": "A successful render plus visual inspection is required to verify Persian glyphs"}),
         )
     })();
-    match attempt {
-        Ok(mut report) => {
-            if let Some(path) = bundled.filter(|path| path.exists()) {
-                let ok = read_limited(&path, MAX_FONT_BYTES).is_ok_and(|data| {
-                    check_persian_glyphs(&data, 0)
-                        .is_ok_and(|report| report.missing_codepoints.is_empty())
-                });
-                report["bundled_font_ok"] = json!(ok);
-            }
-            Ok(report)
+    let mut report = match attempt {
+        Ok(report) => report,
+        Err(error) if error.starts_with("subprocess.TimeoutExpired: ") => return Err(error),
+        Err(error) => {
+            json!({"ready": false, "error": error.split_once(": ").map_or(error.as_str(), |(_, msg)| msg)})
         }
-        Err(error) if error.starts_with("subprocess.TimeoutExpired: ") => Err(error),
-        Err(error) => Ok(
-            json!({"ready": false, "error": error.split_once(": ").map_or(error.as_str(), |(_, msg)| msg)}),
-        ),
+    };
+    let available = add_bundled_font_status(&mut report, bundled.as_deref());
+    report["bundled_font_available"] = json!(available);
+    Ok(report)
+}
+
+fn filter_capabilities(filters: &str) -> (bool, bool) {
+    let (mut ass, mut subtitles, mut color) = (false, false, false);
+    for line in filters.lines() {
+        let mut columns = line.split_ascii_whitespace();
+        let Some(flags) = columns.next() else {
+            continue;
+        };
+        if !matches!(
+            flags.as_bytes(),
+            [b'T' | b'.', b'S' | b'.'] | [b'T' | b'.', b'S' | b'.', b'C' | b'.']
+        ) {
+            continue;
+        }
+        match columns.next() {
+            Some("ass") => ass = true,
+            Some("subtitles") => subtitles = true,
+            Some("color") => color = true,
+            _ => (),
+        }
     }
+    (ass && subtitles, color)
+}
+
+fn add_bundled_font_status(report: &mut Value, path: Option<&Path>) -> bool {
+    if let Some(path) = path {
+        report["bundled_font_ok"] = json!(read_limited(path, MAX_FONT_BYTES).is_ok_and(|data| {
+            check_persian_glyphs(&data, 0).is_ok_and(|report| report.missing_codepoints.is_empty())
+        }));
+    }
+    path.is_some()
 }
 
 pub struct RenderEvidence<'a> {
@@ -238,6 +252,9 @@ fn record_evidence(
         || final_receipt.clone(),
         |directory| directory.join("receipt.json"),
     );
+    if staged_frames.is_none() {
+        crate::process_control::check_cancellation()?;
+    }
     write_json(&receipt_path, &receipt)?;
     let raw = read_limited(&receipt_path, 16 * 1024 * 1024)?;
     let mut evidence = fields(&receipt, RECEIPT_FIELDS)?;
@@ -263,6 +280,7 @@ fn record_evidence(
             .parent()
             .ok_or_else(|| value_error("Render directory has no parent"))?;
         fs::create_dir_all(parent).map_err(io_error)?;
+        crate::process_control::check_cancellation()?;
         rename_noreplace(staged, published).map_err(io_error)?;
         let mut committed = false;
         let result = write_json_with_commit(&path, &evidence, || committed = true);
@@ -487,4 +505,41 @@ pub fn render_with_processing(
     )?;
     report["video_decoding"] = decoding;
     Ok(report)
+}
+
+#[cfg(test)]
+mod doctor_tests {
+    use super::*;
+
+    #[test]
+    fn p074_doctor_filter_columns() {
+        let base = "Filters:\n T.. = Timeline support\n ...   ass V->V Render using ass\n\t... subtitles V->V\n ... unrelated N->V mentions color \n";
+        assert_eq!(filter_capabilities(base), (true, false));
+        assert_eq!(
+            filter_capabilities(&format!("{base} ... color |->V Generate image\n")),
+            (true, true)
+        );
+        assert_eq!(
+            filter_capabilities(" .. subtitles V->V\n .. color |->V\n"),
+            (false, true)
+        );
+    }
+
+    #[test]
+    fn p130_standalone_font_discovery() -> Result<(), String> {
+        let directory = tempfile::tempdir().map_err(io_error)?;
+        let absent = directory.path().join("missing.ttf");
+        let mut report = json!({"ready": true});
+        assert!(!add_bundled_font_status(&mut report, None));
+        assert!(report.get("bundled_font_ok").is_none());
+        assert!(add_bundled_font_status(&mut report, Some(&absent)));
+        assert_eq!(report["bundled_font_ok"], false);
+        let font = bundled_fonts_dir()
+            .ok_or("Missing font fixture")?
+            .join("BKOODB.TTF");
+        assert!(add_bundled_font_status(&mut report, Some(&font)));
+        assert_eq!(report["bundled_font_ok"], true);
+        assert_eq!(report["ready"], true);
+        Ok(())
+    }
 }

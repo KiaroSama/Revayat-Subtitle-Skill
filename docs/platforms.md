@@ -2,7 +2,7 @@
 
 ## Supported platforms
 
-Revayat Subtitle `3.7.0` builds from Rust `1.100.1`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
+Revayat Subtitle `3.8.0` builds from Rust `1.100.1`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
 
 | OS | Architecture | Rust target | Local executable |
 | --- | --- | --- | --- |
@@ -43,7 +43,7 @@ Before reverting runtime binaries or skill payloads, retain the compatible newer
 
 ## Plugin manifests
 
-The host packages share the `3.7.0` skill tree and provide `revayat-subtitle` and `revayat-subtitle-sync`:
+The host packages share the `3.8.0` skill tree and provide `revayat-subtitle` and `revayat-subtitle-sync`:
 
 - Claude Code: `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (skills and four Markdown commands).
 - Cursor: `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` (skills and four Markdown commands).
@@ -56,3 +56,11 @@ Additional host entry points include Copilot, Devin, Kimi and Muse plugin manife
 To prepare a local plugin bundle, use `revayat-subtitle install --plugin --destination "PATH/revayat-subtitle" --recovery-dir "PATH/recovery"`. Keep the recovery path outside discovery and on the same filesystem as the destination.
 
 An install path or manifest describes how a host discovers the skill. It does not establish that the workflow has run inside every listed host. The host needs permission to read and write the selected workspace, run the CLI, research terminology, and view images for visual review.
+
+## Executable layout
+
+For a project install use `--scope project --path PATH`. Supplying `--path` on an ordinary account install is an error. A custom destination keeps its own explicit target. Preserve the recovery journal and its backup locations if the installer reports that publication succeeded but cleanup is pending. If a stage has changed, keep the retained data for review.
+
+The executable in `bin/` writes to the project’s `logs/`. An explicit `REVAYAT_LOG_DIR` wins. Outside a bin directory the executable’s directory is the base. The font is a separate asset. Discovery checks `assets/fonts/BKOODB.TTF` and `skills/revayat-subtitle/assets/fonts/BKOODB.TTF` under the executable directory and, for bin layouts, its parent. A standalone executable can use system fallback or a supplied `--fonts-dir`. Check the actual images before delivery.
+
+Keep the tagged checkout and executable together for plugin distribution. A checkout that still requires the old OpenCode TypeScript loader needs its matching installer or a compatible skills-only installation. Never repair recovery history by editing the records.

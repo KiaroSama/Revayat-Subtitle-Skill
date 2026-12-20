@@ -1,6 +1,6 @@
 use super::files::{
     MAX_BYTES, MAX_ENTRIES, MAX_FILE, fingerprint, invalid, linked, manifest_name, metadata,
-    safe_path, validate_manifest,
+    read_json, safe_path, validate_manifest,
 };
 use serde_json::{Value, json};
 use std::{
@@ -156,6 +156,34 @@ fn place(files: Vec<PathBuf>, source_root: &Path, prefix: &Path) -> io::Result<P
         .collect()
 }
 
+fn validate_native_payload(root: &Path, payload: &Payload) -> io::Result<()> {
+    let package = read_json(&root.join("package.json"))?;
+    let opencode = read_json(&root.join(".opencode/opencode.json"))?;
+    if ["main", "exports"]
+        .iter()
+        .any(|key| package.get(key).is_some())
+        || ["plugin", "plugins"]
+            .iter()
+            .any(|key| opencode.get(key).is_some())
+    {
+        return Err(invalid(
+            "This OpenCode plugin requires its matching installer. Use that installer or omit --plugin for a skills-only installation",
+        ));
+    }
+    if package["pi"]["skills"] != json!(["./skills"])
+        || opencode["skills"] != json!(["./skills"])
+        || [NAME, SYNC].iter().any(|skill| {
+            let entry = Path::new("skills").join(skill).join("SKILL.md");
+            !payload.iter().any(|(_, file)| *file == entry)
+        })
+    {
+        return Err(invalid(
+            "Plugin payload needs native Pi and OpenCode skill declarations and both skill entry points",
+        ));
+    }
+    Ok(())
+}
+
 pub fn payloads(
     root: &Path,
     plugin: bool,
@@ -200,6 +228,7 @@ pub fn payloads(
             return Err(invalid("Plugin distribution has no commands"));
         }
         main.extend(place(commands, &root, Path::new(""))?);
+        validate_native_payload(&root, &main)?;
     }
     {
         let name = format!("{NAME}{}", std::env::consts::EXE_SUFFIX);
@@ -232,7 +261,7 @@ pub(super) fn legacy_binary_modes_match(current: &Value, expected: &Value) -> bo
         // Bundled binaries were always installed as 0755, even before modes were recorded.
         return [NAME, "subsync"].iter().all(|name| {
             let path = format!("bin/{name}");
-            expected["files"].get(&path).is_none() || current["executables"][&path] == 0o111
+            current["files"].get(&path).is_none() || current["executables"][&path] == 0o111
         });
     }
     #[cfg(not(unix))]

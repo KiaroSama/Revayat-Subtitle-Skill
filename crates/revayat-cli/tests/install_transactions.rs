@@ -157,6 +157,144 @@ fn custom_target_ignores_unused_project_path() -> Result<()> {
 }
 
 #[test]
+fn p051_install_path_scope() -> Result<()> {
+    let h = Home::new()?;
+    let command = || {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_revayat-subtitle"));
+        cmd.current_dir(&h.source)
+            .env("HOME", &h.home)
+            .env("USERPROFILE", &h.home)
+            .env("REVAYAT_LOG_DIR", h.source.join("logs"))
+            .args(["install", "--agent", "claude", "--dry-run"]);
+        cmd
+    };
+    for extra in [&[][..], &["--scope", "user", "--uninstall"]] {
+        let output = command().args(["--path", "."]).args(extra).output()?;
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8(output.stderr)?.contains("--scope project"));
+        assert!(output.stdout.is_empty());
+    }
+    for extra in [
+        &["--scope", "project"][..],
+        &["--scope", "project", "--path", "."][..],
+    ] {
+        let output = command().args(extra).output()?;
+        let report: Value = serde_json::from_slice(&output.stdout)?;
+        assert!(output.status.success());
+        assert_eq!(
+            Path::new(report["targets"][0].as_str().expect("dry-run target")),
+            h.source.join(".claude/skills/revayat-subtitle")
+        );
+    }
+    let mut implicit = h.args("claude");
+    implicit.path = ".".into();
+    implicit.dry_run = true;
+    assert_eq!(h.run(implicit)?["state"], "dry-run");
+    let output = command()
+        .args(["--path", "unused", "--destination"])
+        .arg(h.home.join("custom"))
+        .arg("--recovery-dir")
+        .arg(&h.holding)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read_dir(&h.home)?.count(), 0);
+    assert!(!h.holding.exists());
+    Ok(())
+}
+
+#[test]
+fn p088_single_binary_payload() -> Result<()> {
+    let h = Home::new()?;
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("workspace root");
+    let actual = distribution::payloads(checkout, true, false)?;
+    for (source, relative) in &actual[distribution::NAME] {
+        if !relative.starts_with("bin") {
+            let copy = h.source.join(relative);
+            fs::create_dir_all(copy.parent().expect("fixture parent"))?;
+            fs::copy(source, copy)?;
+        }
+    }
+    let main = h.source.join("skills/revayat-subtitle");
+    fs::write(main.join("obsolete.py"), b"not a distribution file")?;
+    fs::create_dir(h.source.join("bin"))?;
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let binary = format!("revayat-subtitle{suffix}");
+    let binary_path = Path::new("bin").join(&binary);
+    for step in 0..=2 {
+        if step == 1 {
+            fs::write(h.source.join(&binary_path), b"primary")?;
+        } else if step == 2 {
+            fs::write(h.source.join(format!("bin/subsync{suffix}")), b"retired")?;
+        }
+        for plugin in [false, true] {
+            let target = h
+                .home
+                .join(format!("installed-{step}-{plugin}"))
+                .join(distribution::NAME);
+            let plan = transaction::plan_install(
+                &h.source,
+                std::slice::from_ref(&target),
+                plugin,
+                false,
+                Some(&h.holding),
+                !plugin,
+            )?;
+            transaction::execute_plan(plan, &h.home)?;
+            let skill = if plugin {
+                target.join("skills/revayat-subtitle")
+            } else {
+                target.clone()
+            };
+            for asset in [
+                "SKILL.md",
+                "LICENSE",
+                "assets/fonts/BKOODB.TTF",
+                "assets/fonts/NOTICE.txt",
+                "voice/persian/scripts/data/idioms.tsv",
+                "voice/persian/scripts/data/glossary.tsv",
+            ] {
+                assert_eq!(fs::read(skill.join(asset))?, fs::read(main.join(asset))?);
+            }
+            assert!(!skill.join("obsolete.py").exists());
+            if plugin {
+                assert_eq!(
+                    fs::read(target.join("LICENSE"))?,
+                    fs::read(h.source.join("LICENSE"))?
+                );
+            }
+            let sync = if plugin {
+                target.join("skills").join(distribution::SYNC)
+            } else {
+                target.with_file_name(distribution::SYNC)
+            };
+            assert_eq!(
+                fs::read(sync.join("SKILL.md"))?,
+                fs::read(
+                    h.source
+                        .join("skills")
+                        .join(distribution::SYNC)
+                        .join("SKILL.md")
+                )?
+            );
+            if step == 0 {
+                assert!(!target.join("bin").exists());
+            } else {
+                assert_eq!(fs::read(target.join(&binary_path))?, b"primary");
+                assert_eq!(fs::read_dir(target.join("bin"))?.count(), 1);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn recovery_under_skills_is_refused_before_discovery_changes() -> Result<()> {
     let h = Home::new()?;
     let mut args = h.args("claude");

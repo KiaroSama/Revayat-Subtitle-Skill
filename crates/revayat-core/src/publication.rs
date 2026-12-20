@@ -16,12 +16,34 @@ pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
             "Rename requires valid Windows path text",
         )),
     };
-    winsafe::MoveFileEx(
-        &text(&source)?,
-        Some(&text(&destination)?),
-        winsafe::co::MOVEFILE::WRITE_THROUGH,
-    )
-    .map_err(|code| io::Error::from_raw_os_error(code.raw() as i32))
+    let source_name = text(&source)?;
+    let destination_name = text(&destination)?;
+    let original = Handle::from_path(&source).ok();
+    let mut waits = [10, 30, 60].into_iter();
+    loop {
+        let error = match winsafe::MoveFileEx(
+            &source_name,
+            Some(&destination_name),
+            winsafe::co::MOVEFILE::WRITE_THROUGH,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(code) => io::Error::from_raw_os_error(code.raw() as i32),
+        };
+        if matches!(error.raw_os_error(), Some(5 | 32))
+            && let Some(wait) = waits.next()
+            && let Some(original) = &original
+        {
+            // Windows may briefly hold staged files open without DELETE sharing.
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            if matches!(fs::symlink_metadata(&destination), Err(e) if e.kind() == io::ErrorKind::NotFound)
+                && fs::symlink_metadata(&source).is_ok_and(|m| !crate::runtime::files::linked(&m))
+                && Handle::from_path(&source).is_ok_and(|current| &current == original)
+            {
+                continue;
+            }
+        }
+        return Err(error);
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -187,9 +187,9 @@ fn audio_probe_parses_multi_stream_and_missing_layout() {
         parse_audio_probe(br#"{"streams":[]}"#),
         AudioProbe::default()
     );
-    assert_eq!(map_selector("a:m:language:jpn", Some(1)), "0:1");
-    assert_eq!(map_selector("a:m:language:jpn", None), "0:a:m:language:jpn");
-    assert_eq!(map_selector("a:0", Some(1)), "0:a:0");
+    assert_eq!(map_selector("a:m:language:jpn", Some(1)).unwrap(), "0:1");
+    assert!(map_selector("a:m:language:jpn", None).is_err());
+    assert_eq!(map_selector("a:0", Some(1)).unwrap(), "0:a:0");
 }
 
 #[test]

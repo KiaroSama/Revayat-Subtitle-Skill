@@ -164,7 +164,7 @@ build under its original workspace: render/package recheck that workspace. A cha
 edit creates a new build; use that new path, not the old one. Repeated identical
 builds are read back and checked, so accidental output edits are refused.
 
-Generation recipe 14 is part of the edition identity, separate from reviewed-input
+The generation recipe is part of the edition identity, separate from reviewed-input
 identity. Schema-1 workspaces remain readable; rebuild and rerender legacy editions
 with the current recipe. Old editions/decisions stay intact; image approvals are
 not copied to changed output. Provenance retains input-root/member origins without
@@ -178,7 +178,7 @@ mixed direction, changed structure and every animated event's phases, even when
 its override commands match another event. Use `--all-cues` for
 complete cue coverage. Equal pixels at different samples are allowed; reused paths
 or hardlinked image files are not. System fallback fonts still need visual review.
-Generation is 14, text normalization is 13, and sampler is 12; schemas remain 2.
+Generation recipe 22 and normalization 19 require new render approval. The sampler version is 13.
 ASS preserves incoming read order within connected overlap groups and sorts only
 independent groups chronologically. Base cues precede retained donors in declared
 candidate order; provenance follows the physical emitted rows even with repeated
@@ -215,8 +215,9 @@ as required by `SKILL.md`; the helper execution logs below do not replace it.
 
 ## Logging and limits
 
-Every CLI run writes `logs/revayat-subtitle_YYYY-MM-DD_HH-mm-ss_UTC.log` inside the
-skill, with a suffix for collisions. Entries are UTC `[timestamp] [LEVEL]
+Standard commands write `logs/revayat-subtitle_YYYY-MM-DD_HH-mm-ss_UTC.log`
+under the project root for a binary in `bin/`, otherwise beside the executable.
+Help, version and legacy `subsync` skip this log. Collisions receive a suffix. Entries are UTC `[timestamp] [LEVEL]
  [COMPONENT] Message`. `REVAYAT_LOG_DIR` overrides the directory; a read-only
 installation falls back to stderr. Logs include progress, error types and exit
 status, not subtitle bodies. `REVAYAT_LOG_LEVEL` accepts DEBUG, INFO (default),

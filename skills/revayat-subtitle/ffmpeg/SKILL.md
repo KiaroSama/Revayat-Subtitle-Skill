@@ -12,8 +12,8 @@ Revayat Subtitle uses FFmpeg to read media and the Rust CLI to align SRT or ASS 
 3. Run one of the commands below. Keep the source files unchanged and choose new paths for the aligned subtitle and report. Keep the subtitle format unchanged.
 
    ```text
-   revayat-subtitle sync --video "Episode 01.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json"
-   revayat-subtitle sync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.ass" --json-report "sync-wav-report.json"
+   revayat-subtitle sync --video "Episode 01.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --diagnostics "waveform.json"
+   revayat-subtitle sync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.ass" --json-report "sync-wav-report.json" --diagnostics "waveform-wav.json"
    ```
 
 4. Compare the report with actual playback using the same dialogue track. Watch cues near the start, middle, end, and on both sides of each reported split. If timing remains ambiguous, keep the original and say which parts still need review.

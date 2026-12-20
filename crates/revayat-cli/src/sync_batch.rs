@@ -1,7 +1,7 @@
 use crate::{
     cli::SyncBatchArgs,
     commands::write_json,
-    sync_bridge::{Source, SyncOptions, sync_subtitle_to_video},
+    sync_bridge::{Source, SyncOptions, path_text, sync_subtitle_to_video},
 };
 use anyhow::{Result, anyhow, bail, ensure};
 use revayat_core::{
@@ -15,6 +15,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+use subsync_rs::same_planned_path;
 
 const MEDIA_EXTENSIONS: &[&str] = &["mkv", "mp4", "webm", "mov", "avi", "m4v", "ts", "wav"];
 const SUBTITLE_EXTENSIONS: &[&str] = &["ass", "ssa", "srt"];
@@ -72,17 +73,6 @@ fn ensure_new_dir(path: &Path) -> Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
         Ok(_) => bail!("Batch output directory already exists: {}", path.display()),
-    }
-}
-
-fn same_planned_path(left: &Path, right: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        left == right
     }
 }
 
@@ -164,20 +154,56 @@ pub(crate) fn run(args: SyncBatchArgs) -> Result<i32> {
         .map(|path| planned_dir(path, Some(&output)))
         .transpose()?;
     ensure!(
-        diagnostics.as_ref().is_none_or(|path| {
-            path != &output
-                && (!cfg!(windows)
-                    || !path
-                        .to_string_lossy()
-                        .eq_ignore_ascii_case(&output.to_string_lossy()))
-        }),
+        diagnostics
+            .as_ref()
+            .is_none_or(|path| !same_planned_path(path, &output)),
         "--diagnostics-dir must differ from --out-dir"
     );
+    let summary_path = output.join("sync-summary.json");
+    path_text(&output)?;
+    path_text(&summary_path)?;
+    if let Some(path) = &diagnostics {
+        path_text(path)?;
+        ensure!(
+            !same_planned_path(path, &summary_path),
+            "--diagnostics-dir conflicts with a batch output file"
+        );
+    }
+    let planned = pairs
+        .into_iter()
+        .map(|(episode, video, subtitle, wav)| {
+            let destination = output.join(subtitle.file_name().expect("episode filename"));
+            let receipt = output.join(format!("{episode}.json"));
+            if let Some(path) = &diagnostics {
+                ensure!(
+                    !same_planned_path(path, &destination) && !same_planned_path(path, &receipt),
+                    "--diagnostics-dir conflicts with a batch output file"
+                );
+            }
+            let trace = diagnostics
+                .as_ref()
+                .map(|path| path.join(format!("{episode}.json")));
+            for path in [video.as_path(), subtitle.as_path(), &destination, &receipt]
+                .into_iter()
+                .chain(trace.as_deref())
+            {
+                path_text(path)?;
+            }
+            Ok((episode, video, subtitle, wav, destination, receipt, trace))
+        })
+        .collect::<Result<Vec<_>>>()?;
     if args.dry_run {
-        let planned: Vec<_> = pairs.iter().map(|(episode, video, subtitle, _)| {
-            json!({"episode": episode, "video": video, "subtitle": subtitle})
-        }).collect();
-        write_json(&json!({"dry_run": true, "pairs": planned}))?;
+        let rows = planned.iter().map(|(episode, video, subtitle, _, output, receipt, trace)| {
+            let mut row = json!({
+                "episode": episode, "video": path_text(video)?, "subtitle": path_text(subtitle)?,
+                "output": path_text(output)?, "receipt": path_text(receipt)?,
+            });
+            if let Some(path) = trace {
+                row["diagnostics"] = json!(path_text(path)?);
+            }
+            Ok(row)
+        }).collect::<Result<Vec<_>>>()?;
+        write_json(&json!({"dry_run": true, "pairs": rows}))?;
         return Ok(0);
     }
     subsync_rs::check_cancelled()?;
@@ -185,20 +211,15 @@ pub(crate) fn run(args: SyncBatchArgs) -> Result<i32> {
     if let Some(path) = &diagnostics {
         make_dir(path)?;
     }
-    let mut rows = Vec::with_capacity(pairs.len());
+    let mut rows = Vec::with_capacity(planned.len());
     let mut failed = false;
     let mut cancelled = false;
-    for (episode, video, subtitle, wav) in pairs {
+    for (episode, video, subtitle, wav, destination, receipt, trace) in planned {
         cancelled |= subsync_rs::check_cancelled().is_err();
         if cancelled || (failed && !args.continue_on_error) {
             rows.push(json!({"episode": episode, "status": "skipped"}));
             continue;
         }
-        let destination = output.join(subtitle.file_name().expect("episode filename"));
-        let receipt = output.join(format!("{episode}.json"));
-        let trace = diagnostics
-            .as_ref()
-            .map(|path| path.join(format!("{episode}.json")));
         let source = if wav {
             Source::Wav(video)
         } else {
@@ -216,7 +237,16 @@ pub(crate) fn run(args: SyncBatchArgs) -> Result<i32> {
             },
         );
         match result {
-            Ok(_) => rows.push(json!({"episode": episode, "status": "synced", "subtitle": destination, "receipt": receipt})),
+            Ok(_) => {
+                let mut row = json!({
+                    "episode": episode, "status": "synced", "subtitle": path_text(&destination)?,
+                    "receipt": path_text(&receipt)?,
+                });
+                if let Some(path) = &trace {
+                    row["diagnostics"] = json!(path_text(path)?);
+                }
+                rows.push(row);
+            }
             Err(error) => {
                 failed = true;
                 cancelled |= subsync_rs::check_cancelled().is_err();
@@ -228,7 +258,7 @@ pub(crate) fn run(args: SyncBatchArgs) -> Result<i32> {
     let summary: Value = json!({"version": 1, "episodes": rows, "cancelled": cancelled});
     let mut bytes = serde_json::to_vec_pretty(&summary)?;
     bytes.push(b'\n');
-    publish_bytes(&output.join("sync-summary.json"), &bytes)?;
+    publish_bytes(&summary_path, &bytes)?;
     write_json(&summary)?;
     Ok(if cancelled {
         130

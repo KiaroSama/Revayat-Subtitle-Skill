@@ -1,4 +1,4 @@
-use super::{files::*, journal::*, registry};
+use super::{distribution, files::*, journal::*, registry};
 use serde_json::{Value, json};
 use std::{fs, io, path::Path};
 
@@ -24,13 +24,20 @@ pub fn classify(record: &Value) -> io::Result<(bool, bool, bool)> {
         ));
     }
     let stage_exists = existing(stage)?;
-    if stage_exists && !matches(stage, staged, &record["new"]) {
+    if stage_exists {
         if json!(identity(stage)?) != *staged {
             return Err(invalid(
                 "Recovery staging identity is unknown; preserve all transaction state",
             ));
         }
-        tree_manifest(stage)?;
+        verify_discardable(
+            stage,
+            record,
+            matches!(
+                record["phase"].as_str(),
+                Some("staging" | "restore-intent" | "restored")
+            ),
+        )?;
     }
     if !previous.is_null() && old_target == old_backup {
         return Err(invalid(
@@ -50,7 +57,7 @@ pub fn classify(record: &Value) -> io::Result<(bool, bool, bool)> {
                 "Recovery disposal ownership is ambiguous; preserve state",
             ));
         }
-        tree_manifest(disposal)?;
+        verify_discardable(disposal, record, record["phase"] == "restored")?;
     }
     if new_target && stage_exists {
         return Err(invalid(
@@ -58,6 +65,43 @@ pub fn classify(record: &Value) -> io::Result<(bool, bool, bool)> {
         ));
     }
     Ok((old_target, old_backup, new_target))
+}
+
+fn verify_discardable(directory: &Path, record: &Value, allow_subset: bool) -> io::Result<()> {
+    let (id, actual) = inspect_tree(directory).map_err(|error| {
+        invalid(&format!(
+            "Cannot verify recovery content at {}; preserve state. {error}",
+            directory.display()
+        ))
+    })?;
+    let expected = &record["new"];
+    let subset = || {
+        actual["files"].as_object().is_some_and(|files| {
+            files.iter().all(|(name, file)| {
+                expected["files"].get(name) == Some(file)
+                    && (expected.get("executables").is_none()
+                        || actual["executables"].get(name) == expected["executables"].get(name))
+            })
+        }) && actual["directories"].as_array().is_some_and(|dirs| {
+            expected["directories"]
+                .as_array()
+                .is_some_and(|expected_dirs| dirs.iter().all(|name| expected_dirs.contains(name)))
+        })
+    };
+    if json!(id) != record["stage_id"]
+        || !(if allow_subset {
+            subset()
+        } else {
+            manifest_matches(&actual, expected)
+        })
+        || !distribution::legacy_binary_modes_match(&actual, expected)
+    {
+        return Err(invalid(&format!(
+            "Recovery content changed; preserve {}",
+            directory.display()
+        )));
+    }
+    Ok(())
 }
 
 pub fn cleanup_disposals(journal: &Path, root: &Path, home: &Path) -> io::Result<()> {
@@ -89,7 +133,7 @@ fn cleanup_owned_disposals(data: &Value) -> io::Result<()> {
                         "Recovery disposal identity changed; preserve state",
                     ));
                 }
-                tree_manifest(disposal)?;
+                verify_discardable(disposal, record, true)?;
                 if json!(identity(disposal)?) != record["stage_id"] {
                     return Err(invalid(
                         "Recovery disposal identity changed; preserve state",
@@ -137,9 +181,9 @@ pub fn restore_with(
             data["state"] = json!("restoring");
             registry::save_journal(root, journal, &data)?;
             for (i, (_, old_backup, new_target)) in positions.into_iter().enumerate().rev() {
+                let record = data["records"][i].clone();
                 data["records"][i]["phase"] = json!("restore-intent");
                 registry::save_journal(root, journal, &data)?;
-                let record = data["records"][i].clone();
                 classify(&record)?;
                 let (target, backup, disposal) = (
                     path(&record["target"])?,

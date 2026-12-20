@@ -1,5 +1,6 @@
 //! Typed validation with content-free diagnostics.
 #![forbid(unsafe_code)]
+use crate::runtime::plain_python_type as python_type;
 use serde_json::Value;
 pub(crate) mod encoding;
 mod records;
@@ -140,17 +141,6 @@ pub fn matched(value: Value, pattern: Value, r#where: String) -> Result<String, 
         Ok(s.into())
     } else {
         Err(invalid(&r#where, "invalid identifier or digest"))
-    }
-}
-fn python_type(v: &Value) -> &'static str {
-    match v {
-        Value::Null => "NoneType",
-        Value::Bool(_) => "bool",
-        Value::Array(_) => "list",
-        Value::String(_) => "str",
-        Value::Number(n) if n.is_f64() => "float",
-        Value::Number(_) => "int",
-        Value::Object(_) => "dict",
     }
 }
 pub fn glossary(value: Value, r#where: String) -> Result<Value, String> {

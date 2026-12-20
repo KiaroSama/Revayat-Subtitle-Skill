@@ -357,3 +357,27 @@ fn many_ass_sections_keep_order_and_reject_casefolded_duplicate() -> Check {
     );
     Ok(())
 }
+
+#[test]
+fn p095_borrow_style_map() -> Check {
+    let mut base = ass("base", "")?;
+    let mut donor = ass(r"{\rDefault\rLonger}one{\rDefault} two", "")?;
+    let mut style = donor.styles["Default"].clone();
+    style[0] = "Longer".into();
+    donor.styles.insert("Longer".into(), style);
+    let before = donor.clone();
+    let merged = review::donor(&mut base, &donor, donor.cues.clone(), "s0002", true)?;
+    assert_eq!(
+        merged[0].text,
+        r"{\rs0002__Default\rs0002__Longer}one{\rs0002__Default} two"
+    );
+    assert_eq!(donor, before);
+    let mut broken = donor.cues.clone();
+    broken[0].text = r"{\rMissing}text".into();
+    let mut fresh = ass("base", "")?;
+    err(
+        review::donor(&mut fresh, &donor, broken, "s0002", true),
+        "undefined style",
+    );
+    Ok(())
+}
