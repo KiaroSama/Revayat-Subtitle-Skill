@@ -191,12 +191,17 @@ supplied dialogue remains necessary.
 
 ## Integration disposition (2026-11-28)
 
-GitHub published signed release `v3.0.5` from `8293a4f` at 11:46 UTC on
-2026-11-28 with 16 signed assets. PR #44 follows it under `Unreleased`.
+GitHub published release `v3.0.5` from `8293a4f` at 11:46 UTC on
+2026-11-28 with 16 release assets: eight platform binaries, a signed checksum
+manifest, five detached signature files, and two public verification files.
+These release signatures are separate from Git tag signatures. The six
+annotated release tags from `v2.0.0` through `v3.0.5` are unsigned; `v3.0.0`
+is a lightweight tag. See the [post-integration verification](audit-revayat-subtitle-post44-2026-11-28.md).
+PR #44 follows the release under `Unreleased`.
 No new release tag or local build is planned unless requested.
 
 The owner chose to keep `95ad08b1027adb70bda775e95522ff7c62f8e518` and the
-published signed tags `v2.0.0..v3.0.5` without rewriting history. The commit
+published release tags `v2.0.0..v3.0.5` without rewriting history. The commit
 uses a GitHub no-reply alias, not a private personal email. New commits use
 the repository's approved author and committer address.
 
