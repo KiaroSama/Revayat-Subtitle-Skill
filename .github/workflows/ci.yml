@@ -107,7 +107,8 @@ jobs:
               "$tools/coverage.tar.gz" | sha256sum -c -
           tar -xzf "$tools/coverage.tar.gz" -C "$tools"
           export PATH="$tools:$PATH"
-          cargo llvm-cov --workspace --locked --no-fail-fast --json --summary-only --output-path "$tools/report.json"
+          # Cancellation tests can interrupt a worker mid-profile. Require usable data and keep the full denominator.
+          cargo llvm-cov --workspace --locked --no-fail-fast --failure-mode all --json --summary-only --output-path "$tools/report.json"
           jq -er '.data[0].totals | {functions, lines, regions}' "$tools/report.json"
           read -r covered total < <(jq -er '.data[0].totals.functions | [.covered, .count] | @tsv' "$tools/report.json")
           (( total > 0 && covered <= total ))
