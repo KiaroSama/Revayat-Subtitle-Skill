@@ -338,6 +338,20 @@ fn plugin_install_includes_all_manifests_commands_and_nested_skills() -> Result<
 
 #[test]
 fn sync_docs_require_individual_dialogue_alignment() -> Result<()> {
+    for path in [
+        "skills/revayat-subtitle-sync/SKILL.md",
+        "skills/revayat-subtitle/references/audio-sync.md",
+    ] {
+        let doc = text(path)?;
+        for evidence in [
+            "--diagnostics",
+            "waveform.bars",
+            "advanced_ms",
+            "extended_ms",
+        ] {
+            assert!(doc.contains(evidence), "{path} is missing {evidence}");
+        }
+    }
     for path in ["sync/workflow.md", "references/audio-sync.md"] {
         let doc = text(&format!("{SKILL}/{path}"))?;
         assert!(doc.contains("cue-by-cue alignment"), "{path}");

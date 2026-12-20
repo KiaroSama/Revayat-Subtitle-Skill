@@ -1,5 +1,5 @@
 name: "revayat-subtitle"
-version: "3.5.0"
+version: "3.6.0"
 license: "GPL-3.0-or-later"
 description: "Translate, review and sync ASS and SRT subtitles using the Rust CLI and FFmpeg. Persian is the default. Voice guides for Persian, Russian and English are included."
 author: {"name": "Kiaro Sama", "email": "Kiaro.Sama.Dev@gmail.com"}

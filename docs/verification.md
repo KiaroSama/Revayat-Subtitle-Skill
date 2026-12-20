@@ -1,6 +1,14 @@
 # Verification scope
 
-## Automated checks for v3.5.0
+## Waveform acceptance for 3.6.0
+
+Use identical sources and flags with both versions. Compare absolute errors for each boundary against independent references, including a 50 ms lead and 250 ms tail. Always retain the original files. For a controlled check, put 36 distinct excerpts from the dialogue channel into separate five-second windows at known offsets. Introduce independent start and end errors up to 180 ms. Keep this set separate from the development clips.
+
+On the held-out cuts, mean absolute start error fell from 30.3 to 27.8 ms and end error from 97.2 to 48.6 ms. Three starts and thirteen ends improved. These are **edit boundaries**, not human speech labels. In a separate full-length 5.1 check, all 1,141 cues retained their text. Seven starts moved earlier and three ends moved later. The speech overlap score changed from 0.65368 to 0.65352. Overlap alone cannot certify speech timing.
+
+Inspect the per-cue waveforms alongside playback, particularly during music, effects and overlapping speakers. Use a distinct output and diagnostics destination for each test. Verify identical timestamps with and without diagnostics, direct and supervised execution, and rejection of unexpected worker fields.
+
+## Automated checks for v3.6.0
 
 The hosted jobs run these checks from the repository root with Rust `1.100.1`, `rustfmt`, and `clippy`:
 

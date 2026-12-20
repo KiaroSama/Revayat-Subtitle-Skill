@@ -29,7 +29,7 @@
 
 ‏⁧روایت زیرنویس اسکیلی برای ترجمه و بازبینی زیرنویس است. با ابزارهایش می‌توانید فایل‌های ASS و SRT را تبدیل کنید، نمایش زیرنویس را روی تصویر ببینید و زمان هر خط را با دیالوگ هماهنگ کنید. زبان پیش‌فرض ترجمه فارسی است. فایل ZIP نهایی زیرنویس‌های بازبینی‌شده را دارد و واژه‌نامهٔ مجموعه جداگانه تحویل داده می‌شود.⁩
 
-‏⁧نسخهٔ `3.5.0` دو برنامهٔ مستقل دارد: `revayat-subtitle` و `subsync`. کد پروژه به‌طور کامل با Rust `1.100.1` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
+‏⁧نسخهٔ `3.6.0` دو برنامهٔ مستقل دارد: `revayat-subtitle` و `subsync`. کد پروژه به‌طور کامل با Rust `1.100.1` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
 
 <a id="install"></a>
 
@@ -99,9 +99,11 @@ cargo build --workspace --release --locked &&
 
 <div dir="ltr">
 
+‏⁧نسخهٔ ۳٫۶ موج صدا را در بازه‌های ۱۰ میلی‌ثانیه‌ای بررسی می‌کند. اگر تشخیص گفتار هم مرز را تأیید کند، برنامه می‌تواند شروع دیالوگ را جلو بکشد یا پایانش را کمی دیرتر نشان دهد. با گزینهٔ `--diagnostics` نمودار ۳۲ ستونی و تغییر زمان هر دیالوگ را ببینید. در صحنه‌های شلوغ، نتیجه را با گوش دادن به صدای همان بخش بررسی کنید.⁩
+
 ```text
-revayat-subtitle sync --video "Episode 01.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json"
-subsync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.ass" --json-report "sync-wav-report.json"
+revayat-subtitle sync --video "Episode 01.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --diagnostics "waveform.json"
+subsync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.ass" --json-report "sync-wav-report.json" --diagnostics "wav-waveform.json"
 ```
 
 </div>

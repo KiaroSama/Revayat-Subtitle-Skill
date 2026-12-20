@@ -9,6 +9,9 @@ use align_global::{Global, global_match};
 
 #[path = "align_cue.rs"]
 mod align_cue;
+#[path = "waveform.rs"]
+mod waveform;
+pub(crate) use waveform::Waveform;
 #[path = "align_energy.rs"]
 mod align_energy;
 #[path = "align_verify.rs"]
@@ -204,6 +207,7 @@ pub(crate) fn align(
     vad: &VadResult,
     config: &SyncConfig,
     mut diagnostics: Option<&mut crate::SyncDiagnostics>,
+    waveform: Option<&Waveform>,
 ) -> Result<Alignment, SyncError> {
     check_cancelled()?;
     validate_cues(cues, format)?;
@@ -281,6 +285,7 @@ pub(crate) fn align(
         previous_end = end;
     }
     plan.repair(&mut aligned);
+    let shifted = waveform.map(|_| aligned.clone());
     let mut cues_snapped = 0;
     let mut previous_end = 0;
     for (g, group) in plan.groups.iter().enumerate() {
@@ -303,7 +308,7 @@ pub(crate) fn align(
             .max()
             .unwrap_or(previous_end);
     }
-    let cues_end_adjusted = if config.end_adjust_ms > 0 {
+    let mut cues_end_adjusted = if config.end_adjust_ms > 0 {
         align_cue::refine_ends(
             &plan,
             &mut aligned,
@@ -314,6 +319,16 @@ pub(crate) fn align(
     } else {
         0
     };
+    let prior = (waveform.is_some() && diagnostics.is_some()).then(|| aligned.clone());
+    if let (Some(wave), Some(base)) = (waveform, shifted) {
+        wave.refine(&plan, &base, &mut aligned, vad, config)?;
+        cues_snapped = 0;
+        cues_end_adjusted = 0;
+        for (cue, before) in aligned.iter().zip(base) {
+            cues_snapped += usize::from(cue.start_ms != before.start_ms);
+            cues_end_adjusted += usize::from(cue.end_ms != before.end_ms);
+        }
+    }
     if let Some(trace) = diagnostics {
         trace.split_segments.clone_from(&split_segments);
         trace
@@ -329,6 +344,9 @@ pub(crate) fn align(
                             end_before_ms: before.end_ms,
                             start_after_ms: after.start_ms,
                             end_after_ms: after.end_ms,
+                            waveform: waveform
+                                .zip(prior.as_ref())
+                                .map(|(wave, original)| wave.trace(original[cue_index], *after)),
                         },
                     ),
             );

@@ -37,4 +37,13 @@ pub struct CueDecisionTrace {
     pub end_before_ms: u64,
     pub start_after_ms: u64,
     pub end_after_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waveform: Option<WaveformTrace>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WaveformTrace {
+    pub bars: String,
+    pub advanced_ms: u64,
+    pub extended_ms: u64,
 }

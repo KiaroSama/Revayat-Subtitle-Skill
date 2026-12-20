@@ -3,11 +3,17 @@
 Run `revayat-subtitle sync` for in-process alignment, add `--timeout 300` for a supervised whole-operation deadline, or use the standalone Rust `subsync` binary directly.
 
 ```text
-revayat-subtitle sync --video "episode.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --timeout 300
-subsync --wav "episode-dialogue.wav" --in "original.ass" --out "aligned-from-wav.ass" --json-report "wav-report.json"
+revayat-subtitle sync --video "episode.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --diagnostics "waveform.json" --timeout 300
+subsync --wav "episode-dialogue.wav" --in "original.ass" --out "aligned-from-wav.ass" --json-report "wav-report.json" --diagnostics "wav-waveform.json"
 ```
 
-These are alternatives. Choose the one that fits the available media. See [FFmpeg sync and probing](../ffmpeg/references/sync-and-probing.md) for choosing a dialogue stream, checking timestamps and extracting WAV audio.
+## Per-cue waveform
+
+Both file sync commands compute RMS amplitude over consecutive 10 ms PCM frames. The waveform pass looks for a single sustained rise or fall near the speech boundary. Five of six frames on the louder side, including the frame at the edge, must reach three times the preceding or following quiet level over 120 ms. The speech detector must also support the candidate. A rise can recover an earlier start and a fall can extend a previously unadjusted end. The pass never delays a start or shortens a cue. It respects timing limits, precision, adjacent dialogue and ASS overlap groups. Setting `--snap-ms 0` or `--end-adjust-ms 0` disables the corresponding change. A caller supplying only a VAD result has no PCM and keeps the original VAD-only behavior.
+
+With `--diagnostics`, inspect every zero-based `cue_decisions` row. The 32 symbols in `waveform.bars` show four bins before the cue (500 ms), 24 across it and four after it (500 ms). Heights are relative to the loudest sampled window in that row. They are a preview, not a word transcript. `waveform.advanced_ms` and `waveform.extended_ms` measure the additional adjustment. Listen to changed boundaries and ambiguous runs before manual correction. Review first and last lines, cuts, noisy passages and overlapping speakers. Record unresolved cases. Keep reports private.
+
+Choose the video or WAV command above to match the available media. See [FFmpeg sync and probing](../ffmpeg/references/sync-and-probing.md) for choosing a dialogue stream, checking timestamps and extracting WAV audio.
 
 Video input needs FFmpeg and FFprobe. By default, the engine extracts 16 kHz mono, signed 16-bit little-endian PCM from the first audio track (`a:0`). For dual-audio video, use `--audio-stream a:1` for the second track or `--audio-stream a:m:language:jpn` for a track tagged Japanese. Check by ear that you chose the dialogue used by the subtitle. Do not combine `--audio-stream` with `--wav`.
 

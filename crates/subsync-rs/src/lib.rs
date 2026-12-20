@@ -143,10 +143,20 @@ pub fn sync_subtitles_with_vad_diagnostics(
     config: &SyncConfig,
     diagnostics: Option<&mut SyncDiagnostics>,
 ) -> Result<SyncReport, SyncError> {
+    sync_detected(doc, vad, config, diagnostics, None)
+}
+
+fn sync_detected(
+    doc: &mut SubtitleDocument,
+    vad: &VadResult,
+    config: &SyncConfig,
+    diagnostics: Option<&mut SyncDiagnostics>,
+    waveform: Option<&align::Waveform>,
+) -> Result<SyncReport, SyncError> {
     check_cancelled()?;
     config.validate()?;
     validate_vad(vad)?;
-    let alignment = align::align(&doc.cues, doc.format, vad, config, diagnostics)?;
+    let alignment = align::align(&doc.cues, doc.format, vad, config, diagnostics, waveform)?;
     check_cancelled()?;
     let mut deltas: Vec<_> = doc
         .cues
@@ -389,7 +399,9 @@ fn prepare_file(
     }
     let (rate, pcm) = load_audio()?;
     let vad = extract_speech_activity_cancellable(&pcm, rate, FRAME_MS)?;
-    let mut report = sync_subtitles_with_vad_diagnostics(&mut doc, &vad, config, diagnostics)?;
+    let waveform = align::Waveform::new(&pcm, rate)?;
+    drop(pcm);
+    let mut report = sync_detected(&mut doc, &vad, config, diagnostics, Some(&waveform))?;
     let bytes = doc.serialize()?.into_bytes();
     report.subtitle_in = Some(input.to_string_lossy().into_owned());
     report.subtitle_out = Some(output.to_string_lossy().into_owned());

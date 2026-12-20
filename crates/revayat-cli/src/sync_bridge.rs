@@ -537,6 +537,15 @@ fn run_worker(
     Ok((data, bytes, trace))
 }
 
+fn valid_waveform(w: &Value) -> bool {
+    w.as_object().is_some_and(|obj| obj.len() == 3)
+        && w["advanced_ms"].as_u64().is_some_and(|n| n <= 210)
+        && w["extended_ms"].as_u64().is_some_and(|n| n <= 250)
+        && w["bars"]
+            .as_str()
+            .is_some_and(|s| s.chars().count() == 32 && s.chars().all(|c| ('▁'..='█').contains(&c)))
+}
+
 fn validate_diagnostics(value: &Value) -> anyhow::Result<()> {
     // A worker may return timing data, but its arbitrary strings must stay private.
     let fields = value
@@ -571,10 +580,12 @@ fn validate_diagnostics(value: &Value) -> anyhow::Result<()> {
             entries
                 .iter()
                 .all(|item| item.as_object().is_some_and(|fields| {
-                    fields.len() == allowed.len()
-                        && fields.iter().all(|(key, value)| {
-                            allowed.contains(&key.as_str()) && value.is_number()
-                        })
+                    let wave = fields.get("waveform");
+                    fields.len() == allowed.len() + usize::from(wave.is_some())
+                        && allowed
+                            .iter()
+                            .all(|key| fields.get(*key).is_some_and(Value::is_number))
+                        && wave.is_none_or(|w| name == "cue_decisions" && valid_waveform(w))
                 })),
             "Invalid sync diagnostics field {name}"
         );

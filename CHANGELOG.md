@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.6.0] - 2026-12-20
+
+- Use PCM waveform edges and speech evidence together for conservative per-dialogue onset recovery and end extension in video and WAV sync.
+- Show a local waveform and timing adjustments for every cue in diagnostics. Validate these fields when importing worker results.
+- Include the per-cue review workflow in both skills and the corrected Codex marketplace policy.
+
 ## [3.5.0] - 2026-12-20
 
 - Export Persian dialogue in logical order without invisible direction controls. New edition recipes require fresh render evidence.

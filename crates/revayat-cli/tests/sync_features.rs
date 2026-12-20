@@ -108,6 +108,11 @@ fn wav_sync_writes_a_receipt_and_diagnostics_without_dialogue() -> Result<()> {
     assert!(data["global_candidates"].is_array());
     assert!(data["split_segments"].is_array());
     assert_eq!(data["cue_decisions"].as_array().map(Vec::len), Some(4));
+    for decision in data["cue_decisions"].as_array().unwrap() {
+        let wave = &decision["waveform"];
+        assert_eq!(wave["bars"].as_str().unwrap().chars().count(), 32);
+        assert!(wave["advanced_ms"].is_u64() && wave["extended_ms"].is_u64());
+    }
 
     let result = call(
         dir,
