@@ -7,7 +7,7 @@
 # ‏⁧روایت زیرنویس⁩
 
 [![GitHub Actions CI](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/ci.yml?style=flat-square&label=CI&color=1d4ed8)](.github/workflows/ci.yml)
-[![Workspace function coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FRevayat-Subtitle-Skill%2Fcommits%2Fmain%2Fstatus&query=%24.statuses%5B0%5D.description&label=coverage&style=flat-square&color=047857)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
+[![Workspace function coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FRevayat-Subtitle-Skill%2Fstatuses%2Fmain&query=%24%5B0%5D.description&label=coverage&style=flat-square&color=047857)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
 [![Gitleaks push scan](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/gitleaks.yml?branch=main&event=push&label=Gitleaks&style=flat-square&color=be123c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/gitleaks.yml)
 [![Repository license](https://img.shields.io/github/license/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=2563eb)](LICENSE)
 [![Latest published release](https://img.shields.io/github/v/release/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ea580c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases)
