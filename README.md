@@ -1,12 +1,15 @@
 <div align="center">
 
+<img src="docs/brand/Logo.png" width="240" alt="Revayat Subtitle">
+
 # Revayat Subtitle
 
 [![GitHub Actions CI](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/ci.yml?style=flat-square&label=CI&color=1d4ed8)](.github/workflows/ci.yml)
+[![Workspace function coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FRevayat-Subtitle-Skill%2Fcommits%2Fmain%2Fstatus&query=%24.statuses%5B0%5D.description&label=coverage&style=flat-square&color=047857)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
+[![Gitleaks push scan](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/gitleaks.yml?branch=main&event=push&label=Gitleaks&style=flat-square&color=be123c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/gitleaks.yml)
 [![Repository license](https://img.shields.io/github/license/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=2563eb)](LICENSE)
 [![Latest published release](https://img.shields.io/github/v/release/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ea580c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases)
 [![Latest Git tag](https://img.shields.io/github/v/tag/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&label=Tag&color=c2410c)](#releases-and-tags)
-[![Rust workspace tests](https://img.shields.io/badge/Tests-Rust%20Workspace-0d9488?style=flat-square)](#verification)
 [![Pinned Rust version](https://img.shields.io/badge/Rust-1.100.1-8b5cf6?style=flat-square)](rust-toolchain.toml)
 [![64-bit Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(64--bit)-0891b2?style=flat-square)](docs/platforms.md#supported-platforms)
 [![Install with the Rust CLI](https://img.shields.io/badge/Install-Rust%20CLI-4f46e5?style=flat-square)](#install)
@@ -24,7 +27,7 @@
 
 Revayat Subtitle is a skill for translating and reviewing subtitles, with tools to convert ASS and SRT, check rendered frames, and align cues to dialogue audio. Persian is the default translation language. The final ZIP contains the reviewed episode subtitles; the series glossary is delivered separately.
 
-Version `3.2.0` ships two standalone binaries written entirely in Rust: `revayat-subtitle` and `subsync`. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
+Version `3.5.0` ships two standalone binaries written entirely in Rust: `revayat-subtitle` and `subsync`. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
 
 ## Install
 
@@ -61,7 +64,7 @@ Before reverting binaries, retain a compatible installer for existing journals a
 
 ### Plugin installation
 
-The same skill tree ships in five manifest formats: Claude Code, Cursor, Codex, Antigravity, and Agent Plugins 1.0. In Claude Code:
+The same skills ship for Claude Code, Cursor, Codex, Antigravity and the [other supported hosts](docs/platforms.md#plugin-manifests). In Claude Code:
 
 ```text
 /plugin marketplace add KiaroSama/Revayat-Subtitle-Skill
@@ -71,6 +74,10 @@ The same skill tree ships in five manifest formats: Claude Code, Cursor, Codex, 
 The plugin exposes `translate-subtitles`, `revayat-subtitle-resume`, `revayat-subtitle-qa`, and `revayat-subtitle-sync` under the `revayat-subtitle` namespace. Keep the CLI binaries available to the host. See [manifest paths](docs/platforms.md#plugin-manifests) for the other formats.
 
 ## Media tools
+
+Use `--processing cpu` (default) to decode in software. Use `--processing gpu` with `render --video` for hardware decoding where available. The renderer reports fallback. Subtitle shaping, audio alignment and text editing run on the CPU.
+
+Sync changes timestamps only. To remove old direction marks, keep the synced file and run `revayat-subtitle convert aligned.ass --out editor.ass --keep-watermarks` on a copy. Check line breaks and mixed-script punctuation in the target player.
 
 For visual rendering and audio extraction, put `ffmpeg` and `ffprobe` on `PATH`. Rendering needs FFmpeg built with `libass` and the `subtitles` filter. Run `revayat-subtitle doctor` to check prerequisites; `ready: true` does not replace checking the actual rendered subtitles.
 
@@ -85,7 +92,7 @@ subsync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.a
 
 ## Subtitle formats
 
-The default Persian ASS style uses `B Koodak` at size `110` on a 1920×1080 canvas, with outline and shadow `2` and left, right, and vertical margins of `10`. New styles are non-bold unless the source ASS Default style is bold or you set `--bold`; use `--no-bold` to override a bold source. Persian display lines use `RLM` + `RLI` ... `PDI`. Conversion clears unbalanced bidi controls, repairs intra-word `RLM` to ZWNJ, and moves reversed leading punctuation to the logical end. The converter preserves supported ASS styling and effects, normalizes Persian letters and ZWNJ, and wraps at phrase boundaries without splitting tags. It logs unmistakable credit removals and keeps ambiguous dialogue. Use `--keep-watermarks` to retain credits.
+The default Persian ASS style uses `B Koodak` at size `110` on a 1920×1080 canvas, with outline and shadow `2` and left, right, and vertical margins of `10`. New styles are non-bold unless the source ASS Default style is bold or you set `--bold`; use `--no-bold` to override a bold source. Generated Persian text uses logical order without hidden direction controls. Conversion preserves speaker dashes, repairs intra-word `RLM` to ZWNJ, and moves reversed leading punctuation to the logical end. The converter preserves supported ASS styling and effects, normalizes Persian letters and ZWNJ, and wraps at phrase boundaries without splitting tags. It logs unmistakable credit removals and keeps ambiguous dialogue. Use `--keep-watermarks` to retain credits.
 
 ```text
 revayat-subtitle convert "episode.srt" --out "episode.ass"
@@ -93,6 +100,8 @@ revayat-subtitle translator-ass "base.ass" --donor "donor.srt" --source-comments
 ```
 
 Translator Mode keeps the primary release's overlap groups, fills uncovered timing slots from a donor release, and can store source text as non-display comments. For SRT delivery, choose `--output-format srt` at import so review and build use the same format. See [format and typography details](skills/revayat-subtitle/references/subtitle-formats.md) and the [font notice](skills/revayat-subtitle/assets/fonts/NOTICE.txt).
+
+Simple Persian dialogue uses a separate `Default RTL` style with `Encoding=-1` for [automatic direction in libass](https://github.com/libass/libass/wiki/Libass%27-ASS-Extensions#encoding-1). VSFilter rejects this extension. Check the target player, especially with custom styles. SRT direction depends on the player.
 
 ## Translation workflow
 

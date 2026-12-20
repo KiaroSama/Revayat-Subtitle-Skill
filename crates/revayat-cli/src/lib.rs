@@ -45,7 +45,12 @@ pub fn run_from(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> 
     };
     log.record(LogLevel::Info, &format!("Command={}", args.command.name()));
     let started = std::time::Instant::now();
-    let mut status = match commands::execute(args.command) {
+    let processing = if args.processing == "gpu" {
+        revayat_core::render::ProcessingMode::Gpu
+    } else {
+        revayat_core::render::ProcessingMode::Cpu
+    };
+    let mut status = match commands::execute_with_processing(args.command, processing) {
         Ok(status) => status,
         Err(error) => {
             let message = bounded_error(&error.to_string());

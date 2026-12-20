@@ -13,19 +13,27 @@ use policy::{root, text};
 #[path = "support/policy.rs"]
 mod policy;
 
-const VERSION: &str = "3.2.0";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SKILL: &str = "skills/revayat-subtitle";
 const PLUGINS: &[&str] = &[
     "plugin.json",
     ".antigravity-plugin/plugin.json",
     ".claude-plugin/plugin.json",
     ".codex-plugin/plugin.json",
+    ".copilot-plugin/plugin.json",
     ".cursor-plugin/plugin.json",
+    ".devin-plugin/plugin.json",
+    ".kimi-plugin/plugin.json",
+    ".muse-plugin/plugin.json",
+    "gemini-extension.json",
+    "package.json",
 ];
 const CATALOGS: &[&str] = &[
     ".agents/plugins/marketplace.json",
     ".claude-plugin/marketplace.json",
     ".cursor-plugin/marketplace.json",
+    ".github/plugin/marketplace.json",
+    ".muse-plugin/marketplace.json",
 ];
 fn manifest(relative: &str) -> Result<Value> {
     Ok(serde_json::from_str(&text(relative)?)?)
@@ -40,7 +48,11 @@ fn release_metadata(data: &Value) {
             .as_str()
             .is_some_and(|s| s.ends_with("/Revayat-Subtitle-Skill"))
     );
-    assert!(data["description"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(
+        data["description"],
+        manifest("plugin.json").unwrap()["description"]
+    );
+    assert_eq!(data["homepage"], data["repository"]);
     assert!(
         data["author"]["name"]
             .as_str()
@@ -87,6 +99,12 @@ manifests! {
     portable_plugin_version => "plugin.json", antigravity_plugin_version => ".antigravity-plugin/plugin.json",
     claude_plugin_version => ".claude-plugin/plugin.json", codex_plugin_version => ".codex-plugin/plugin.json",
     cursor_plugin_version => ".cursor-plugin/plugin.json",
+    copilot_plugin_version => ".copilot-plugin/plugin.json",
+    devin_plugin_version => ".devin-plugin/plugin.json",
+    kimi_plugin_version => ".kimi-plugin/plugin.json",
+    muse_plugin_version => ".muse-plugin/plugin.json",
+    gemini_extension_version => "gemini-extension.json",
+    pi_package_version => "package.json",
 }
 
 fn catalog(path: &str) -> Result<Value> {
@@ -95,6 +113,10 @@ fn catalog(path: &str) -> Result<Value> {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["version"], VERSION);
     assert_eq!(entries[0]["name"], "revayat-subtitle");
+    assert_eq!(
+        entries[0]["description"],
+        manifest("plugin.json")?["description"]
+    );
     Ok(entries[0].clone())
 }
 
@@ -111,6 +133,47 @@ fn cursor_marketplace_points_to_local_release() -> Result<()> {
     let item = catalog(".cursor-plugin/marketplace.json")?;
     release_metadata(&item);
     assert_eq!(item["source"], "./");
+    Ok(())
+}
+
+#[test]
+fn copilot_and_muse_catalogs_point_to_local_release() -> Result<()> {
+    for path in [
+        ".github/plugin/marketplace.json",
+        ".muse-plugin/marketplace.json",
+    ] {
+        let item = catalog(path)?;
+        release_metadata(&item);
+        assert_eq!(item["source"], "./");
+    }
+    Ok(())
+}
+
+#[test]
+fn additional_hosts_discover_both_skills_without_mcp_servers() -> Result<()> {
+    let muse = manifest(".muse-plugin/plugin.json")?;
+    let skills = muse["capabilities"]["skills"]
+        .as_array()
+        .expect("Muse skills");
+    assert_eq!(skills.len(), 2);
+    for (skill, name) in skills
+        .iter()
+        .zip(["revayat-subtitle", "revayat-subtitle-sync"])
+    {
+        assert_eq!(skill["id"], name);
+        assert_eq!(skill["path"], format!("skills/{name}/SKILL.md"));
+    }
+    assert_eq!(
+        manifest("package.json")?["pi"]["skills"],
+        serde_json::json!(["./skills"])
+    );
+    assert_eq!(manifest("mcp.json")?["mcpServers"], serde_json::json!({}));
+    let hermes = text(".hermes-plugin/plugin.yaml")?;
+    assert!(
+        hermes
+            .lines()
+            .any(|line| line == format!("version: \"{VERSION}\""))
+    );
     Ok(())
 }
 
@@ -249,6 +312,15 @@ fn plugin_install_includes_all_manifests_commands_and_nested_skills() -> Result<
         assert_eq!(fs::read(target.join(path))?, fs::read(root().join(path))?);
     }
     for path in [
+        ".hermes-plugin/INSTALL.md",
+        ".hermes-plugin/plugin.yaml",
+        ".opencode/INSTALL.md",
+        ".opencode/opencode.json",
+        ".pi/extensions/INSTALL.md",
+        "dev.kiro/INSTRUCTIONS.md",
+        "mcp.json",
+        "integrations/opencode/index.ts",
+        "integrations/opencode/v1.ts",
         "commands/translate-subtitles.md",
         "commands/revayat-subtitle-qa.md",
         "commands/revayat-subtitle-resume.md",
@@ -260,6 +332,7 @@ fn plugin_install_includes_all_manifests_commands_and_nested_skills() -> Result<
     ] {
         assert_eq!(fs::read(target.join(path))?, fs::read(root().join(path))?);
     }
+    assert!(!target.join(".opencode/plugins").exists());
     Ok(())
 }
 

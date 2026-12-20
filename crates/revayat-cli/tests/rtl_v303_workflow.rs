@@ -88,7 +88,7 @@ fn reviewed_build_accepts_valid_sibling_embeddings() -> Result<()> {
     let document =
         document::parse(&fs::read_to_string(emitted)?, "srt").map_err(anyhow::Error::msg)?;
     assert_eq!(document.cues.len(), 1);
-    assert!(document.cues[0].text.contains(text));
+    assert_eq!(document.cues[0].text, "سلام دنیا");
     markup::validate_bidi(document.cues[0].text.clone(), "srt".into())
         .map_err(anyhow::Error::msg)?;
     assert_eq!(fs::read_to_string(root.join("S01E01.srt"))?, source);
@@ -96,7 +96,7 @@ fn reviewed_build_accepts_valid_sibling_embeddings() -> Result<()> {
 }
 
 #[test]
-fn convert_preserves_a_balanced_inner_isolate_while_removing_a_stray_opener() -> Result<()> {
+fn convert_removes_balanced_and_stray_controls_from_dialogue() -> Result<()> {
     let temporary = tempfile::tempdir()?;
     let root = temporary.path();
     let source = "1\n00:00:00,000 --> 00:00:02,000\nسلام \u{2066}A 12\u{2069} B\u{202b}\n";
@@ -114,10 +114,7 @@ fn convert_preserves_a_balanced_inner_isolate_while_removing_a_stray_opener() ->
     )?);
     let output = document::parse(&fs::read_to_string(root.join("output.ass"))?, "ass")
         .map_err(anyhow::Error::msg)?;
-    assert_eq!(
-        output.cues[0].text,
-        "\u{200f}\u{2067}سلام \u{2066}A 12\u{2069} B\u{2069}"
-    );
+    assert_eq!(output.cues[0].text, "سلام A 12 B");
     success(&command(
         root,
         &[
@@ -157,7 +154,7 @@ fn convert_repairs_cross_line_controls_as_one_cue() -> Result<()> {
     )?);
     let output = document::parse(&fs::read_to_string(root.join("output.ass"))?, "ass")
         .map_err(anyhow::Error::msg)?;
-    assert_eq!(output.cues[0].text, "\u{2066}A 12\\Nسلام B\u{2069}");
+    assert_eq!(output.cues[0].text, r"A 12\Nسلام B");
     markup::validate_bidi(output.cues[0].text.clone(), "ass".into()).map_err(anyhow::Error::msg)?;
     Ok(())
 }

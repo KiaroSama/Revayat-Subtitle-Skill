@@ -14,3 +14,10 @@ subsync --video "episode.mkv" --in "original.srt" --out "aligned.srt" --json-rep
 Use a new output path with the same subtitle format. For 5.1/7.1 video, the engine selects the Front Center (`FC`) dialogue channel automatically and falls back to mono if needed. It aligns cues individually, keeps back-to-back dialogue together, and targets a 50 ms lead-in before speech for eligible starts (`--lead-in-ms 50`). End refinement defaults to `--end-adjust-ms 600` and targets about 250 ms after speech, with about 900 ms for reading when the gap allows. It does not translate or regenerate subtitles.
 
 Read the report for `fps_ratio`, changes in `split_segments`, and speech overlap before and after. Play the opening, middle, ending, and both sides of each split; verify dialogue by ear and check that ASS styling and layered signs still render as intended. Keep the original and report uncertain timing for manual review.
+
+## Editor compatibility
+
+Retiming preserves source text including existing invisible characters. Keep
+the timing result and convert a separate copy with
+`revayat-subtitle convert aligned.ass --out editor.ass --keep-watermarks`.
+Review formatting and wrapping before delivery. Audio alignment runs on the CPU.

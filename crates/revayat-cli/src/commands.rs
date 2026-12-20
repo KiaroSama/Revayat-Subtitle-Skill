@@ -11,7 +11,7 @@ use revayat_core::{
     evaluation, handoff,
     process_control::{self, RunError, RunOptions},
     publication::publish_bytes,
-    render::{delivery, renderer},
+    render::{ProcessingMode, delivery, renderer},
     runtime::{diagnostic::redact, files},
     status,
     subtitle_formats::{self, SubtitleDocument, conversion::Options, document},
@@ -27,6 +27,10 @@ use std::{
 pub(crate) const TEXT_LIMIT: u64 = 16 * 1024 * 1024;
 
 pub fn execute(command: Command) -> Result<i32> {
+    execute_with_processing(command, ProcessingMode::Cpu)
+}
+
+pub(crate) fn execute_with_processing(command: Command, processing: ProcessingMode) -> Result<i32> {
     let report = match command {
         Command::Doctor { ffmpeg } => renderer::doctor(ffmpeg.as_deref()),
         Command::Prepare(args) => prepare(args),
@@ -39,8 +43,14 @@ pub fn execute(command: Command) -> Result<i32> {
             translator_mode,
         } => return write_ready(convert(options, translator_mode)?),
         Command::TranslatorAss(options) => return write_ready(convert(options, true)?),
-        Command::Sync(args) => return sync_bridge::run_sync(args).map(|()| 0),
-        Command::SyncBatch(args) => return sync_batch::run(args),
+        Command::Sync(args) => {
+            report_sync_mode(processing);
+            return sync_bridge::run_sync(args).map(|()| 0);
+        }
+        Command::SyncBatch(args) => {
+            report_sync_mode(processing);
+            return sync_batch::run(args);
+        }
         Command::Render {
             build,
             episode,
@@ -48,13 +58,14 @@ pub fn execute(command: Command) -> Result<i32> {
             video,
             fonts_dir,
             all_cues,
-        } => renderer::render(
+        } => renderer::render_with_processing(
             &build,
             &episode,
             ffmpeg.as_deref(),
             video.as_deref(),
             fonts_dir.as_deref(),
             all_cues,
+            processing,
         ),
         Command::Qa { build } => delivery::qa(&build),
         Command::Package { build, out } => delivery::package(&build, &std::path::absolute(out)?),
@@ -80,6 +91,20 @@ pub fn execute(command: Command) -> Result<i32> {
         }
     };
     write_ready(report.map_err(core_error)?)
+}
+
+fn report_sync_mode(processing: ProcessingMode) {
+    if processing == ProcessingMode::Gpu {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "{}",
+            revayat_core::runtime::diagnostic::line(
+                "revayat-subtitle",
+                "INFO",
+                "Sync processes audio on CPU. GPU mode accelerates eligible video decoding during rendering.",
+            )
+        );
+    }
 }
 
 pub(crate) fn core_error(error: String) -> anyhow::Error {

@@ -2,7 +2,7 @@
 
 ## Supported platforms
 
-Revayat Subtitle `3.2.0` builds from Rust `1.100.1`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
+Revayat Subtitle `3.5.0` builds from Rust `1.100.1`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
 
 | OS | Architecture | Rust target | Local binaries |
 | --- | --- | --- | --- |
@@ -43,13 +43,15 @@ Before reverting runtime binaries or skill payloads, retain the compatible newer
 
 ## Plugin manifests
 
-The five manifest formats share the `3.2.0` skill tree and provide `revayat-subtitle` and `revayat-subtitle-sync`:
+The host packages share the `3.5.0` skill tree and provide `revayat-subtitle` and `revayat-subtitle-sync`:
 
 - Claude Code: `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (skills and four Markdown commands).
 - Cursor: `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` (skills and four Markdown commands).
 - Codex: `.codex-plugin/plugin.json` and `.agents/plugins/marketplace.json` (discovery under `skills/`).
 - Antigravity: `.antigravity-plugin/plugin.json` (skills and suggested prompts; Antigravity ignores `commands/`).
 - Agent Plugins 1.0: root `plugin.json` (discovery under `skills/`).
+
+Additional host entry points include Copilot, Devin, Kimi and Muse plugin manifests, Gemini CLI (gemini-extension.json), Hermes (.hermes-plugin/INSTALL.md), OpenCode (.opencode/INSTALL.md), Pi (.pi/extensions/INSTALL.md) and Kiro (dev.kiro/INSTRUCTIONS.md). Check each host’s discovery and trust rules before loading any extension.
 
 To prepare a local plugin bundle, use `revayat-subtitle install --plugin --destination "PATH/revayat-subtitle" --recovery-dir "PATH/recovery"`. Keep the recovery path outside discovery and on the same filesystem as the destination.
 

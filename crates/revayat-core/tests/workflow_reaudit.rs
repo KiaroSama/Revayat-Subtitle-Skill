@@ -471,7 +471,7 @@ macro_rules! physical_newlines {
             let row=json!({"id":"c000001","source_text":"original","text":format!("سلام{}دنیا",$nl),"reviewed":true,"action":"edit","start_ms":1000,"end_ms":2000});
             let (cues,_)=review::reviewed_cues(&doc,&[row],"fa")?;
             assert!(!cues[0].text.contains('\r'));
-            assert_eq!(cues[0].text.matches(RTL).count(),2);
+            assert_eq!(cues[0].text,"سلام\nدنیا");
             assert_eq!(document::parse(&document::serialize(&doc,&cues,false)?,"srt")?.cues[0].text,cues[0].text);
             Ok(())
         }

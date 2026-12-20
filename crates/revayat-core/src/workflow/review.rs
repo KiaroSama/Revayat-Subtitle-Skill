@@ -1,9 +1,8 @@
 use super::contract::{items, string, value_error};
-use crate::markup::{
-    clean_empty_lines, paragraph_direction, remap_resets, rtl_with_ass_context, uncomment,
-};
+use crate::markup::{clean_empty_lines, paragraph_direction, remap_resets, uncomment};
 use crate::subtitle_formats as formats;
 use crate::subtitle_formats::document::{Cue, Document};
+use crate::text_pipeline::editor_safe_text;
 use crate::validation;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -138,6 +137,23 @@ pub fn reviewed_cues(
             return Err(value_error("Timing changes require an alignment reason"));
         }
         let text = uncomment(text, kind.clone())?;
+        let direction = row["direction"].as_str().unwrap_or("auto");
+        let direction = if direction == "auto" {
+            paragraph_direction(language.into())?
+        } else {
+            if string(&row["direction_note"]).trim().is_empty() {
+                return Err(value_error(format!(
+                    "Cue {id}: direction override requires direction_note"
+                )));
+            }
+            direction.into()
+        };
+        let text = editor_safe_text(
+            text,
+            kind,
+            &direction,
+            formats::document::ass_bidi_context(doc, cue),
+        )?;
         let preserve = row["preserve_empty_lines"] == true;
         if preserve && !structure_reason {
             return Err(value_error(format!(
@@ -162,29 +178,11 @@ pub fn reviewed_cues(
             )));
         }
         let text = clean_empty_lines(text, kind.clone(), preserve)?;
-        let direction = row["direction"].as_str().unwrap_or("auto");
-        let force = direction != "auto";
-        let direction = if force {
-            if string(&row["direction_note"]).trim().is_empty() {
-                return Err(value_error(format!(
-                    "Cue {id}: direction override requires direction_note"
-                )));
-            }
-            direction.into()
-        } else {
-            paragraph_direction(language.into())?
-        };
         kept.push(Cue {
             id: id.clone(),
             start,
             end,
-            text: rtl_with_ass_context(
-                text,
-                kind.clone(),
-                direction,
-                force,
-                formats::document::ass_bidi_context(doc, cue),
-            )?,
+            text,
             fields: cue.fields.clone(),
         });
     }

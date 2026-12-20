@@ -2,13 +2,16 @@
 
 <div align="center">
 
+<img src="docs/brand/Logo.png" width="240" alt="Revayat Subtitle">
+
 # ‏⁧روایت زیرنویس⁩
 
 [![GitHub Actions CI](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/ci.yml?style=flat-square&label=CI&color=1d4ed8)](.github/workflows/ci.yml)
+[![Workspace function coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FKiaroSama%2FRevayat-Subtitle-Skill%2Fcommits%2Fmain%2Fstatus&query=%24.statuses%5B0%5D.description&label=coverage&style=flat-square&color=047857)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/ci.yml)
+[![Gitleaks push scan](https://img.shields.io/github/actions/workflow/status/KiaroSama/Revayat-Subtitle-Skill/gitleaks.yml?branch=main&event=push&label=Gitleaks&style=flat-square&color=be123c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/actions/workflows/gitleaks.yml)
 [![Repository license](https://img.shields.io/github/license/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=2563eb)](LICENSE)
 [![Latest published release](https://img.shields.io/github/v/release/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ea580c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases)
 [![Latest Git tag](https://img.shields.io/github/v/tag/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&label=Tag&color=c2410c)](#releases-and-tags)
-[![Rust workspace tests](https://img.shields.io/badge/Tests-Rust%20Workspace-0d9488?style=flat-square)](#verification)
 [![Pinned Rust version](https://img.shields.io/badge/Rust-1.100.1-8b5cf6?style=flat-square)](rust-toolchain.toml)
 [![64-bit Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(64--bit)-0891b2?style=flat-square)](docs/platforms.md#supported-platforms)
 [![Install with the Rust CLI](https://img.shields.io/badge/Install-Rust%20CLI-4f46e5?style=flat-square)](#install)
@@ -26,7 +29,7 @@
 
 ‏⁧روایت زیرنویس اسکیلی برای ترجمه و بازبینی زیرنویس است. با ابزارهایش می‌توانید فایل‌های ASS و SRT را تبدیل کنید، نمایش زیرنویس را روی تصویر ببینید و زمان هر خط را با دیالوگ هماهنگ کنید. زبان پیش‌فرض ترجمه فارسی است. فایل ZIP نهایی زیرنویس‌های بازبینی‌شده را دارد و واژه‌نامهٔ مجموعه جداگانه تحویل داده می‌شود.⁩
 
-‏⁧نسخهٔ `3.2.0` دو برنامهٔ مستقل دارد: `revayat-subtitle` و `subsync`. کد پروژه به‌طور کامل با Rust `1.100.1` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
+‏⁧نسخهٔ `3.5.0` دو برنامهٔ مستقل دارد: `revayat-subtitle` و `subsync`. کد پروژه به‌طور کامل با Rust `1.100.1` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
 
 <a id="install"></a>
 
@@ -71,7 +74,7 @@ cargo build --workspace --release --locked &&
 
 ### ‏⁧نصب افزونه⁩
 
-‏⁧فایل‌های اسکیل در پنج قالب مانیفست عرضه می‌شوند: Claude Code، Cursor، Codex، Antigravity و `Agent Plugins 1.0`. برای نصب در Claude Code این دو فرمان را وارد کنید:⁩
+‏⁧برای فهرست افزونه‌ها، [راهنمای نصب](docs/platforms.md#plugin-manifests) را ببینید. برای نصب در Claude Code این دو فرمان را وارد کنید:⁩
 
 <div dir="ltr">
 
@@ -107,7 +110,11 @@ subsync --wav "Episode 01 dialogue.wav" --in "original.ass" --out "aligned-wav.a
 
 ## ‏⁧قالب‌های زیرنویس⁩
 
-‏⁧قالب پیش‌فرض فارسی ASS از فونت `B Koodak` با اندازهٔ ۱۱۰ در قاب ۱۹۲۰×۱۰۸۰ استفاده می‌کند. ضخامت دورخط و سایه هر دو ۲ است و فاصلهٔ متن از لبه‌های چپ، راست و پایین ۱۰ است. متن پیش‌فرض معمولی است؛ اگر سبک `Default` در فایل ASS ورودی پررنگ باشد، مبدل آن را حفظ می‌کند. برای تغییر این رفتار از `--bold` یا `--no-bold` استفاده کنید. هر خط فارسی با `RLM` و `RLI` شروع می‌شود و با `PDI` پایان می‌یابد. مبدل علامت‌های جهت‌دهیِ نامتوازن را حذف می‌کند، `RLM` میان حروف را به نیم‌فاصله تبدیل می‌کند و نشانه‌گذاریِ وارونه را از ابتدای خط به پایان آن می‌برد. مبدل سبک‌ها و جلوه‌های پشتیبانی‌شدهٔ ASS را نگه می‌دارد، حروف و نیم‌فاصله‌های فارسی را اصلاح می‌کند و خط را از جایی می‌شکند که عبارت یا تگ از هم نپاشد. حذف نوشته‌های تبلیغاتیِ مشخص را ثبت می‌کند و دیالوگ‌های مبهم را دست نمی‌زند. برای نگه‌داشتن این نوشته‌ها از `--keep-watermarks` استفاده کنید.⁩
+‏⁧حالت پیش‌فرض `--processing cpu` است. برای رمزگشایی سخت‌افزاری ویدئو هنگام رندر از `--processing gpu` استفاده کنید. در صورت نبود شتاب‌دهنده، پردازش روی CPU ادامه پیدا می‌کند. همگام‌سازی صدا فقط زمان‌ها را تغییر می‌دهد. برای پاک کردن نشانه‌های مخفی قدیمی، یک کپی از نتیجه را با فرمان `convert` تبدیل کنید.⁩
+
+‏⁧در دیالوگ سادهٔ فارسی، سبک `Default RTL` با `Encoding=-1` به libass اجازه می‌دهد جهت متن را تشخیص دهد. VSFilter از این گزینه پشتیبانی نمی‌کند. جهت متن در SRT به پخش‌کننده بستگی دارد.⁩
+
+‏⁧قالب پیش‌فرض فارسی ASS از فونت `B Koodak` با اندازهٔ ۱۱۰ در قاب ۱۹۲۰×۱۰۸۰ استفاده می‌کند. ضخامت دورخط و سایه هر دو ۲ است و فاصلهٔ متن از لبه‌های چپ، راست و پایین ۱۰ است. متن پیش‌فرض معمولی است؛ اگر سبک `Default` در فایل ASS ورودی پررنگ باشد، مبدل آن را حفظ می‌کند. برای تغییر این رفتار از `--bold` یا `--no-bold` استفاده کنید. مبدل نشانه‌های مخفی جهت متن را از دیالوگ خروجی حذف می‌کند، `RLM` میان حروف را به نیم‌فاصله تبدیل می‌کند و نشانه‌گذاریِ وارونه را از ابتدای خط به پایان آن می‌برد. مبدل سبک‌ها و جلوه‌های پشتیبانی‌شدهٔ ASS را نگه می‌دارد، حروف و نیم‌فاصله‌های فارسی را اصلاح می‌کند و خط را از جایی می‌شکند که عبارت یا تگ از هم نپاشد. حذف نوشته‌های تبلیغاتیِ مشخص را ثبت می‌کند و دیالوگ‌های مبهم را دست نمی‌زند. برای نگه‌داشتن این نوشته‌ها از `--keep-watermarks` استفاده کنید.⁩
 
 <div dir="ltr">
 

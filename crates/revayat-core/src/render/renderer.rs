@@ -1,3 +1,4 @@
+use super::ProcessingMode;
 use super::delivery::{
     FRAME_FIELDS, MAX_FONT_BYTES, MAX_RENDERER_BYTES, RECEIPT_FIELDS, SAMPLE_FIELDS, fields,
     load_build, subtitle_snapshot,
@@ -19,6 +20,7 @@ use std::env;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::time::{Duration, Instant};
 
 const MAX_VIDEO_BYTES: u64 = 16 * 1024 * 1024 * 1024;
@@ -96,6 +98,16 @@ pub(super) fn run(
     cwd: Option<&Path>,
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
+    run_process(args, cwd, timeout)
+        .map(|output| output.stdout)
+        .map_err(format_run_error)
+}
+
+pub(super) fn run_process(
+    args: &[String],
+    cwd: Option<&Path>,
+    timeout: Duration,
+) -> Result<Output, RunError> {
     run_owned(
         args,
         &RunOptions {
@@ -104,12 +116,14 @@ pub(super) fn run(
             ..RunOptions::default()
         },
     )
-    .map(|output| output.stdout)
-    .map_err(|error| match error {
+}
+
+pub(super) fn format_run_error(error: RunError) -> String {
+    match error {
         RunError::Timeout { .. } => format!("subprocess.TimeoutExpired: {}", error),
         RunError::Spawn(error) | RunError::Io(error) => io_error(error),
         _ => value_error(error),
-    })
+    }
 }
 
 pub fn doctor(override_path: Option<&str>) -> Result<Value, String> {
@@ -364,6 +378,26 @@ pub fn render(
     fonts: Option<&Path>,
     all_cues: bool,
 ) -> Result<Value, String> {
+    render_with_processing(
+        build,
+        episode_id,
+        executable,
+        video,
+        fonts,
+        all_cues,
+        ProcessingMode::Cpu,
+    )
+}
+
+pub fn render_with_processing(
+    build: &Path,
+    episode_id: &str,
+    executable: Option<&str>,
+    video: Option<&Path>,
+    fonts: Option<&Path>,
+    all_cues: bool,
+    processing: ProcessingMode,
+) -> Result<Value, String> {
     let ffmpeg = ffmpeg_path(executable)?;
     let executable = utf8_path(&ffmpeg)?;
     let (manifest, docs) = load_build(build)?;
@@ -417,7 +451,7 @@ pub fn render(
     let mut renderer = fingerprint.0.clone();
     renderer["version"] = json!(version);
     recipe["renderer"] = renderer;
-    let frames = super::frames::FrameJob {
+    let (frames, decoding) = super::frames::FrameJob {
         stage,
         staged_frames: &staged_frames,
         executable,
@@ -425,7 +459,8 @@ pub fn render(
         filter: &filter,
         deadline,
     }
-    .render(&required)?;
+    .render(&required, processing)?;
+    recipe["video_decoding"] = decoding.clone();
     if let (Some(path), Some(initial)) = (video, video_fingerprint.as_ref())
         && !verify_render_input(path, initial, MAX_VIDEO_BYTES)?
     {
@@ -438,7 +473,7 @@ pub fn render(
         return Err(value_error("Render exceeded its 900-second episode budget"));
     }
     load_build(build)?;
-    record_evidence(
+    let mut report = record_evidence(
         build,
         &RenderEvidence {
             manifest: &manifest,
@@ -449,5 +484,7 @@ pub fn render(
             recipe: &recipe,
         },
         Some(&staged_frames),
-    )
+    )?;
+    report["video_decoding"] = decoding;
+    Ok(report)
 }

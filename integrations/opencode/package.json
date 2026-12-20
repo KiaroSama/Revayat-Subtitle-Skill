@@ -1,0 +1,19 @@
+{
+  "name": "revayat-subtitle-opencode-checks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "oxlint --deny-warnings index.ts index.test.ts v1.ts",
+    "format:check": "oxfmt --check index.ts index.test.ts v1.ts oxlint.config.ts .oxfmtrc.json tsconfig.json package.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test index.test.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "0.3.0",
+    "@types/node": "26.6.12",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "tsrs": "7.1.0",
+    "typescript": "7.1.2"
+  }
+}

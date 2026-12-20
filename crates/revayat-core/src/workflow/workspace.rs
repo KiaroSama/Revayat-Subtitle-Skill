@@ -31,10 +31,9 @@ pub struct RecipeVersion {
 }
 
 pub const RECIPE_VERSION: RecipeVersion = RecipeVersion {
-    // Visible ASS direction semantics changed after recipe 19/16 reached main.
-    // Keep its immutable editions while rebuilding from the same reviewed input.
-    normalization: 17,
-    generation: 20,
+    // Editor-safe output has distinct bytes and must receive new render approval.
+    normalization: 18,
+    generation: 21,
 };
 
 pub fn utf8_path(path: &Path) -> Result<&str, String> {
@@ -289,6 +288,7 @@ pub fn assemble(work: &Path, output_format: Option<&str>) -> Result<Edition, Str
             .collect();
         let mut watermarks = Vec::new();
         let mut paired = Vec::new();
+        let mut rtl_style = None;
         for &key in &sources {
             let (cues, decisions) = &reviewed[key];
             for decision in decisions {
@@ -331,6 +331,13 @@ pub fn assemble(work: &Path, output_format: Option<&str>) -> Result<Edition, Str
                 (cue.start, cue.end) = crate::subtitle_formats::document::effective_times(
                     cue.start, cue.end, &base.kind,
                 )?;
+                let row = rows[cue.id.as_str()];
+                let direction = row["direction"].as_str().unwrap_or("auto");
+                let direction = if direction == "auto" {
+                    crate::markup::paragraph_direction(language.into())?
+                } else {
+                    direction.into()
+                };
                 if upgrade {
                     let original_text = cue.text.clone();
                     cue = srt_to_ass(cue)?;
@@ -342,28 +349,22 @@ pub fn assemble(work: &Path, output_format: Option<&str>) -> Result<Edition, Str
                         watermarks.push(json!({"source": key, "cue": cue.id, "reason": reason}));
                         continue;
                     }
-                    let direction = rows[cue.id.as_str()]["direction"]
-                        .as_str()
-                        .unwrap_or("auto");
-                    let direction = if direction == "auto" {
-                        crate::markup::paragraph_direction(language.into())?
-                    } else {
-                        direction.into()
-                    };
                     if direction == "rtl" {
                         cue.text = crate::text_pipeline::normalize_persian_zwnj(cue.text)?;
                     }
                     cue.text =
                         crate::text_pipeline::wrap_subtitle_lines(cue.text, Some(42), Some(2))?;
-                    cue.text = crate::text_pipeline::anchor_rtl_line(
-                        cue.text,
-                        Some("ass".into()),
-                        Some(direction),
+                }
+                if base.kind == "ass" && direction == "rtl" {
+                    crate::subtitle_formats::document::use_rtl_dialogue_style(
+                        &mut base,
+                        &mut cue,
+                        "Default",
+                        &mut rtl_style,
                     )?;
                 }
                 let emitted = [cue.start, cue.end];
                 let times = reviewed_times[cue.id.as_str()];
-                let row = rows[cue.id.as_str()];
                 let record = json!({"source": key, "cue": cue.id, "structure_changed": !string(&row["structure_note"]).trim().is_empty(), "timing": {"original": original[&cue.id], "reviewed": times, "emitted": emitted, "conversion": (emitted != times).then_some("floor-centisecond")}});
                 paired.push((cue, record));
             }

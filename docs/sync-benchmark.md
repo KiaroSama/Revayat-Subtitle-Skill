@@ -1,6 +1,6 @@
 # Offline sync benchmark
 
-Keep the manifest and media outside Git. Use local media you have permission to use. Each case lists one expected cue start in milliseconds per cue, in subtitle order. Paths are relative to the manifest directory.
+Keep the manifest and media outside Git. Use trusted local media you have permission to use. Each case lists one expected cue start in milliseconds per cue, in subtitle order. Use relative paths without parent components. Each path must resolve to a regular file inside the manifest directory. The manifest is limited to 4 MiB and each subtitle to 32 MiB.
 
 ```json
 [{"video":"clip.mkv","subtitle":"clip.srt","expected_onsets_ms":[1200,3100]}]

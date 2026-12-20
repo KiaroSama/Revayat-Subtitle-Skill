@@ -262,6 +262,7 @@ fn safe_error(message: &str) -> String {
 }
 
 fn main() -> ExitCode {
+    std::hint::black_box(include_bytes!("../../../docs/brand/Logo.png"));
     let result = ctrlc::set_handler(subsync_rs::request_cancel)
         .map_err(|error| SyncError::io("Install cancellation handler", io::Error::other(error)))
         .and_then(|()| run());

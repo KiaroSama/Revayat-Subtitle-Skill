@@ -32,6 +32,6 @@ After rewriting a line, check it against the source again. Fix anything that shi
 
 ## Pass 3: Check pacing and typography
 
-Read the cue within its available screen time. Break long lines at a natural pause and remove translator-added filler without cutting meaning. Preserve approved timings and mark cues that still cannot be read comfortably. Keep punctuation inside the RLM + RLI ... PDI isolate and follow the ZWNJ rules in the typography guide.
+Read the cue within its available screen time. Break long lines at a natural pause and remove translator-added filler without cutting meaning. Preserve approved timings and mark cues that still cannot be read comfortably. Keep punctuation in logical order without hidden direction controls and follow the ZWNJ rules in the typography guide.
 
 Inspect the PNG evidence for joining, direction, font fallback, punctuation, visible emphasis and readable line breaks. Follow the [Stage 5 recheck and review ledger](multi-agent-workflow.md#stage-5-file-re-check--issue-fixer-agent) for current-build evidence. A clean image cannot establish source fidelity or natural dialogue; a neutral background cannot establish playback sync.

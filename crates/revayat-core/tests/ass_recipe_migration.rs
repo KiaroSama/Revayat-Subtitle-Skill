@@ -1,4 +1,4 @@
-//! Preserve genuine recipe-19 output when visible ASS direction semantics change.
+//! Preserve historical editions when editor-safe ASS changes generated cue text.
 
 use revayat_core::{
     render::delivery,
@@ -70,11 +70,11 @@ fn reviewed(root: &Path, text: &str) -> Result<PathBuf, String> {
     Ok(work)
 }
 
-fn check_migration(text: &str, had_false_latin_character: bool) -> Check {
+fn check_migration(text: &str, recipe: (u8, u8), had_false_latin_character: bool) -> Check {
     let root = tempfile::tempdir().map_err(|error| error.to_string())?;
     let work = reviewed(root.path(), text)?;
     let edition = workspace::assemble(&work, None)?;
-    let current_payload = ass(&format!("\u{200e}{text}\u{200e}"));
+    let current_payload = ass(text);
     assert_eq!(edition.files["S01E01.ass"], current_payload.as_bytes());
 
     // These exact wrappers were emitted by fbebb82 (recipe 19/16). Keep the
@@ -85,12 +85,9 @@ fn check_migration(text: &str, had_false_latin_character: bool) -> Check {
         format!("\u{200e}{text}\u{200e}")
     };
     let historical_payload = ass(&historical_text);
-    assert_eq!(
-        historical_payload != current_payload,
-        had_false_latin_character
-    );
+    assert_ne!(historical_payload, current_payload);
     let historical_recipe =
-        json!({"version": 19, "normalization": 16, "timing": "floor-centisecond"});
+        json!({"version": recipe.0, "normalization": recipe.1, "timing": "floor-centisecond"});
     let old_id = workspace::digest(
         contract_json::dump(
             &json!([edition.manifest["input_identity"], historical_recipe, "ass"]),
@@ -143,13 +140,8 @@ fn check_migration(text: &str, had_false_latin_character: bool) -> Check {
     assert_ne!(fresh["identity"], old["identity"]);
     assert_eq!(fresh["input_identity"], old["input_identity"]);
     assert_eq!(fresh["version"], 2);
-    assert!(fresh["generation_recipe"]["version"].as_u64().unwrap() > 19);
-    assert!(
-        fresh["generation_recipe"]["normalization"]
-            .as_u64()
-            .unwrap()
-            > 16
-    );
+    assert_eq!(fresh["generation_recipe"]["version"], 21);
+    assert_eq!(fresh["generation_recipe"]["normalization"], 18);
     assert_eq!(fresh["generation_recipe"]["timing"], "floor-centisecond");
     assert_eq!(fresh, workspace::build(&work, None)?);
     let fresh_dir = Path::new(fresh["build"].as_str().ok_or("missing build path")?);
@@ -188,15 +180,15 @@ fn check_migration(text: &str, had_false_latin_character: bool) -> Check {
 
 #[test]
 fn hard_space_output_migrates_without_rewriting_recipe_19_editions() -> Check {
-    check_migration(r"سلام\hدنیا", true)
+    check_migration(r"سلام\hدنیا", (19, 16), true)
 }
 
 #[test]
 fn soft_space_output_migrates_without_rewriting_recipe_19_editions() -> Check {
-    check_migration(r"سلام\nدنیا", true)
+    check_migration(r"سلام\nدنیا", (19, 16), true)
 }
 
 #[test]
-fn unchanged_output_still_uses_the_current_recipe_without_inheriting_approval() -> Check {
-    check_migration("سلام دنیا", false)
+fn recipe_20_directional_marks_migrate_without_inheriting_approval() -> Check {
+    check_migration("سلام دنیا", (20, 17), false)
 }

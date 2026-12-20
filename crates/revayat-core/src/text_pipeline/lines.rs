@@ -23,7 +23,12 @@ fn trim_edge_marks(head: &mut String, leading: bool) {
     }
 }
 
-fn repair_leading_punctuation(parts: &mut [String], first: usize, last: usize) {
+fn repair_leading_punctuation(
+    parts: &mut [String],
+    first: usize,
+    last: usize,
+    move_ellipses: bool,
+) {
     let start = parts[first].trim_start_matches(|c| py_space(c) || BIDI.contains(c));
     let prefix = [
         "...", "?!", "!?", "؟!", "!؟", ".", "،", "؛", "!", "؟", "?", "…",
@@ -35,6 +40,9 @@ fn repair_leading_punctuation(parts: &mut [String], first: usize, last: usize) {
             .is_some_and(|body| body.chars().next().is_some_and(super::prose::arabic_letter))
     });
     let Some(prefix) = prefix else { return };
+    if !move_ellipses && matches!(prefix, "..." | "…") {
+        return;
+    }
     let tail = parts[last].trim_end_matches(|c| py_space(c) || BIDI.contains(c));
     if tail.ends_with(|c| WRAP_PUNCT.contains(c)) {
         return;
@@ -115,6 +123,121 @@ fn visible(line: &[Token<'_>], kind: &str) -> String {
 
 fn original(line: &[Token<'_>]) -> String {
     line.iter().map(|(part, _)| *part).collect()
+}
+
+fn trailing_speaker_dash(parts: &[String], line: &[Token<'_>]) -> Option<(usize, char)> {
+    let mut prose = parts
+        .iter()
+        .zip(line)
+        .enumerate()
+        .filter(|&(_, (part, (_, show)))| *show && !part.trim_matches(py_space).is_empty());
+    let (index, (body, _)) = prose.next()?;
+    // Keep a dash in its original style run when a line switches styling.
+    if prose.next().is_some() {
+        return None;
+    }
+    let body = body.trim_matches(py_space);
+    let dash = body.chars().next_back()?;
+    if !matches!(dash, '-' | '–' | '—')
+        || body.starts_with(['-', '–', '—'])
+        || !body.strip_suffix(dash)?.ends_with(' ')
+        || !body
+            .chars()
+            .find(|c| c.is_alphabetic())
+            .is_some_and(super::prose::arabic_letter)
+    {
+        return None;
+    }
+    Some((index, dash))
+}
+
+pub(super) fn editor_safe(
+    text: String,
+    kind: &str,
+    direction: &str,
+    context: AssContext,
+) -> Result<String, String> {
+    if !matches!(direction, "rtl" | "ltr") {
+        return Err("ValueError: Paragraph direction must be ltr or rtl".into());
+    }
+    let (original_lines, breaks) = lines(&text, kind, context)?;
+    let mut prepared: Vec<Vec<String>> = original_lines
+        .iter()
+        .map(|line| {
+            line.iter()
+                .map(|(part, show)| {
+                    if *show {
+                        part.chars().filter(|&c| !BIDI.contains(c)).collect()
+                    } else {
+                        (*part).into()
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let speaker_dashes = match (direction, prepared.as_slice(), original_lines.as_slice()) {
+        ("rtl", [left, right], [left_line, right_line]) => {
+            trailing_speaker_dash(left, left_line).zip(trailing_speaker_dash(right, right_line))
+        }
+        _ => None,
+    };
+    let mut output = String::with_capacity(text.len());
+    for (i, (line, parts)) in original_lines.iter().zip(&mut prepared).enumerate() {
+        let speaker_dash = speaker_dashes.map(|(left, right)| if i == 0 { left } else { right });
+        if let Some((index, dash)) = speaker_dash {
+            let body = &mut parts[index];
+            let end = body.trim_end_matches(py_space).len();
+            let begin = body[..end - dash.len_utf8()].trim_end_matches(' ').len();
+            body.drain(begin..end);
+        }
+        if direction == "rtl" {
+            let mut indices = line.iter().enumerate().filter_map(|(j, (_, show))| {
+                (*show && !parts[j].trim_matches(py_space).is_empty()).then_some(j)
+            });
+            if let Some(first) = indices.next() {
+                let last = indices.next_back().unwrap_or(first);
+                repair_leading_punctuation(parts, first, last, false);
+            }
+        }
+        if let Some((index, dash)) = speaker_dash {
+            let body = &mut parts[index];
+            let at = body.len() - body.trim_start_matches(py_space).len();
+            body.insert(at, ' ');
+            body.insert(at, dash);
+        }
+        for part in parts {
+            output.push_str(part);
+        }
+        if let Some(delimiter) = breaks.get(i) {
+            output.push_str(delimiter);
+        }
+    }
+    if text != output {
+        let (cleaned_lines, cleaned_breaks) = lines(&output, kind, context)?;
+        let opaque = |all: Vec<Line<'_>>| {
+            all.into_iter()
+                .flatten()
+                .filter(|&(_, show)| !show)
+                .map(|(part, _)| part.to_owned())
+                .collect::<Vec<_>>()
+        };
+        let escapes = pattern!(Regex, r"\\[Nnh{}]");
+        let changed_escapes = kind == "ass"
+            && !escapes
+                .find_iter(&text)
+                .map(|m| m.as_str())
+                .eq(escapes.find_iter(&output).map(|m| m.as_str()));
+        // Deleting a control must not make formerly literal syntax executable.
+        if breaks != cleaned_breaks
+            || opaque(original_lines) != opaque(cleaned_lines)
+            || changed_escapes
+        {
+            return Err(
+                "ValueError: Removing directional controls would change subtitle markup".into(),
+            );
+        }
+    }
+    Ok(output)
 }
 
 fn wrap_group(lines: &[Line<'_>], width: usize, limit: usize, kind: &str) -> String {
@@ -411,7 +534,7 @@ pub(super) fn anchor_with_context(
                             parts[last] = b;
                         }
                     }
-                    repair_leading_punctuation(&mut parts, first, last);
+                    repair_leading_punctuation(&mut parts, first, last, true);
                     parts[first].insert_str(0, RTL_ISOLATE);
                     parts[last].push(PDI);
                     let candidate = parts.concat();

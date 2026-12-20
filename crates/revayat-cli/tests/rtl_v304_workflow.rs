@@ -9,8 +9,6 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-const RLM: &str = "\u{200f}";
-const LRM: &str = "\u{200e}";
 const RLI: &str = "\u{2067}";
 const FSI: &str = "\u{2068}";
 const PDI: &str = "\u{2069}";
@@ -52,8 +50,11 @@ fn boundary(body: &str, direction: &str) -> String {
     }
 }
 
-fn isolated(text: &str) -> String {
-    format!("{RLM}{RLI}{text}{PDI}")
+fn logical_text(text: &str) -> String {
+    text.replace(
+        ['\u{2067}', '\u{2068}', '\u{2069}', '\u{202a}', '\u{202c}'],
+        "",
+    )
 }
 
 fn ass(texts: &[String], wrap_style: i32, effect: &str) -> String {
@@ -118,28 +119,30 @@ fn convert_texts(source: &str) -> Result<Vec<String>> {
 }
 
 #[test]
-fn convert_anchors_each_ass_paragraph_without_rewriting_its_break() -> Result<()> {
+fn convert_keeps_each_ass_paragraph_and_its_break() -> Result<()> {
     for (mode, effect, tags) in [(2, "", ""), (0, "", r"{\q2}"), (0, "Banner;10", "")] {
         let input = format!(r"{tags}سلام\nدنیا");
-        let expected = format!(r"{tags}{}\n{}", isolated("سلام"), isolated("دنیا"));
-        assert_eq!(convert_texts(&ass(&[input], mode, effect))?, [expected]);
+        assert_eq!(
+            convert_texts(&ass(std::slice::from_ref(&input), mode, effect))?,
+            [input]
+        );
     }
     Ok(())
 }
 
 #[test]
-fn convert_uses_visible_fsi_direction_for_ass_spaces() -> Result<()> {
+fn convert_removes_nested_controls_around_ass_spaces() -> Result<()> {
     let texts: Vec<_> = [r"\hدنیا!", "\u{00a0}دنیا!", r"\nدنیا!", " دنیا!"]
         .into_iter()
         .map(|body| boundary(body, "rtl"))
         .collect();
-    let expected: Vec<_> = texts.iter().map(|text| isolated(text)).collect();
+    let expected: Vec<_> = texts.iter().map(|text| logical_text(text)).collect();
     assert_eq!(convert_texts(&ass(&texts, 0, ""))?, expected);
     Ok(())
 }
 
 #[test]
-fn convert_distinguishes_wrap_style_two_from_inline_soft_space_overrides() -> Result<()> {
+fn convert_preserves_wrap_style_two_and_inline_soft_space_overrides() -> Result<()> {
     let source = boundary(r"\nدنیا!", "rtl");
     let texts = vec![
         source.clone(),
@@ -147,12 +150,7 @@ fn convert_distinguishes_wrap_style_two_from_inline_soft_space_overrides() -> Re
         format!(r"{{\q0}}{{\q}}{source}"),
         format!(r"{{\q0}}{{\rDefault}}{source}"),
     ];
-    let expected = vec![
-        source.clone(),
-        format!(r"{{\q0}}{}", isolated(&source)),
-        format!(r"{{\q0}}{{\q}}{source}"),
-        format!(r"{{\q0}}{{\rDefault}}{}", isolated(&source)),
-    ];
+    let expected: Vec<_> = texts.iter().map(|text| logical_text(text)).collect();
     assert_eq!(convert_texts(&ass(&texts, 2, ""))?, expected);
     Ok(())
 }
@@ -161,7 +159,7 @@ fn convert_distinguishes_wrap_style_two_from_inline_soft_space_overrides() -> Re
 fn banner_soft_breaks_remain_breaks_until_an_inline_override() -> Result<()> {
     let source = boundary(r"\nدنیا!", "rtl");
     let texts = vec![source.clone(), format!(r"{{\q0}}{source}")];
-    let expected = vec![source.clone(), format!(r"{{\q0}}{}", isolated(&source))];
+    let expected: Vec<_> = texts.iter().map(|text| logical_text(text)).collect();
     for effect in ["Banner;20;0", " \tBanner;20;0"] {
         assert_eq!(convert_texts(&ass(&texts, 0, effect))?, expected);
     }
@@ -231,61 +229,47 @@ fn reviewed_texts(
 }
 
 #[test]
-fn reviewed_native_ass_build_uses_escape_aware_rtl_and_ltr_wrappers() -> Result<()> {
+fn reviewed_native_ass_build_cleans_nested_controls_for_either_direction() -> Result<()> {
     let texts = vec![boundary(r"\hدنیا!", "rtl"), boundary(r"\hدنیا!", "ltr")];
     let output = reviewed_texts(&texts, 0, "", &["rtl", "ltr"])?;
-    assert_eq!(output[0], isolated(&texts[0]));
-    assert_eq!(output[1], format!("{LRE}{LRM}{}{LRM}{PDF}", texts[1]));
+    let expected: Vec<_> = texts.iter().map(|text| logical_text(text)).collect();
+    assert_eq!(output, expected);
     Ok(())
 }
 
 #[test]
 fn reviewed_soft_spaces_follow_header_inline_and_banner_context() -> Result<()> {
-    let outer = |text: &str, direction: &str| {
-        if direction == "rtl" {
-            isolated(text)
-        } else {
-            format!("{LRE}{LRM}{text}{LRM}{PDF}")
-        }
-    };
-    for (name, header, tags, effect, soft_space) in [
-        ("header0", 0, "", "", true),
-        ("inline_q2", 0, r"{\q2}", "", false),
-        ("header2", 2, "", "", false),
-        ("header2_q0", 2, r"{\q0}", "", true),
-        ("empty_q", 2, r"{\q0}{\q}", "", false),
-        ("invalid_q", 2, r"{\q0}{\q9}", "", false),
-        ("style_reset", 2, r"{\q0}{\rDefault}", "", true),
-        ("banner", 0, "", "Banner;20;0", false),
-        ("banner_q0", 0, r"{\q0}", "Banner;20;0", true),
-        ("prior_line", 2, r"{\q2}{\q0}", "", true),
+    for (name, header, tags, effect) in [
+        ("header0", 0, "", ""),
+        ("inline_q2", 0, r"{\q2}", ""),
+        ("header2", 2, "", ""),
+        ("header2_q0", 2, r"{\q0}", ""),
+        ("empty_q", 2, r"{\q0}{\q}", ""),
+        ("invalid_q", 2, r"{\q0}{\q9}", ""),
+        ("style_reset", 2, r"{\q0}{\rDefault}", ""),
+        ("banner", 0, "", "Banner;20;0"),
+        ("banner_q0", 0, r"{\q0}", "Banner;20;0"),
+        ("prior_line", 2, r"{\q2}{\q0}", ""),
     ] {
         let mut texts = Vec::new();
-        let mut expected = Vec::new();
         let mut directions = Vec::new();
         for direction in ["rtl", "ltr"] {
             for space in [r"\n", " "] {
                 let source = boundary(&format!("{space}دنیا!"), direction);
-                let result = if space == " " || soft_space {
-                    outer(&source, direction)
-                } else {
-                    let (first, last) = source.split_once(r"\n").expect("authored soft break");
-                    let mark = if direction == "rtl" { RLM } else { LRM };
-                    format!(r"{mark}{first}{mark}\n{mark}{last}{mark}")
-                };
                 if name == "prior_line" {
                     texts.push(format!(r"{tags}سلام A\N{source}"));
-                    expected.push(format!(r"{tags}{}\N{result}", outer("سلام A", direction)));
                 } else {
                     texts.push(format!("{tags}{source}"));
-                    expected.push(format!("{tags}{result}"));
                 }
                 directions.push(direction);
             }
         }
         assert_eq!(
             reviewed_texts(&texts, header, effect, &directions)?,
-            expected,
+            texts
+                .iter()
+                .map(|text| logical_text(text))
+                .collect::<Vec<_>>(),
             "wrong reviewed {name} soft-break context"
         );
     }

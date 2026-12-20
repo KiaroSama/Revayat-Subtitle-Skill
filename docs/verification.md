@@ -1,8 +1,8 @@
 # Verification scope
 
-## Automated checks for v3.2.0
+## Automated checks for v3.5.0
 
-Run these from the repository root with Rust `1.100.1`, `rustfmt`, and `clippy`:
+The hosted jobs run these checks from the repository root with Rust `1.100.1`, `rustfmt`, and `clippy`:
 
 ```text
 cargo fmt --all -- --check
@@ -13,7 +13,7 @@ cargo build --workspace --release --locked
 
 Install `ffmpeg` and `ffprobe` for media integration checks. Rendering needs an FFmpeg build with libass and the `subtitles` filter. Set `REVAYAT_REQUIRE_FFMPEG=1` to match CI's media test environment. After building, stage the local executables in `bin/` as shown in the [source build instructions](../README.md#build-from-source). Run `--help` and `--version` on both `revayat-subtitle` and `subsync`; run `revayat-subtitle doctor` to check the media setup.
 
-The [CI workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests, merge queue requests, and manual dispatch. Every supported 64-bit target builds and executes the workspace tests on its native host:
+The [CI workflow](../.github/workflows/ci.yml) runs on explicit dispatch and during release validation. Dispatch it against the exact pushed revision. Gitleaks runs on every push, including tags. Linux x64 uses cargo-llvm-cov and requires workspace function coverage above 85%. Every supported 64-bit target builds and executes the workspace tests on its native host:
 
 | Target | Both release binaries | Clippy and workspace tests with FFmpeg/libass |
 | --- | --- | --- |

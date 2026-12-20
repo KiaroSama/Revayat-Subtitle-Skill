@@ -293,6 +293,101 @@ pub(crate) fn ass_bidi_context(doc: &Document, cue: &Cue) -> crate::markup::bidi
     )
 }
 
+pub(crate) fn use_rtl_dialogue_style(
+    doc: &mut Document,
+    cue: &mut Cue,
+    generated_style: &str,
+    selected_style: &mut Option<String>,
+) -> Result<(), String> {
+    use crate::markup::bidi_prose::{header_integer, project};
+    use unicode_bidi::{BidiClass, bidi_class};
+
+    let style = ass_style_name(
+        cue.fields.get("style").map_or("Default", String::as_str),
+        true,
+    );
+    if style != generated_style
+        || cue
+            .fields
+            .get("effect")
+            .is_some_and(|effect| !effect.trim().is_empty())
+    {
+        return Ok(());
+    }
+    let (Some(name), Some(encoding)) = (
+        doc.style_fields.iter().position(|field| field == "name"),
+        doc.style_fields
+            .iter()
+            .position(|field| field == "encoding"),
+    ) else {
+        return Ok(());
+    };
+    let Some(row) = doc.styles.get(style) else {
+        return Ok(());
+    };
+    if row
+        .get(encoding)
+        .is_none_or(|value| header_integer(value) != 1)
+    {
+        return Ok(());
+    }
+    let prose = project(&cue.text, "ass", &mut ass_bidi_context(doc, cue))?;
+    let rtl = prose.split('\n').any(|line| {
+        line.chars()
+            .map(bidi_class)
+            .find(|direction| matches!(direction, BidiClass::L | BidiClass::R | BidiClass::AL))
+            .is_some_and(|direction| matches!(direction, BidiClass::R | BidiClass::AL))
+    });
+    if !rtl
+        || ass_commands(&cue.text)?.iter().any(|(tag, _)| {
+            matches!(
+                tag.as_str(),
+                "fe" | "p"
+                    | "r"
+                    | "k"
+                    | "K"
+                    | "kf"
+                    | "ko"
+                    | "kt"
+                    | "pos"
+                    | "move"
+                    | "org"
+                    | "clip"
+                    | "iclip"
+                    | "t"
+            )
+        })
+    {
+        return Ok(());
+    }
+    if let Some(selected) = selected_style {
+        cue.fields.insert("style".into(), selected.clone());
+        return Ok(());
+    }
+    if row.len() != doc.style_fields.len() {
+        return Err(invalid("ASS style does not match its Format"));
+    }
+    let mut row = row.clone();
+    row[encoding] = "-1".into();
+    // Use libass autodirection only for dialogue with an RTL paragraph.
+    let prefix = format!("{style} RTL");
+    let mut selected = prefix.clone();
+    for suffix in 2.. {
+        row[name].clone_from(&selected);
+        match doc.styles.get(&selected) {
+            Some(existing) if existing != &row => selected = format!("{prefix} {suffix}"),
+            Some(_) => break,
+            None => {
+                doc.styles.insert(selected.clone(), row);
+                break;
+            }
+        }
+    }
+    cue.fields.insert("style".into(), selected.clone());
+    *selected_style = Some(selected);
+    Ok(())
+}
+
 pub(crate) fn inherited_style_value(field: &str) -> String {
     // libass initializes native V4+ styles to zero, except for these three fields.
     match field {

@@ -22,8 +22,11 @@ pub const AGENTS: &[&str] = &[
     "antigravity",
     "antigravity-cli",
 ];
-const MANIFESTS: &[&str] = &[
+const PLUGIN_FILES: &[&str] = &[
     "plugin.json",
+    "package.json",
+    "mcp.json",
+    "gemini-extension.json",
     ".codex-plugin/plugin.json",
     ".claude-plugin/plugin.json",
     ".claude-plugin/marketplace.json",
@@ -31,6 +34,20 @@ const MANIFESTS: &[&str] = &[
     ".cursor-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
     ".antigravity-plugin/plugin.json",
+    ".copilot-plugin/plugin.json",
+    ".devin-plugin/plugin.json",
+    ".github/plugin/marketplace.json",
+    ".hermes-plugin/INSTALL.md",
+    ".hermes-plugin/plugin.yaml",
+    ".kimi-plugin/plugin.json",
+    ".muse-plugin/plugin.json",
+    ".muse-plugin/marketplace.json",
+    ".opencode/INSTALL.md",
+    ".opencode/opencode.json",
+    ".pi/extensions/INSTALL.md",
+    "dev.kiro/INSTRUCTIONS.md",
+    "integrations/opencode/index.ts",
+    "integrations/opencode/v1.ts",
 ];
 const BINARIES: &[&str] = &[NAME, "subsync"];
 pub type Payload = Vec<(PathBuf, PathBuf)>;
@@ -68,8 +85,10 @@ pub fn protected(root: &Path) -> Vec<PathBuf> {
         ".agents/plugins",
         "plugin.json",
     ]
+    .into_iter()
+    .chain(PLUGIN_FILES.iter().copied())
     .map(|path| root.join(path))
-    .to_vec()
+    .collect()
 }
 
 pub fn distribution_files(files: &[PathBuf]) -> io::Result<()> {
@@ -172,7 +191,7 @@ pub fn payloads(
         }
     }
     if plugin {
-        let files: Vec<_> = MANIFESTS
+        let files: Vec<_> = PLUGIN_FILES
             .iter()
             .chain([&"LICENSE"])
             .map(|p| root.join(p))

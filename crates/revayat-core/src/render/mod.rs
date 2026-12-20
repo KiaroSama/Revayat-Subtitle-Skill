@@ -7,6 +7,12 @@ mod frames;
 pub mod renderer;
 pub mod sampling;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessingMode {
+    Cpu,
+    Gpu,
+}
+
 use crate::subtitle_formats::document::{Cue, Document};
 use crate::workflow::contract::{
     attr_path, decode, item, items, iterable, marked, path_marker, string, value_error,

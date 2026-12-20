@@ -1,5 +1,5 @@
 use revayat_core::{
-    render::{delivery, renderer},
+    render::{ProcessingMode, delivery, renderer},
     runtime::files::write_json,
     subtitle_formats::{
         conversion::{self, Options},
@@ -38,6 +38,61 @@ fn ffmpeg_provides_real_ass_subtitles_and_color_filters() -> Result<(), String> 
     let report = renderer::doctor(None)?;
     assert_eq!(report["ready"], true, "{report}");
     assert_eq!(report["libass"], true, "{report}");
+    Ok(())
+}
+
+#[test]
+fn cpu_and_gpu_requests_render_unsupported_video_with_software() -> Result<(), String> {
+    let (root, _work, output) = one_edition()?;
+    let video = root.path().join("cpu-only.mkv");
+    ffmpeg(
+        root.path(),
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x180:d=4",
+            "-threads",
+            "1",
+            "-c:v",
+            "ffv1",
+            "cpu-only.mkv",
+        ],
+    )?;
+    let render = |mode| {
+        renderer::render_with_processing(&output, EPISODE, None, Some(&video), None, false, mode)
+    };
+    let cpu = render(ProcessingMode::Cpu)?;
+    let gpu = render(ProcessingMode::Gpu)?;
+    assert_eq!(cpu["video_decoding"]["requested"], "cpu");
+    assert_eq!(cpu["video_decoding"]["gpu_frames"], 0);
+    assert_eq!(cpu["video_decoding"]["cpu_frames"], 1);
+    assert!(cpu["video_decoding"]["fallback"].is_null());
+    assert_eq!(gpu["video_decoding"]["requested"], "gpu");
+    assert_eq!(gpu["video_decoding"]["gpu_frames"], 0);
+    assert_eq!(gpu["video_decoding"]["cpu_frames"], 1);
+    assert!(gpu["video_decoding"]["hardware_backend"].is_null());
+    assert!(gpu["video_decoding"]["fallback"].as_str().is_some());
+    assert_eq!(cpu["frames"][0]["sha256"], gpu["frames"][0]["sha256"]);
+    assert_eq!(
+        gpu["video_decoding"],
+        receipt(&output, &gpu)?["recipe"]["video_decoding"]
+    );
+    let neutral = renderer::render_with_processing(
+        &output,
+        EPISODE,
+        None,
+        None,
+        None,
+        false,
+        ProcessingMode::Gpu,
+    )?;
+    assert_eq!(neutral["video_decoding"]["cpu_frames"], 0);
+    assert_eq!(neutral["video_decoding"]["gpu_frames"], 0);
+    assert_eq!(
+        neutral["video_decoding"]["fallback"],
+        "No video input to decode"
+    );
     Ok(())
 }
 
@@ -223,13 +278,12 @@ fn renders_inline_font_and_reset_only_style_with_verified_font_bytes() -> Result
 }
 
 #[test]
-fn renders_fr019_latin_first_persian_isolation_and_preserves_bold_italic() -> Result<(), String> {
+fn renders_fr019_editor_safe_latin_first_persian_with_bold_italic() -> Result<(), String> {
     let subtitle = r"{\b1\i1}NASA اینجاست!{\i0\b0}";
     let (_root, work) = workspace(&[("S01E01.ass", &source(subtitle))], "fa")?;
     let output = edition(&work)?;
     let raw = fs::read_to_string(output.join(path(&episode(&output)?["file"])?)).map_err(io)?;
-    let expected = "{\\b1\\i1}\u{200f}\u{2067}NASA اینجاست!\u{2069}{\\i0\\b0}";
-    assert_eq!(parse(&raw, "ass")?.cues[0].text, expected);
+    assert_eq!(parse(&raw, "ass")?.cues[0].text, subtitle);
     let evidence = paint(&output, false)?;
     frame_pixels(&output, &evidence["frames"][0])?;
     let (styled, trace) = oracle(&raw, true)?;
@@ -244,6 +298,33 @@ fn renders_fr019_latin_first_persian_isolation_and_preserves_bold_italic() -> Re
         styled != oracle(&plain, true)?.0,
         "formatting did not change any pixels"
     );
+    Ok(())
+}
+
+#[test]
+fn renders_persian_terminal_punctuation_with_libass_autodirection() -> Result<(), String> {
+    let dialogue = event(1, 3, "تکون نخور!");
+    let legacy = ass(FIXTURE_STYLE, "", &dialogue);
+    let style = format!(
+        "{},-1",
+        FIXTURE_STYLE
+            .strip_suffix(",1")
+            .ok_or("expected authored encoding")?
+    );
+    let oracle_text = ass(&style, "", &dialogue);
+    let input = parse(&legacy, "ass")?;
+    let options = Options {
+        style: Some(FIXTURE_STYLE),
+        wrap_lines: false,
+        ..Options::default()
+    };
+    let (converted, _) = conversion::convert(&input, &options)?;
+    let output = serialize(&converted, &converted.cues, false)?;
+    let actual = oracle(&output, true)?.0;
+    let expected = oracle(&oracle_text, true)?.0;
+    same_pixels(&actual, &expected);
+    assert_ne!(actual, oracle(&legacy, true)?.0);
+    assert_eq!(parse(&output, "ass")?.cues[0].text, "تکون نخور!");
     Ok(())
 }
 

@@ -1,4 +1,5 @@
 fn main() {
+    std::hint::black_box(include_bytes!("../../../docs/brand/Logo.png"));
     use std::io::Write;
     if ctrlc::set_handler(|| {
         revayat_core::process_control::request_cancel();

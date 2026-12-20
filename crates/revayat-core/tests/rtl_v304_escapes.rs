@@ -226,15 +226,15 @@ fn ass_spaces_do_not_trigger_a_mixed_ltr_embedding() -> Check {
 
 #[test]
 fn ass_conversion_splits_only_renderer_newlines_and_keeps_their_bytes() -> Check {
-    for (mode, effect, tags, escape, splits) in [
-        (2, "", "", r"\n", true),
-        (0, "", r"{\q2\rDefault}", r"\n", true),
-        (0, "Banner;10", "", r"\n", true),
-        (0, "banner;10", "", r"\n", false),
-        (2, "Banner;10", r"{\q0}", r"\n", false),
-        (1, "", "", r"\n", false),
-        (3, "", "", r"\n", false),
-        (0, "", "", r"\N", true),
+    for (mode, effect, tags, escape) in [
+        (2, "", "", r"\n"),
+        (0, "", r"{\q2\rDefault}", r"\n"),
+        (0, "Banner;10", "", r"\n"),
+        (0, "banner;10", "", r"\n"),
+        (2, "Banner;10", r"{\q0}", r"\n"),
+        (1, "", "", r"\n"),
+        (3, "", "", r"\n"),
+        (0, "", "", r"\N"),
     ] {
         let source = format!(
             "[Script Info]\nScriptType: v4.00+\nWrapStyle: {mode}\n[V4+ Styles]\nFormat: Name\nStyle: Default\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,{effect},{tags}سلام{escape}دنیا\n"
@@ -247,11 +247,7 @@ fn ass_conversion_splits_only_renderer_newlines_and_keeps_their_bytes() -> Check
             ..conversion::Options::default()
         };
         let (actual, _) = conversion::convert(&doc, &options)?;
-        let expected = if splits {
-            format!("{tags}{}{escape}{}", isolate("سلام"), isolate("دنیا"))
-        } else {
-            format!("{tags}{}", isolate(&format!("سلام{escape}دنیا")))
-        };
+        let expected = format!("{tags}سلام{escape}دنیا");
         assert_eq!(
             actual.cues[0].text, expected,
             "mode={mode} effect={effect} tags={tags}"

@@ -4,7 +4,7 @@ name: Release & Sign
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build, sign, and publish (e.g. v3.2.0)'
+        description: 'Release tag to build, sign, and publish (e.g. v3.5.0)'
         type: string
         required: true
 
@@ -18,6 +18,7 @@ jobs:
   validate:
     permissions:
       contents: read
+      statuses: write # Publish measured workspace coverage on the validated commit.
     uses: ./.github/workflows/ci.yml
     with:
       validation_id: ${{ github.run_id }}
@@ -64,9 +65,13 @@ jobs:
         shell: bash
         run: |
           export LC_ALL=C
+          if [[ "$GITHUB_REF" != "refs/tags/$TAG" ]]; then
+            echo "Run the workflow on the requested tag." >&2
+            exit 1
+          fi
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] ||
              ! git check-ref-format "refs/tags/$TAG"; then
-            printf '%s\n' 'Use a version tag such as v3.2.0 or v3.2.0-rc.1.' >&2
+            printf '%s\n' 'Use a version tag such as v3.5.0 or v3.5.0-rc.1.' >&2
             exit 1
           fi
 
@@ -98,7 +103,7 @@ jobs:
             printf '%s\n' 'Release tag must match every workspace package version.' >&2
             exit 1
           }
-          for manifest in plugin.json .claude-plugin/plugin.json .codex-plugin/plugin.json .cursor-plugin/plugin.json .antigravity-plugin/plugin.json; do
+          for manifest in plugin.json .claude-plugin/plugin.json .codex-plugin/plugin.json .cursor-plugin/plugin.json .antigravity-plugin/plugin.json .copilot-plugin/plugin.json .devin-plugin/plugin.json .kimi-plugin/plugin.json .muse-plugin/plugin.json gemini-extension.json package.json; do
             jq -e --arg version "$release_version" '.version == $version' "$manifest" > /dev/null || {
               printf '%s: release tag does not match the plugin version\n' "$manifest" >&2
               exit 1
@@ -130,6 +135,7 @@ jobs:
           for name in revayat-subtitle subsync; do
             binary="dist/${name}-${TAG}-${TARGET_NAME}${EXT}"
             cp "target/$RUST_TARGET/release/${name}${EXT}" "$binary"
+            node -e 'const fs = require("node:fs"); if (!fs.readFileSync(process.argv[1]).includes(fs.readFileSync("docs/brand/Logo.png"))) throw Error("Missing official logo");' "$binary"
             "$binary" --help
             [[ "$("$binary" --version)" == "$name $release_version" ]] || {
               printf '%s: binary version does not match the release tag\n' "$binary" >&2
@@ -281,6 +287,7 @@ jobs:
                   !$signature.TimeStamperCertificate -or $signature.Status -notin 'Valid', 'UnknownError') {
                 throw "Authenticode verification failed for $name ($($signature.Status))."
               }
+              if (![System.Drawing.Icon]::ExtractAssociatedIcon($exe)) { throw "Missing Windows icon" }
               $versionInfo = (Get-Item -LiteralPath $exe).VersionInfo
               if ($versionInfo.FileVersion -cnotin $validVersions -or $versionInfo.ProductVersion -cnotin $validVersions) {
                 throw "PE version metadata does not match release version $releaseVersion for $name."

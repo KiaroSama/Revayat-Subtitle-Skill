@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.2.0"
+  version: "3.5.0"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -60,7 +60,7 @@ only subtitle files unless the user also asks to include the log.
 
 1. Read every line in every candidate. A sample, preview or completed-looking
    worksheet does not establish full coverage.
-2. Store Persian in logical Unicode order. Wrap Persian display lines with `RLM` (`U+200F`) + `RLI` (`U+2067`) ... `PDI` (`U+2069`). Clean stray bidi controls, change intra-word `RLM` to ZWNJ, and repair reversed leading punctuation in prose only. Never reverse strings or paste
+2. Store Persian in logical Unicode order. Deliver logical text without hidden direction controls. Preserve ZWNJ and speaker dashes. Clean stray bidi controls, change intra-word `RLM` to ZWNJ, and repair reversed leading punctuation in prose only. Never reverse strings or paste
    pre-shaped text to imitate RTL.
 3. Preserve original source text and cue IDs. Fix translations in worksheets,
    rebuild and rerender; do not patch an approved subtitle or image in place.
@@ -217,9 +217,8 @@ and collision placement. Base cues precede retained donors in declared candidate
 order; inspect their combined presentation. Layers and timing are not rewritten.
 It removes verified fansub watermarks, unused styles and hidden comments, enforces
 Persian ZWNJ (نیم‌فاصله) without touching override tags, balances long display lines
-with explicit `\N` breaks (up to 42 visible characters per line), and opens each RTL
-display line with RLM (U+200F) + RLI (U+2067) and closes it with PDI (U+2069)
-after the readable text and punctuation. Output defaults to ASS
+with explicit `\N` breaks (up to 42 visible characters per line), and removes hidden direction controls from display text.
+Output defaults to ASS
 using bundled `B Koodak` (`assets/fonts/BKOODB.TTF`) at size `110`, with outline and
 shadow `2` and margins `10,10,10`. The Default style is non-bold unless the source
 Default style is bold or the user overrides it. Preserve inline emphasis, alignment, colors, positioning,
@@ -238,7 +237,7 @@ aloud on its own in a separate pass. Recheck any rewrite against the source.
 Confirm quote scope and the logical order of mixed-script fragments.
 
 For example, repair `رو دیدم. OVA من دیروز` to `من دیروز OVA رو دیدم.` before
-adding direction marks. A displayed period on the left may already be correct in
+rendering. A displayed period on the left may already be correct in
 the logical string. Do not blindly move punctuation or alter commands/font data.
 
 **Continue when:** the whole edition has been checked. Fix worksheet text and
@@ -258,7 +257,7 @@ scene contrast or synchronization. Follow the [Stage 5 recheck, repair and
 independent re-review](references/multi-agent-workflow.md#stage-5-file-re-check--issue-fixer-agent).
 The coordinator accepts only current approvals in `<work>/review-ledger.tsv`.
 
-Open every PNG. Check joining, direction, Latin spans, numbers, quotes, clipping,
+Use --processing cpu for software decoding or --processing gpu for accelerated video decoding with fallback. Open every PNG. Check joining, direction, Latin spans, numbers, quotes, clipping,
 overlap, font fallback, positions and effects. Use
 [persian-typography.md](references/persian-typography.md) when inherited typography
 needs adaptation; inspect more samples or a clip when motion remains uncertain.

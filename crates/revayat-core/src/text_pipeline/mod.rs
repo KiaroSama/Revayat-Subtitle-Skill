@@ -285,17 +285,17 @@ pub(crate) fn wrap_subtitle_lines_with_ass_context(
     lines::wrap_with_context(text, max_chars, max_lines, "ass", context)
 }
 
-pub(crate) fn anchor_rtl_line_with_ass_context(
+pub(crate) fn editor_safe_text(
     text: String,
     kind: &str,
     direction: &str,
     context: crate::markup::bidi_prose::AssContext,
 ) -> Result<String, String> {
-    if direction == "rtl" {
-        lines::anchor_with_context(text, kind, None, context)
-    } else {
-        Ok(text)
-    }
+    lines::editor_safe(text, kind, direction, context)
+}
+
+pub(crate) fn is_direction_control(c: char) -> bool {
+    BIDI.contains(c)
 }
 
 pub fn process_cue_text(

@@ -86,12 +86,13 @@ fn every_stage_has_a_copy_ready_role_prompt() -> Result<()> {
 }
 
 #[test]
-fn rtl_prompt_keeps_last_punctuation_inside_the_isolate() -> Result<()> {
+fn editor_prompt_preserves_logical_punctuation_without_hidden_controls() -> Result<()> {
     let workflow = text(WORKFLOW)?
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(workflow.contains("RLM (U+200F) and RLI (U+2067) before the readable text and PDI (U+2069) after the final punctuation"));
+    assert!(workflow.contains("logical order without hidden direction controls"));
+    assert!(!workflow.contains("put RLM"));
     Ok(())
 }
 
@@ -280,7 +281,7 @@ fn codeql_actions_are_pinned() -> Result<()> {
 }
 
 #[test]
-fn ci_checks_main_pushes_prs_merge_groups_and_manual_runs_without_path_filters() -> Result<()> {
+fn ci_enforces_hosted_coverage_and_manual_dispatch_without_path_filters() -> Result<()> {
     let ci = workflow("ci")?;
     let triggers = ci
         .split_once("\non:")
@@ -289,19 +290,17 @@ fn ci_checks_main_pushes_prs_merge_groups_and_manual_runs_without_path_filters()
         .split_once("\npermissions:")
         .expect("permissions")
         .0;
-    for event in [
-        "push",
-        "pull_request",
-        "merge_group",
-        "workflow_dispatch",
-        "workflow_call",
-    ] {
+    for event in ["workflow_dispatch", "workflow_call"] {
         assert!(
             triggers.lines().any(|line| line == format!("  {event}:")),
             "missing {event}"
         );
     }
-    assert!(triggers.contains("branches: [main]"));
+    assert!(!triggers.contains("  push:"));
+    assert!(ci.contains("if [[ $RUNNER_OS != Linux || $RUNNER_ARCH != X64 ]]; then"));
+    assert!(ci.contains("100 * covered <= 85 * total"));
+    assert!(ci.contains("cargo llvm-cov --workspace --locked"));
+    assert!(workflow("gitleaks")?.contains("\n  push:\n  pull_request:"));
     for forbidden in ["paths:", "paths-ignore:", "pull_request_target:"] {
         assert!(!triggers.contains(forbidden));
     }
@@ -343,6 +342,8 @@ fn release_binds_tag_to_workspace_plugins_and_both_binary_versions() -> Result<(
     let release = workflow("release")?;
     for required in [
         "release_version=\"${TAG#v}\"",
+        "refs/tags/$TAG",
+        "docs/brand/Logo.png",
         "cargo metadata --no-deps --locked --format-version 1",
         "all(.[]; .version == $version)",
         "'.version == $version' \"$manifest\"",

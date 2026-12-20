@@ -2,10 +2,12 @@
 
 fn main() -> std::io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../docs/brand/Logo.ico");
     #[cfg(windows)]
     {
         let version = env!("CARGO_PKG_VERSION");
         winresource::WindowsResource::new()
+            .set_icon("../../docs/brand/Logo.ico")
             .set("ProductName", "Revayat Subtitle")
             .set("FileDescription", "Revayat Subtitle command-line tools")
             .set("FileVersion", version)

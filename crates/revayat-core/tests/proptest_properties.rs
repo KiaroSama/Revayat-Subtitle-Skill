@@ -106,7 +106,7 @@ proptest! {
     #[test]
     fn mixed_direction_has_independent_ltr_wrapper_oracle(persian in "س[سلامدنیا]{0,12}", latin in "a[a-z]{0,12}") {
         let (_, cues) = review(&format!("{persian}\n{latin}")).map_err(TestCaseError::fail)?;
-        let expected = format!("\u{200e}{persian}\u{200e}\n{latin}");
+        let expected = format!("{persian}\n{latin}");
         prop_assert_eq!(&cues[0].text, &expected);
     }
 

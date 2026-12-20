@@ -71,13 +71,12 @@ fn work(text: &str) -> Result<(tempfile::TempDir, PathBuf, PathBuf), String> {
 }
 
 #[test]
-fn bidi_only_blank_line_keeps_its_balanced_scope() -> Check {
+fn bidi_only_blank_line_does_not_leave_controls() -> Check {
     let source = "Hello\\N\u{2067}\\Nسلام\u{2069}";
     let (kept, _) = review::reviewed_cues(&ass(source)?, &[edit(source, source)], "fa")?;
     let text = &kept[0].text;
     assert_eq!(visible(text.clone(), "ass".into())?, "Hello\nسلام");
-    assert_eq!(text.matches('\u{2067}').count(), 2);
-    assert_eq!(text.matches('\u{2069}').count(), 2);
+    assert_eq!(text, r"Hello\Nسلام");
     validate_bidi(text.clone(), "ass".into())
 }
 

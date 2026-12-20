@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.0] - 2026-12-20
+
+- Export Persian dialogue in logical order without invisible direction controls. New edition recipes require fresh render evidence.
+- Select software or accelerated video decoding. Timing-only sync preserves the original dialogue.
+- Embed the approved logo in both binaries and expand plugin discovery across hosts.
+- Check workspace function coverage and verify branding before signing release 3.5.
+
 ## [3.2.0] - 2026-11-29
 
 - Replace `ttf-parser` with `skrifa 0.50.0` (`read-fonts 0.47.0`) for OpenType metric and Persian glyph checks, removing the `RUSTSEC-2026-0192` ignore entry from `deny.toml`. `font_metrics` now reads raw `head` and `hhea` integers directly, which matches the bundled `B Koodak` fixture and can differ from `ttf-parser`'s `OS/2` typo fallbacks on some third-party fonts.

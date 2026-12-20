@@ -81,9 +81,8 @@ in SRT. Flag indivisible spans, clipping and crowded spacing. Never split an
 override block, grapheme or ZWNJ compound.
 
 Check every Persian display line, including lines that open with Latin text,
-a number, or a dialogue dash. Keep the text in logical order and let the
-normalizer put RLM (U+200F) and RLI (U+2067) before the readable text and PDI
-(U+2069) after the final punctuation. Do not add another wrapper. Keep ZWNJ
+a number, or a dialogue dash. Keep the text in logical order without hidden direction controls.
+Preserve speaker dashes and terminal punctuation. Keep ZWNJ
 inside Persian words without touching tags, URLs, or Latin spans.
 
 In Translator Mode, keep primary overlap groups and the order and layers within

@@ -20,6 +20,14 @@ pub struct Cli {
         help = "Set the log level: DEBUG, INFO, WARNING, ERROR, CRITICAL"
     )]
     pub log_level: Option<LogLevel>,
+    #[arg(
+        long,
+        global = true,
+        default_value = "cpu",
+        value_parser = ["cpu", "gpu"],
+        help = "Video decoding mode. GPU falls back to CPU when unavailable"
+    )]
+    pub processing: String,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -249,4 +257,27 @@ pub struct SyncBatchArgs {
     pub continue_on_error: bool,
     #[arg(long)]
     pub dry_run: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processing_is_cpu_by_default_and_validated_everywhere() -> Result<(), clap::Error> {
+        assert_eq!(
+            Cli::try_parse_from(["revayat-subtitle", "doctor"])?.processing,
+            "cpu"
+        );
+        for args in [
+            ["revayat-subtitle", "--processing", "gpu", "doctor"],
+            ["revayat-subtitle", "doctor", "--processing", "gpu"],
+        ] {
+            assert_eq!(Cli::try_parse_from(args)?.processing, "gpu");
+        }
+        assert!(
+            Cli::try_parse_from(["revayat-subtitle", "doctor", "--processing", "auto"]).is_err()
+        );
+        Ok(())
+    }
 }

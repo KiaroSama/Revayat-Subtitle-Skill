@@ -76,7 +76,8 @@ linter cannot fully fix it. Handle it consciously:
 - Parentheses and brackets mirror automatically in a proper RTL renderer: type «(۲۰۲۰)» logically
   and it displays correctly. If a bracket or digit at a boundary renders on the wrong side (common
   in plain-text fields, chat, code comments), insert a directional mark: RLM U+200F after a trailing
-  Latin/number run, or LRM U+200E to isolate an LTR run. Use sparingly, only to fix a visible glitch.
+  Latin/number run, or LRM U+200E to isolate an LTR run. This advice excludes subtitles.
+  Never insert direction controls in exported dialogue.
 - Keep sentence punctuation in Persian form (، ؛ ؟) so the engine treats it as RTL and it sits on
   the correct side. A Latin «?» at the end of a Persian sentence is the classic "question mark on
   the wrong side" bug.

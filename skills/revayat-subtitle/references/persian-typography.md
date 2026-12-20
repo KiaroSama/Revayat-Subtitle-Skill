@@ -18,40 +18,19 @@ Fix the sentence itself when the source was stored in visual order. A direction
 mark cannot repair word order. The same applies to Latin names, acronyms, URLs,
 dates, measurements and numbers; preserve a meaningful Latin literal.
 
-The builder wraps each Persian display line in `RLM` (`U+200F`) followed by
-`RLI` (`U+2067`), with `PDI` (`U+2069`) after the readable text and punctuation.
-This applies regardless of the opening script, digit, or dialogue dash. Keep
-ASS overrides, drawing data, and SRT tags outside the generated wrapper.
-Use actual Unicode characters and check the result in the target renderer.
+Deliver logical order without hidden direction controls. Directional marks,
+embeddings and isolates from earlier outputs can show up as question marks in
+editors. Keep the speaker dash at the beginning and sentence punctuation at the
+logical end. Preserve ZWNJ inside words, markup, drawing data and ASS escapes.
+Check the rendered result with numbers and Latin names. A player can choose a
+different base direction for Latin-leading lines. Use its paragraph controls
+instead of inserting invisible characters. For timing-only sync, convert a
+separate copy to clean existing marks. Sync itself preserves the source text.
 
-Conversion removes only unmatched directional controls from imported prose,
-matching scopes across the whole cue before handling display lines. It keeps
-intentional balanced inner and cross-line scopes, including scopes across style
-tags, and leaves controls in tags and drawing data untouched. A `PDI` closes its
-matching isolate and any embeddings opened inside it; a stray terminator must
-not discard another balanced scope. Legacy embedding wrappers are removed only
-when their endpoints enclose one complete scope. Before adding an RTL isolate
-or LTR embedding, check the [UAX #9](https://www.unicode.org/reports/tr9/tr9-52.html#Explicit_Levels_and_Directions)
-effective explicit level of the readable text. Each opener advances to the next
-odd or even level, by one or two. `FSI` takes its direction from the first strong
-character in its own isolate, skipping nested isolates; it defaults to LTR.
-For ASS, determine that character from rendered prose: `\h` is a nonbreaking
-space, and `\n` is a space unless the effective wrapping mode makes it a line
-break. Header `WrapStyle`, inline `\q` changes and Banner effects affect that
-mode; a style reset does not reset it. Preserve the original escape and tag
-bytes in the emitted subtitle. Literal SRT backslashes keep their literal meaning.
-Reviewed normalization must use the same wrapping context when selecting line
-boundaries; a soft `\n` must not split an FSI paragraph before analysis.
-If adding a wrapper would exceed level 125, preserve the authored controls.
-Reviewed markup uses boundary `RLM` or `LRM` marks in that case; conversion keeps
-the existing line. Inside Persian words, conversion replaces stray `RLM` between
-letters with `ZWNJ` (`U+200C`).
-Reversed leading punctuation moves to the logical end only when it directly precedes a Persian
-letter and the line has no terminal punctuation. Keep legitimate continuation
-ellipses and dialogue dashes.
-
-For a difficult Latin phrase within a line, test `U+2066` LRI with `U+2069` PDI
-in the real renderer. Never use `U+202E` RLO to fix logical word order.
+For ordinary Persian ASS dialogue, libass can infer direction using
+[Encoding=-1](https://github.com/libass/libass/wiki/Libass%27-ASS-Extensions#encoding-1).
+VSFilter rejects this extension. Check the intended player, particularly for
+mixed scripts and complex typesetting. SRT relies on player settings.
 
 ## Punctuation and quotation scope
 

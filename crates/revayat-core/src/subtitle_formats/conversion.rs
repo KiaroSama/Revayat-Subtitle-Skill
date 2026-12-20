@@ -86,6 +86,7 @@ fn process(
         ));
     }
     let mut removed = Vec::new();
+    let mut rtl_style = None;
     for source in &doc.cues {
         document::effective_times(source.start, source.end, "ass")?;
         let mut cue = if doc.kind == "srt" {
@@ -103,6 +104,7 @@ fn process(
             cue.text = text::normalize_persian_zwnj(cue.text)?;
         }
         let context = document::ass_bidi_context(&result, &cue);
+        cue.text = text::editor_safe_text(cue.text, "ass", options.direction, context)?;
         if options.wrap_lines {
             cue.text = text::wrap_subtitle_lines_with_ass_context(
                 cue.text,
@@ -111,8 +113,9 @@ fn process(
                 context,
             )?;
         }
-        cue.text =
-            text::anchor_rtl_line_with_ass_context(cue.text, "ass", options.direction, context)?;
+        if options.direction == "rtl" {
+            document::use_rtl_dialogue_style(&mut result, &mut cue, style, &mut rtl_style)?;
+        }
         result.cues.push(cue);
     }
     Ok((result, removed))
@@ -156,6 +159,19 @@ pub fn ass_document_to_ass(
         .first()
         .ok_or_else(|| invalid("ASS style not found"))?;
     let mut row = template_row.clone();
+    if let Some(index) = template
+        .style_fields
+        .iter()
+        .position(|field| field == "encoding")
+        && row[index] == "1"
+        && let Some(inherited) = doc
+            .style_fields
+            .iter()
+            .position(|field| field == "encoding")
+        && let Some(value) = doc.styles.get(style).and_then(|row| row.get(inherited))
+    {
+        row[index].clone_from(value);
+    }
     if options.style.is_none()
         && document::source_default_style_is_bold(doc)
         && let Some(index) = template
@@ -193,11 +209,13 @@ pub fn ass_document_to_ass(
     }
     process(doc, result, style, options)
 }
-fn reference(label: &str, text: &str) -> String {
-    format!("{label}: {text}")
+fn reference(label: &str, body: &str) -> String {
+    let mut comment = format!("{label}: {body}")
         .replace("\r\n", "\n")
         .replace(['\r', '\n'], r"\N")
-        .replace('\0', "")
+        .replace('\0', "");
+    comment.retain(|c| !text::is_direction_control(c));
+    comment
 }
 pub use build_translator_ass as translator_ass;
 
