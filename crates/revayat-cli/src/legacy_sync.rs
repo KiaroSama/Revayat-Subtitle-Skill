@@ -41,20 +41,7 @@ fn run() -> Result<(), SyncError> {
     parse_args(env::args_os().skip(2))
 }
 
-fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
-    let mut args = args.collect::<Vec<_>>();
-    if let Some(flag) = args
-        .iter()
-        .find(|flag| *flag == "--version" || *flag == "-V")
-    {
-        write_version(flag, io::stdout().lock())?;
-        return Ok(());
-    }
-    if args.iter().any(|flag| flag == "--help" || flag == "-h") {
-        return writeln!(io::stdout().lock(), "{USAGE}")
-            .map_err(|e| SyncError::io("Write help", e));
-    }
-    let mut args = args.drain(..);
+fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
     let mut diagnostics_path = None;
     let mut stream_explicit = false;
     let mut config = SyncConfig::default();
@@ -69,17 +56,30 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
         let (flag, inline) = flag
             .split_once('=')
             .map_or((flag, None), |(key, val)| (key, Some(val)));
-        if flag == "--no-fps-search" && inline.is_none() {
-            config.fps_search = false;
-            continue;
+        if inline.is_none() {
+            match flag {
+                "--version" | "-V" => {
+                    return write_version(flag.as_ref(), io::stdout().lock()).map(|_| ());
+                }
+                "--help" | "-h" => {
+                    return writeln!(io::stdout().lock(), "{USAGE}")
+                        .map_err(|e| SyncError::io("Write help", e));
+                }
+                "--no-fps-search" => {
+                    config.fps_search = false;
+                    continue;
+                }
+                _ => {}
+            }
         }
         let mut value = || {
             inline
                 .map(OsString::from)
                 .or_else(|| {
                     args.next().filter(|arg| {
+                        let next_option = arg.to_str().and_then(|arg| arg.split('=').next());
                         !matches!(
-                            arg.to_str(),
+                            next_option,
                             Some(
                                 "--video"
                                     | "--wav"
@@ -97,6 +97,10 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Result<(), SyncError> {
                                     | "--lead-in-ms"
                                     | "--end-adjust-ms"
                                     | "--no-fps-search"
+                                    | "--help"
+                                    | "-h"
+                                    | "--version"
+                                    | "-V"
                             )
                         )
                     })

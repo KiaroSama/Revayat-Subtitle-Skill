@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.8.1] - 2026-12-21
+
+- Reject missing option values in `revayat-subtitle subsync`. Previously, a following help or version flag could report success, and a following option written as `--option=value` could be consumed as the missing value.
+- Refresh compatible Cargo dependencies, including `pin-project-lite` 0.2.19, which replaces the yanked 0.2.18 patch.
+- Update GitHub's CodeQL Action to 4.39.7.
+
 ## [3.8.0] - 2026-12-20
 
 - Put logs in the project root for the executable in `bin/`. Respect `REVAYAT_LOG_DIR`.

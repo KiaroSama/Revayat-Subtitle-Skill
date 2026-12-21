@@ -15,9 +15,33 @@ fn help_and_version_work_after_options() {
     }
 }
 
+#[test]
+fn legacy_option_requires_a_value_before_the_next_flag() {
+    for flag in ["--version", "-V", "--help", "-h", "--in=example.srt"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_revayat-subtitle"));
+        command.args(["subsync", "--out", flag]);
+        let result = support::subsync::run(command);
+        assert_eq!(result.status.code(), Some(1), "{flag}");
+        assert!(result.stdout.is_empty(), "{flag}");
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(error.contains("--out requires a value"), "{flag}: {error}");
+    }
+}
+
 #[allow(dead_code)]
 mod support {
     pub mod subsync;
+}
+
+#[test]
+fn legacy_inline_path_and_signed_number_remain_values() {
+    let fixture = support::subsync::Fixture::new();
+    fixture.write_subtitle("\n");
+    let mut command = fixture.command();
+    command.args(["--out=--version", "--max-offset-sec", "-0"]);
+    let report = support::subsync::report(support::subsync::run(command));
+    assert_eq!(report["subtitle_out"], "--version");
+    assert!(fixture.directory.path().join("--version").is_file());
 }
 
 #[test]
