@@ -228,7 +228,7 @@ fn native_ass_conversion_preserves_nested_override_font_bytes() -> Result<()> {
         0,
     );
     let output = fs::read_to_string(root.join("output.ass"))?;
-    assert!(output.contains(r"{\fnمي روم{X}"));
+    assert!(output.contains(r"{\fe-1\fnمي روم{X}"));
     assert!(output.contains("می‌روم"));
     Ok(())
 }

@@ -379,7 +379,12 @@ fn p057_preserve_target_letters() -> Check {
         let edition = workspace::assemble(&work, Some("ass"))?;
         let text = std::str::from_utf8(&edition.files["S01E01.ass"]).map_err(|e| e.to_string())?;
         let doc = revayat_core::subtitle_formats::document::parse(text, "ass")?;
-        assert_eq!(doc.cues[0].text, expected, "{language}");
+        let expected_text = if language.eq_ignore_ascii_case("fa-Latn") {
+            expected.to_string()
+        } else {
+            format!(r"{{\fe-1}}{expected}")
+        };
+        assert_eq!(doc.cues[0].text, expected_text, "{language}");
         assert_eq!((doc.cues[0].start, doc.cues[0].end), (1000, 3000));
     }
     Ok(())

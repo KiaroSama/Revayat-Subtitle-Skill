@@ -135,7 +135,7 @@ fn convert_writes_ass_with_bold_italics_and_default_font() -> Result<()> {
         .output()?;
     assert_eq!(report(output, 0)?["cues"], 2);
     let ass = fs::read_to_string(scratch.path().join("out.ass"))?;
-    for mark in ["B Koodak", r"{\b1}", r"{\i1}", "پررنگ", "مورب"] {
+    for mark in ["B Koodak", r"{\fe-1\b1}", r"{\i1}", "پررنگ", "مورب"] {
         assert!(ass.contains(mark), "missing {mark}");
     }
     Ok(())

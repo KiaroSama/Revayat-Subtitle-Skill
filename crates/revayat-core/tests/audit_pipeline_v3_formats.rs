@@ -157,10 +157,10 @@ fn normalizer_preserves_the_actual_first_close_ass_override() -> Check {
             ..options()
         },
     )?;
-    assert!(converted.cues[0].text.starts_with(r"{\fnمي روم{X}"));
+    assert!(converted.cues[0].text.starts_with(r"{\fe-1\fnمي روم{X}"));
     assert!(converted.cues[0].text.contains("می‌روم"));
     assert_eq!(
-        document::ass_commands(r"{\fnمي روم{X}")?,
+        document::ass_commands(r"{\fe-1\fnمي روم{X}")?,
         document::ass_commands(&converted.cues[0].text)?
     );
     Ok(())

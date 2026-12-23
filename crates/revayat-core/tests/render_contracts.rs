@@ -324,7 +324,7 @@ fn renders_persian_terminal_punctuation_with_libass_autodirection() -> Result<()
     let expected = oracle(&oracle_text, true)?.0;
     same_pixels(&actual, &expected);
     assert_ne!(actual, oracle(&legacy, true)?.0);
-    assert_eq!(parse(&output, "ass")?.cues[0].text, "تکون نخور!");
+    assert_eq!(parse(&output, "ass")?.cues[0].text, r"{\fe-1}تکون نخور!");
     Ok(())
 }
 

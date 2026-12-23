@@ -279,7 +279,7 @@ fn ass_profile_records_watermark_and_floors_timing() -> Check {
     assert_eq!(removed[0]["reason"], "studio-credit");
     let cue = &document::parse(&payload, "ass")?.cues[0];
     assert_eq!((cue.start, cue.end), (1000, 2000));
-    assert!(cue.text.starts_with(r"{\an8}{\c&H563412&}{\i1}"));
+    assert!(cue.text.starts_with(r"{\fe-1\an8}{\c&H563412&}{\i1}"));
     assert_eq!(visible(cue.text.clone(), "ass".into())?, "می‌روم.");
     assert_eq!((input.cues[0].start, input.cues.len()), (1001, 2));
     Ok(())
