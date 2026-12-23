@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.9.0] - 2026-12-23
+
+- **Sign/title-aware dialogue-by-dialogue sync (`subsync-rs`):** exclude ASS sign, title, and positioned override cues from driving global correlation, local DP shift scoring, group refinement, onset snapping, end adjustment, and waveform refinement when spoken dialogue exists, keeping overlapping stat cards and OP/title layers frame-locked to the episode shift without triggering false mid-episode splits.
+- **Anti-hangover start tie-breaker:** score `local_shifts` with continuous speech weights and cap the non-global start tie-breaker so weak pre-speech hangover cannot override the global offset for free while genuine 50/50 mid-episode cuts still split cleanly.
+- **Subtitle Edit 4.0.16 RTL guard (`revayat-core`):** emit per-dialogue `{\fe-1}` alongside `Encoding=-1` on converted Persian/RTL ASS dialogue cues (merging into leading override blocks without touching `{comment}` blocks or emitting hidden bidi controls) so style/MarginV edits in Subtitle Edit 4.0.16 preserve libass whole-text RTL ordering and punctuation.
+- **Release filename matching in `sync-batch`:** match unambiguous `SxxEyy` / `SxxOVAyy` episode tokens across full release filenames with titles and CRC tags while rejecting ambiguous multi-episode names.
+- **Media-aware `lint` (`revayat-cli`):** preserve ASS/SSA headers, style rows, double-spaced font names, CSV columns 1–9, `{...}` override blocks, `\N`/`\n`/`\h`, and SRT indices/timestamps/tags during lint checks.
+- **Docs & skills:** explicitly enforce bundled default `B Koodak` (`assets/fonts/BKOODB.TTF`), zero hidden bidi controls, `{\fe-1}` + `Encoding=-1` editor safety, and mandatory dialogue-by-dialogue audio sync.
+- **Dependencies:** bump `zip` to `9.10.1`, `fancy-regex` to `0.22.0`, and `walkdir` to `3.1.1` (Cargo advisories/licenses/bans/sources verified).
+
 ## [3.8.1] - 2026-12-21
 
 - Reject missing option values in `revayat-subtitle subsync`. Previously, a following help or version flag could report success, and a following option written as `--option=value` could be consumed as the missing value.

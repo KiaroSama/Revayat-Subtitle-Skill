@@ -122,9 +122,16 @@ fn convert_texts(source: &str) -> Result<Vec<String>> {
 fn convert_keeps_each_ass_paragraph_and_its_break() -> Result<()> {
     for (mode, effect, tags) in [(2, "", ""), (0, "", r"{\q2}"), (0, "Banner;10", "")] {
         let input = format!(r"{tags}سلام\nدنیا");
+        let expected = if !effect.trim().is_empty() {
+            input.clone()
+        } else if let Some(rest) = tags.strip_prefix('{') {
+            format!(r"{{\fe-1{rest}سلام\nدنیا")
+        } else {
+            r"{\fe-1}سلام\nدنیا".into()
+        };
         assert_eq!(
             convert_texts(&ass(std::slice::from_ref(&input), mode, effect))?,
-            [input]
+            [expected]
         );
     }
     Ok(())
@@ -150,7 +157,12 @@ fn convert_preserves_wrap_style_two_and_inline_soft_space_overrides() -> Result<
         format!(r"{{\q0}}{{\q}}{source}"),
         format!(r"{{\q0}}{{\rDefault}}{source}"),
     ];
-    let expected: Vec<_> = texts.iter().map(|text| logical_text(text)).collect();
+    let expected = vec![
+        format!(r"{{\fe-1}}{}", logical_text(&texts[0])),
+        logical_text(&texts[1]),
+        format!(r"{{\fe-1{}", &logical_text(&texts[2])[1..]),
+        logical_text(&texts[3]),
+    ];
     assert_eq!(convert_texts(&ass(&texts, 2, ""))?, expected);
     Ok(())
 }
@@ -264,8 +276,12 @@ fn reviewed_soft_spaces_follow_header_inline_and_banner_context() -> Result<()> 
                 directions.push(direction);
             }
         }
+        let strip_fe = |s: &str| s.replacen(r"{\fe-1}", "", 1).replacen(r"{\fe-1\", r"{\", 1);
         assert_eq!(
-            reviewed_texts(&texts, header, effect, &directions)?,
+            reviewed_texts(&texts, header, effect, &directions)?
+                .iter()
+                .map(|s| strip_fe(s))
+                .collect::<Vec<_>>(),
             texts
                 .iter()
                 .map(|text| logical_text(text))

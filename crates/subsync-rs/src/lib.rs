@@ -164,7 +164,16 @@ fn sync_detected(
     check_cancelled()?;
     config.validate()?;
     validate_vad(vad)?;
-    let alignment = align::align(&doc.cues, doc.format, vad, config, diagnostics, waveform)?;
+    let signs = (!doc.sign_flags.is_empty()).then_some(doc.sign_flags.as_slice());
+    let alignment = align::align(
+        &doc.cues,
+        doc.format,
+        signs,
+        vad,
+        config,
+        diagnostics,
+        waveform,
+    )?;
     check_cancelled()?;
     let mut deltas: Vec<_> = doc
         .cues

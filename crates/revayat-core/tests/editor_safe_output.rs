@@ -31,7 +31,10 @@ fn converted_dialogue_and_reference_keep_logical_punctuation_and_style() -> Resu
     assert!(!payload.contains(|c| CONTROLS.contains(c)));
     let parsed = document::parse(&payload, "ass")?;
     assert_eq!(parsed.cues.len(), 1);
-    assert_eq!(parsed.cues[0].text, r"{\i1}می‌دونم.{\i0}\N- سلام، OVA 12؟");
+    assert_eq!(
+        parsed.cues[0].text,
+        r"{\fe-1\i1}می‌دونم.{\i0}\N- سلام، OVA 12؟"
+    );
     assert_eq!((parsed.cues[0].start, parsed.cues[0].end), (1200, 2900));
     assert_eq!(source.cues[0].text, raw);
     assert_eq!(conversion::convert(&parsed, &options)?.0.cues, parsed.cues);
@@ -87,7 +90,7 @@ fn long_persian_cue_keeps_repaired_period_on_the_final_wrapped_line() -> Result<
     let (output, _) = conversion::convert(&source, &options)?;
     let text = &output.cues[0].text;
     assert!(text.contains(r"\N"), "{text}");
-    assert_eq!(text.replace(r"\N", " "), "سلام امروز هوا خیلی خوبه.");
+    assert_eq!(text.replace(r"\N", " "), r"{\fe-1}سلام امروز هوا خیلی خوبه.");
     Ok(())
 }
 
@@ -124,10 +127,15 @@ fn paired_reversed_persian_speaker_dashes_move_before_dialogue() -> Result<(), S
             ..Default::default()
         };
         let (actual, _) = conversion::convert(&source, &options)?;
-        assert_eq!(actual.cues[0].text, expected, "{body}");
+        let expected_rtl = if expected.starts_with('{') {
+            expected.replacen('{', r"{\fe-1", 1)
+        } else {
+            format!(r"{{\fe-1}}{expected}")
+        };
+        assert_eq!(actual.cues[0].text, expected_rtl, "{body}");
         assert_eq!(
             conversion::convert(&actual, &options)?.0.cues[0].text,
-            expected
+            expected_rtl
         );
     }
     Ok(())
@@ -153,6 +161,7 @@ fn conversion_assigns_autodirection_to_persian_dialogue_only() -> Result<(), Str
         r"{\pos(50,50)}سلام دنیا!",
         r"{\rDefault}سلام دنیا!",
         "دیروز هم رسیدم!",
+        "{note}سلام!",
     ]
     .into_iter()
     .enumerate()
@@ -177,12 +186,22 @@ fn conversion_assigns_autodirection_to_persian_dialogue_only() -> Result<(), Str
             .iter()
             .map(|cue| cue_encoding(&output, cue))
             .collect::<Vec<_>>(),
-        ["-1", "1", "1", "1", "1", "1", "-1"]
+        ["-1", "1", "1", "1", "1", "1", "-1", "-1"]
     );
-    assert_eq!(output.cues[0].text, r"{\i1}سلام دنیا!{\i0}");
+    assert_eq!(output.cues[0].text, r"{\fe-1\i1}سلام دنیا!{\i0}");
     assert_eq!(output.cues[0].fields["style"], "Default RTL");
+    assert_eq!(output.cues[6].text, r"{\fe-1}دیروز هم رسیدم!");
+    assert_eq!(output.cues[7].text, r"{\fe-1}{note}سلام!");
+    assert!(!payload.contains(|c| CONTROLS.contains(c)));
     let (again, _) = conversion::convert(&output, &conversion::Options::default())?;
     assert_eq!(document::serialize(&again, &again.cues, false)?, payload);
+
+    // PT-05: Simulate Subtitle Edit 4.0.16 resetting Style Encoding=-1 -> 1.
+    let se_saved = payload.replace(",-1\n", ",1\n");
+    let se_parsed = document::parse(&se_saved, "ass")?;
+    assert!(se_parsed.cues[0].text.starts_with(r"{\fe-1\i1}"));
+    assert!(se_parsed.cues[6].text.starts_with(r"{\fe-1}"));
+    assert!(!se_saved.contains(|c| CONTROLS.contains(c)));
 
     let encoding = source.style_fields.len() - 1;
     let mut occupied = source.styles["Default"].clone();

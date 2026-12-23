@@ -13,7 +13,7 @@ workspace = true
 caseless = "0.2.2"
 crc32fast = "1.5"
 encoding_rs = "0.8"
-fancy-regex = "0.20.2"
+fancy-regex = "0.22"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 hex = { workspace = true }
 html-escape = "0.3.1"
@@ -29,7 +29,7 @@ skrifa = { version = "0.50", default-features = false, features = ["std"] }
 tempfile = { workspace = true }
 unicode-bidi = "0.3.18"
 unicode-normalization = "0.1.26"
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "lzma"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "lzma"] }
 
 [target.'cfg(windows)'.dependencies]
 process-wrap = { workspace = true, features = ["std", "job-object", "creation-flags", "kill-on-drop"] }

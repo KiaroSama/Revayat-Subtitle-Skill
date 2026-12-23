@@ -11,11 +11,53 @@ use revayat_core::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
 };
 use subsync_rs::same_planned_path;
+
+fn batch_episode_key(stem: &str) -> Option<String> {
+    if episode_identity(stem).is_some() {
+        return Some(stem.to_owned());
+    }
+    // Extract a single unambiguous SxxEyy / SxxOVAyy token from release filenames.
+    let bytes = stem.as_bytes();
+    let is_alnum = |b: u8| b.is_ascii_alphanumeric();
+    let mut matches = BTreeSet::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let boundary_before = i == 0 || !is_alnum(bytes[i - 1]);
+        if boundary_before && matches!(bytes[i], b'S' | b's') && i + 6 <= bytes.len() {
+            let mut rest = &bytes[i + 1..];
+            if rest.len() >= 2 && rest[0].is_ascii_digit() && rest[1].is_ascii_digit() {
+                let season = &stem[i + 1..i + 3];
+                rest = &rest[2..];
+                let kind = if matches!(rest.first(), Some(b'E' | b'e')) {
+                    rest = &rest[1..];
+                    Some("E")
+                } else if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case(b"OVA") {
+                    rest = &rest[3..];
+                    Some("OVA")
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    let digits_len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+                    let boundary_after = digits_len == rest.len() || !is_alnum(rest[digits_len]);
+                    if boundary_after && (digits_len == 2 || (digits_len == 3 && rest[0] != b'0')) {
+                        let number = std::str::from_utf8(&rest[..digits_len]).ok()?;
+                        matches.insert(format!("S{season}{kind}{number}"));
+                        i += 1 + 2 + kind.len() + digits_len;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    (matches.len() == 1).then(|| matches.into_iter().next().expect("single match"))
+}
 
 const MEDIA_EXTENSIONS: &[&str] = &["mkv", "mp4", "webm", "mov", "avi", "m4v", "ts", "wav"];
 const SUBTITLE_EXTENSIONS: &[&str] = &["ass", "ssa", "srt"];
@@ -52,7 +94,7 @@ fn episode_files(directory: &Path, extensions: &[&str]) -> Result<BTreeMap<Strin
         let stem = path
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .filter(|stem| episode_identity(stem).is_some())
+            .and_then(batch_episode_key)
             .ok_or_else(|| {
                 anyhow!(
                     "Batch input needs an episode filename such as S01E01 or S01OVA01: {}",
@@ -60,10 +102,10 @@ fn episode_files(directory: &Path, extensions: &[&str]) -> Result<BTreeMap<Strin
                 )
             })?;
         ensure!(
-            !episodes.contains_key(stem),
+            !episodes.contains_key(&stem),
             "Duplicate batch input for episode {stem}"
         );
-        episodes.insert(stem.to_owned(), path);
+        episodes.insert(stem, path);
     }
     Ok(episodes)
 }

@@ -362,6 +362,7 @@ pub(crate) fn use_rtl_dialogue_style(
     }
     if let Some(selected) = selected_style {
         cue.fields.insert("style".into(), selected.clone());
+        ensure_fe_minus_one(&mut cue.text);
         return Ok(());
     }
     if row.len() != doc.style_fields.len() {
@@ -384,8 +385,24 @@ pub(crate) fn use_rtl_dialogue_style(
         }
     }
     cue.fields.insert("style".into(), selected.clone());
+    ensure_fe_minus_one(&mut cue.text);
     *selected_style = Some(selected);
     Ok(())
+}
+
+/// Preserve libass whole-text RTL layout even if an editor like Subtitle Edit 4.0.16 resets Encoding=-1 to 1.
+pub(crate) fn ensure_fe_minus_one(text: &mut String) {
+    if let Some(after_open) = text.strip_prefix('{')
+        && let Some(close) = after_open.find('}')
+        && after_open[..close].starts_with('\\')
+    {
+        if after_open[..close].contains(r"\fe") {
+            return;
+        }
+        text.insert_str(1, r"\fe-1");
+    } else {
+        text.insert_str(0, r"{\fe-1}");
+    }
 }
 
 pub(crate) fn inherited_style_value(field: &str) -> String {

@@ -147,6 +147,7 @@ fn local_shifts<T: Copy + Into<f64>>(
     cues: &[SubtitleCue],
     order: &[usize],
     groups: &[Group],
+    sign_flags: Option<&[bool]>,
     speech: &Integral<'_, T>,
     global: &Global,
     penalty: f64,
@@ -159,8 +160,24 @@ fn local_shifts<T: Copy + Into<f64>>(
         .filter(|&states| states <= 32_000_000)
         .ok_or_else(|| SyncError::Subtitle("too many cue and offset combinations".into()))?;
     let mut traceback = vec![0_u32; states];
-    let mut previous = vec![0.0_f64; n];
+    // Favor global.shift slightly at cue 1 against weak hangover without blocking true 50/50 mid-episode cuts.
+    let mut previous: Vec<f64> = offsets
+        .iter()
+        .map(|&shift| {
+            if shift == global.shift {
+                0.0
+            } else {
+                -0.5_f64.min(penalty)
+            }
+        })
+        .collect();
     let mut current = vec![0.0_f64; n];
+    let is_sign = |index: usize| {
+        sign_flags
+            .and_then(|flags| flags.get(index))
+            .copied()
+            .unwrap_or(false)
+    };
     let better = |i: usize, j: usize, scores: &[f64]| {
         scores[i] > scores[j] + 1e-9
             || ((scores[i] - scores[j]).abs() <= 1e-9
@@ -172,6 +189,10 @@ fn local_shifts<T: Copy + Into<f64>>(
         let room = step.checked_sub(1).map_or(i64::MAX, |prev| {
             group.start_ms.saturating_sub(groups[prev].end_ms) as i64
         });
+        let dialogue_count = order[group.first..group.end]
+            .iter()
+            .filter(|&&index| !is_sign(index))
+            .count();
         let mut best = 0;
         let mut limit = 0;
         for (j, &shift) in offsets.iter().enumerate() {
@@ -192,15 +213,22 @@ fn local_shifts<T: Copy + Into<f64>>(
                 (previous[j], j)
             };
             let relative_shift = shift.max(-(group.start_ms as i64));
-            let value: f64 = order[group.first..group.end]
-                .iter()
-                .map(|&index| {
-                    let cue = cues[index];
-                    let start = cue.start_ms.saturating_add_signed(relative_shift);
-                    let end = cue.end_ms.saturating_add_signed(relative_shift);
-                    2.0 * speech.fraction(start, end) - 1.0
-                })
-                .sum();
+            let value = if dialogue_count == 0 {
+                0.0
+            } else {
+                let sum: f64 = order[group.first..group.end]
+                    .iter()
+                    .copied()
+                    .filter(|&index| !is_sign(index))
+                    .map(|index| {
+                        let cue = cues[index];
+                        let start = cue.start_ms.saturating_add_signed(relative_shift);
+                        let end = cue.end_ms.saturating_add_signed(relative_shift);
+                        2.0 * speech.fraction(start, end) - 1.0
+                    })
+                    .sum();
+                sum / dialogue_count as f64
+            };
             current[j] = score + value;
             traceback[step * n + j] = parent as u32;
         }
@@ -249,6 +277,7 @@ pub(crate) struct Alignment {
 pub(crate) fn align(
     cues: &[SubtitleCue],
     format: SubtitleFormat,
+    sign_flags: Option<&[bool]>,
     vad: &VadResult,
     config: &SyncConfig,
     mut diagnostics: Option<&mut crate::SyncDiagnostics>,
@@ -256,14 +285,31 @@ pub(crate) fn align(
 ) -> Result<Alignment, SyncError> {
     check_cancelled()?;
     validate_cues(cues, format)?;
+    let is_sign = |index: usize| {
+        sign_flags
+            .and_then(|flags| flags.get(index))
+            .copied()
+            .unwrap_or(false)
+    };
     let weights: Vec<_> = vad
         .probability
         .iter()
         .zip(&vad.activity)
         .map(|(&p, &active)| if active == 0 { 0.0 } else { p.max(0.16) })
         .collect();
+    let dialogue_cues: Vec<_> = sign_flags.map_or_else(Vec::new, |flags| {
+        cues.iter()
+            .zip(flags)
+            .filter_map(|(&cue, &sign)| (!sign).then_some(cue))
+            .collect()
+    });
+    let global_cues = if !dialogue_cues.is_empty() && dialogue_cues.len() < cues.len() {
+        &dialogue_cues
+    } else {
+        cues
+    };
     let global = global_match(
-        cues,
+        global_cues,
         &weights,
         vad.frame_ms,
         config,
@@ -295,7 +341,8 @@ pub(crate) fn align(
         &plan.base,
         &plan.order,
         &plan.groups,
-        &binary,
+        sign_flags,
+        &speech,
         &global,
         config.split_penalty,
     )?;
@@ -306,6 +353,7 @@ pub(crate) fn align(
             &vad.segments,
             global.shift,
             config,
+            sign_flags,
             &mut offsets,
         )?;
     }
@@ -336,7 +384,9 @@ pub(crate) fn align(
     for (g, group) in plan.groups.iter().enumerate() {
         check_cancelled()?;
         let indices = &plan.order[group.first..group.end];
-        if let [i] = indices {
+        if let [i] = indices
+            && !is_sign(*i)
+        {
             cues_snapped += usize::from(align_cue::snap_start(
                 &mut aligned[*i],
                 previous_end,
@@ -360,13 +410,14 @@ pub(crate) fn align(
             vad,
             &voiced_union,
             config.end_adjust_ms,
+            sign_flags,
         )?
     } else {
         0
     };
     let prior = (waveform.is_some() && diagnostics.is_some()).then(|| aligned.clone());
     if let (Some(wave), Some(base)) = (waveform, shifted) {
-        wave.refine(&plan, &base, &mut aligned, vad, config)?;
+        wave.refine(&plan, &base, &mut aligned, vad, config, sign_flags)?;
         cues_snapped = 0;
         cues_end_adjusted = 0;
         for (cue, before) in aligned.iter().zip(base) {

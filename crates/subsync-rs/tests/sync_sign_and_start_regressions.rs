@@ -1,0 +1,192 @@
+use subsync_rs::{
+    SubtitleDocument, SyncConfig, sync_subtitles_with_vad,
+    vad::{TimeSpan, VadResult},
+};
+
+fn build_vad(duration_ms: u64, spans: &[(u64, u64)]) -> VadResult {
+    let frame_ms = 10_u32;
+    let total = duration_ms.div_ceil(u64::from(frame_ms)) as usize;
+    let mut activity = vec![0_u8; total];
+    let mut probability = vec![0.0_f32; total];
+    let mut sorted = spans.to_vec();
+    sorted.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for (s, e) in sorted {
+        if let Some(last) = merged.last_mut()
+            && s <= last.1
+        {
+            last.1 = last.1.max(e);
+        } else {
+            merged.push((s, e));
+        }
+    }
+    let mut segments = Vec::new();
+    for (start_ms, end_ms) in merged {
+        segments.push(TimeSpan { start_ms, end_ms });
+        let a = (start_ms / u64::from(frame_ms)) as usize;
+        let b = (end_ms.div_ceil(u64::from(frame_ms)) as usize).min(total);
+        for i in a..b {
+            activity[i] = 1;
+            probability[i] = 0.95;
+        }
+    }
+    VadResult {
+        frame_ms,
+        duration_ms,
+        probability,
+        activity,
+        voiced_activity: Vec::new(),
+        segments: segments.clone(),
+        raw_segments: segments,
+        onset_anchors_ms: Vec::new(),
+    }
+}
+
+#[test]
+fn pt01_overlapping_stat_card_signs_never_trigger_false_mid_episode_split() {
+    let mut ass = String::from(
+        "[Script Info]\nScriptType: v4.00+\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    let mut spans = Vec::new();
+    // 10 spoken dialogue cues shifted uniformly -1160 ms relative to audio.
+    for i in 0..10 {
+        let audio_s = 10_000 + i * 5_000;
+        let audio_e = audio_s + 2_000;
+        spans.push((audio_s, audio_e));
+        let sub_s = audio_s - 1_160;
+        let sub_e = audio_e - 1_160;
+        ass.push_str(&format!(
+            "Dialogue: 0,0:00:{:02}.{:02},0:00:{:02}.{:02},Default,,0,0,0,,Line {i}\n",
+            sub_s / 1000,
+            (sub_s % 1000) / 10,
+            sub_e / 1000,
+            (sub_e % 1000) / 10
+        ));
+    }
+    // 32 overlapping fighter stat-card signs at 00:32 where audio is noisy/silent at -1.34s.
+    spans.push((30_660, 32_660));
+    for k in 0..32 {
+        let style = if k % 2 == 0 { "fighter1" } else { "fighter2" };
+        ass.push_str(&format!(
+            "Dialogue: 1,0:00:32.00,0:00:34.00,{style},,0,0,0,,{{\\pos(500,{})}}Stat {k}\n",
+            50 + k * 10
+        ));
+    }
+    let mut doc = SubtitleDocument::parse(&ass, None).expect("parse ass");
+    let vad = build_vad(70_000, &spans);
+    let config = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 5_000,
+        max_split_offset_ms: 3_000,
+        split_penalty: 7.0,
+        ..SyncConfig::default()
+    };
+    let report = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync");
+    assert!(
+        report
+            .split_segments
+            .iter()
+            .all(|seg| seg.shift_ms.abs_diff(report.global_offset_ms) <= 300),
+        "unexpected false split on sign card: {:?}",
+        report.split_segments
+    );
+    // All 32 overlapping sign lines must stay frame-locked together.
+    let sign_starts: Vec<u64> = doc.cues[10..].iter().map(|c| c.start_ms).collect();
+    assert!(sign_starts.iter().all(|&s| s == sign_starts[0]));
+}
+
+#[test]
+fn pt07_title_layers_stay_frame_locked_during_op_audio() {
+    let mut ass = String::from(
+        "[Script Info]\nScriptType: v4.00+\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    let mut spans = vec![
+        // Competing noise near OP Title1 start.
+        (2_500, 3_600),
+        (5_000, 8_000),
+    ];
+    ass.push_str("Dialogue: 0,0:00:01.00,0:00:03.00,Title1,,0,0,0,,Title line 1\n");
+    ass.push_str("Dialogue: 0,0:00:03.00,0:00:05.00,Title2,,0,0,0,,Title line 2\n");
+    ass.push_str("Dialogue: 0,0:00:05.00,0:00:07.00,Ep Title,,0,0,0,,Episode title\n");
+    for i in 0..8 {
+        let audio_s = 12_000 + i * 4_000;
+        spans.push((audio_s, audio_s + 2_000));
+        let sub_s = audio_s - 1_120;
+        let sub_e = audio_s + 2_000 - 1_120;
+        ass.push_str(&format!(
+            "Dialogue: 0,0:00:{:02}.{:02},0:00:{:02}.{:02},Default,,0,0,0,,Talk {i}\n",
+            sub_s / 1000,
+            (sub_s % 1000) / 10,
+            sub_e / 1000,
+            (sub_e % 1000) / 10
+        ));
+    }
+    let mut doc = SubtitleDocument::parse(&ass, None).expect("parse ass");
+    let vad = build_vad(50_000, &spans);
+    let config = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 5_000,
+        max_split_offset_ms: 2_000,
+        ..SyncConfig::default()
+    };
+    let report = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync");
+    // Exact original title durations and relative adjacency must be preserved frame-locked.
+    let (t1, t2, ep) = (doc.cues[0], doc.cues[1], doc.cues[2]);
+    assert_eq!(
+        t1.end_ms, t2.start_ms,
+        "Title1/Title2 desynced: {t1:?} {t2:?}"
+    );
+    assert_eq!(t1.end_ms - t1.start_ms, 2_000, "Title1 duration changed");
+    assert_eq!(ep.end_ms - ep.start_ms, 2_000, "Ep Title duration changed");
+    assert_eq!(
+        (t1.start_ms as i64 - 1_000).abs_diff(report.global_offset_ms),
+        0,
+        "Title1 must follow global_offset_ms={}",
+        report.global_offset_ms
+    );
+}
+
+#[test]
+fn pt02_weak_initial_hangover_cannot_override_global_shift_for_free() {
+    // 10 cues aligned with +1160 ms speech, plus tiny extra VAD hangover covering -200 ms.
+    let mut srt = String::new();
+    let mut spans = Vec::new();
+    for i in 0..10 {
+        let speech_s = 10_000 + i * 5_000;
+        let speech_e = speech_s + 2_200;
+        // Include 150 ms pre-speech bleed so binary activity alone is ambiguous at 0 ms..+200 ms,
+        // while continuous probability favors the exact +1160 ms alignment.
+        spans.push((speech_s - 150, speech_e));
+        let sub_s = speech_s - 1_160;
+        let sub_e = speech_e - 1_160;
+        srt.push_str(&format!(
+            "{}\n00:00:{:02},{:03} --> 00:00:{:02},{:03}\nLine {i}\n\n",
+            i + 1,
+            sub_s / 1000,
+            sub_s % 1000,
+            sub_e / 1000,
+            sub_e % 1000
+        ));
+    }
+    let mut doc = SubtitleDocument::parse(&srt, None).expect("parse srt");
+    let mut vad = build_vad(70_000, &spans);
+    for i in 0..10 {
+        let bleed_a = (10_000 + i * 5_000 - 150) / 10;
+        let bleed_b = (10_000 + i * 5_000) / 10;
+        for f in bleed_a..bleed_b {
+            vad.probability[f as usize] = 0.20;
+        }
+    }
+    let config = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 5_000,
+        max_split_offset_ms: 2_000,
+        split_penalty: 7.0,
+        snap_ms: 0,
+        end_adjust_ms: 0,
+        ..SyncConfig::default()
+    };
+    let report = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync");
+    assert_eq!(report.split_segments.len(), 1);
+    assert_eq!(report.split_segments[0].shift_ms, report.global_offset_ms);
+}

@@ -1,5 +1,6 @@
 //! Wire CLI inputs and reports to the subtitle tools.
 
+mod lint_media;
 mod voice;
 
 use crate::{

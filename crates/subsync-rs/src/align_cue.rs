@@ -14,8 +14,15 @@ pub(super) fn refine_group_shifts(
     segments: &[TimeSpan],
     global_shift: i64,
     config: &SyncConfig,
+    sign_flags: Option<&[bool]>,
     offsets: &mut [i64],
 ) -> Result<(), SyncError> {
+    let is_sign = |index: usize| {
+        sign_flags
+            .and_then(|flags| flags.get(index))
+            .copied()
+            .unwrap_or(false)
+    };
     let groups = &plan.groups;
     let limit = config.max_split_offset_ms;
     let frame = signals.speech.frame_ms as i64;
@@ -33,7 +40,17 @@ pub(super) fn refine_group_shifts(
         let next_start = groups.get(end).map_or(signals.speech.duration_ms, |next| {
             next.start_ms.saturating_add_signed(offsets[end])
         });
-        let indices = &plan.order[groups[first].first..groups[end - 1].end];
+        let dialogue: Vec<usize> = plan.order[groups[first].first..groups[end - 1].end]
+            .iter()
+            .copied()
+            .filter(|&i| !is_sign(i))
+            .collect();
+        if dialogue.is_empty() {
+            previous_end = groups[end - 1].end_ms.saturating_add_signed(base);
+            first = end;
+            continue;
+        }
+        let indices = dialogue.as_slice();
         let score = |shift| score_shift(plan, signals, config.lead_in_ms, indices, shift);
         let (baseline, base_bin, _) = score(base);
         let first_cue = plan.base[indices[0]];
@@ -137,7 +154,15 @@ pub(super) fn refine_group_shifts(
                 if end - first == 1 || !(lo..=hi).contains(&best) {
                     continue;
                 }
-                let indices = &plan.order[group.first..group.end];
+                let dialogue: Vec<usize> = plan.order[group.first..group.end]
+                    .iter()
+                    .copied()
+                    .filter(|&i| !is_sign(i))
+                    .collect();
+                if dialogue.is_empty() {
+                    continue;
+                }
+                let indices = dialogue.as_slice();
                 let (baseline, _, _) = score_shift(plan, signals, config.lead_in_ms, indices, best);
                 let mut top = baseline + 0.05;
                 for step in -((best - lo) / frame)..=(hi - best) / frame {
@@ -407,7 +432,14 @@ pub(super) fn refine_ends(
     vad: &super::VadResult,
     voiced_union: &Integral<'_, u8>,
     limit: u64,
+    sign_flags: Option<&[bool]>,
 ) -> Result<usize, SyncError> {
+    let is_sign = |index: usize| {
+        sign_flags
+            .and_then(|flags| flags.get(index))
+            .copied()
+            .unwrap_or(false)
+    };
     let mut changed = 0;
     for (g, group) in plan.groups.iter().enumerate() {
         check_cancelled()?;
@@ -415,6 +447,9 @@ pub(super) fn refine_ends(
             continue;
         }
         let i = plan.order[group.first];
+        if is_sign(i) {
+            continue;
+        }
         let cue = cues[i];
         let (min_end, max_end) = end_bounds(plan, g, cues, vad.duration_ms);
         let low = cue
@@ -513,7 +548,7 @@ mod tests {
             for (next_start, expected) in [(2000, 2000), (2020, 2000), (2040, 2020)] {
                 let mut transformed = [authored[0], cue(next_start, next_start + 1400)];
                 let changed =
-                    refine_ends(&plan, &mut transformed, &vad, &voiced_union, 600).unwrap();
+                    refine_ends(&plan, &mut transformed, &vad, &voiced_union, 600, None).unwrap();
                 assert_eq!(
                     transformed[0].end_ms, expected,
                     "{format:?} next={next_start}"

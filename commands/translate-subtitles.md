@@ -14,7 +14,7 @@ For another target, choose its voice guide. Translate
 directly from the original when understood. Read every cue of every
 candidate, research the anime, reuse the series glossary, keep Japanese honorifics,
 ask about retaining/removing embedded fonts when present unless already decided,
-and inspect the FFmpeg images. Keep the required agent activity log beside the
+and inspect the FFmpeg images. Default ASS output uses bundled `B Koodak` (`assets/fonts/BKOODB.TTF`) unless the user provides a reference episode style; never emit hidden bidi controls (`U+200E`, `U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`) into subtitle files, and keep per-dialogue `{\fe-1}` alongside `Encoding=-1` on Persian/RTL ASS dialogue for Subtitle Edit 4.0.16 compatibility. When synchronizing, dialogue-by-dialogue audio sync is mandatory (never a uniform shift alone), keeping ASS signs/titles frame-locked. Keep the required agent activity log beside the
 translated files throughout the task.
 The six roles run in sequence. Offer parallel cue assignments within a stage only
 with user consent and host support; they do not replace independent review.

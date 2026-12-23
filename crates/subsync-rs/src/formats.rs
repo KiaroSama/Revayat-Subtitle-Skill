@@ -34,6 +34,7 @@ pub struct SubtitleCue {
 pub struct SubtitleDocument {
     pub format: SubtitleFormat,
     pub cues: Vec<SubtitleCue>,
+    pub(crate) sign_flags: Vec<bool>,
     source: String,
     fields: Vec<[Range<usize>; 2]>,
 }
@@ -54,6 +55,7 @@ impl SubtitleDocument {
         let mut doc = Self {
             format,
             cues: Vec::new(),
+            sign_flags: Vec::new(),
             source: text.to_owned(),
             fields: Vec::new(),
         };
@@ -122,6 +124,7 @@ impl SubtitleDocument {
         text: &str,
         fields: [Range<usize>; 2],
         line: usize,
+        is_sign: bool,
     ) -> Result<(), SyncError> {
         let start_ms = parse_time(&text[fields[0].clone()], self.format)
             .ok_or_else(|| invalid_line(line, "invalid start timestamp"))?;
@@ -131,6 +134,7 @@ impl SubtitleDocument {
             return Err(invalid_line(line, "cue end must follow its start"));
         }
         self.cues.push(SubtitleCue { start_ms, end_ms });
+        self.sign_flags.push(is_sign);
         self.fields.push(fields);
         Ok(())
     }
@@ -161,6 +165,7 @@ impl SubtitleDocument {
                     trimmed_range(end_offset + tail.len() - tail_trimmed.len(), end),
                 ],
                 line,
+                false,
             )?;
             while lines
                 .peek()
@@ -177,12 +182,12 @@ impl SubtitleDocument {
 
     fn parse_ass(&mut self, text: &str) -> Result<(), SyncError> {
         let mut events = false;
-        let mut columns = (10, 1, 2, 9);
+        let mut columns: (usize, usize, usize, usize, Option<usize>) = (10, 1, 2, 9, Some(3));
         for (line, base, value) in source_lines(text) {
             let trimmed = value.trim();
             if trimmed.starts_with('[') && trimmed.ends_with(']') {
                 events = trimmed.eq_ignore_ascii_case("[Events]");
-                columns = (10, 1, 2, 9);
+                columns = (10, 1, 2, 9, Some(3));
                 continue;
             }
             if !events {
@@ -203,7 +208,9 @@ impl SubtitleDocument {
                     first.filter(|_| matches.next().is_none())
                 };
                 columns = match (unique("Start"), unique("End"), unique("Text")) {
-                    (Some(start), Some(end), Some(text)) => (names.len(), start, end, text),
+                    (Some(start), Some(end), Some(text)) => {
+                        (names.len(), start, end, text, unique("Style"))
+                    }
                     _ => {
                         return Err(invalid_line(
                             line,
@@ -212,7 +219,7 @@ impl SubtitleDocument {
                     }
                 };
             } else if prefix.eq_ignore_ascii_case("Dialogue") {
-                let (count, start, end, text_column) = columns;
+                let (count, start, end, text_column, style_column) = columns;
                 let mut fields = Vec::with_capacity(count);
                 let mut head = data;
                 let mut offset = base + value.len() - data.len();
@@ -234,11 +241,88 @@ impl SubtitleDocument {
                 }
                 fields.push(offset..offset + head.len());
                 fields.extend(tail_fields.into_iter().rev());
-                self.push_cue(text, [fields[start].clone(), fields[end].clone()], line)?;
+                let style = style_column
+                    .and_then(|idx| fields.get(idx))
+                    .map_or("", |range| &text[range.clone()]);
+                let body = &text[fields[text_column].clone()];
+                let is_sign = is_ass_sign(style, body);
+                self.push_cue(
+                    text,
+                    [fields[start].clone(), fields[end].clone()],
+                    line,
+                    is_sign,
+                )?;
             }
         }
         Ok(())
     }
+}
+
+fn is_ass_sign(style: &str, text: &str) -> bool {
+    let low = style.trim().trim_start_matches('*').to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "default"
+            | "default rtl"
+            | "default_top"
+            | "default-overlapchat"
+            | "italics"
+            | "italics_top"
+            | "flashback"
+            | "narration"
+            | "darkchat"
+            | "darkchat -2lines"
+            | "battlechat-low"
+            | "battlechat-high"
+    ) || low.starts_with("default ")
+    {
+        return false;
+    }
+    if low.starts_with("title")
+        || low.starts_with("ep title")
+        || low.starts_with("sign")
+        || low.starts_with("fighter")
+        || low.starts_with("namechat")
+        || low.starts_with("equip")
+        || low.starts_with("phone")
+        || matches!(
+            low.as_str(),
+            "op" | "ed"
+                | "opening"
+                | "ending"
+                | "credit"
+                | "credits"
+                | "logo"
+                | "painting"
+                | "card"
+                | "note"
+        )
+    {
+        return true;
+    }
+    has_sign_override_tag(text)
+}
+
+fn has_sign_override_tag(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            break;
+        };
+        let block = &after[..close];
+        if block.contains(r"\pos(") || block.contains(r"\move(") || block.contains(r"\org(") {
+            return true;
+        }
+        if let Some(p_idx) = block.find(r"\p") {
+            let tail = &block[p_idx + 2..];
+            if matches!(tail.as_bytes().first(), Some(b'1'..=b'9')) {
+                return true;
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    false
 }
 
 fn source_lines(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {

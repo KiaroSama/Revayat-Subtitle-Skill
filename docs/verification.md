@@ -8,7 +8,7 @@ On the held-out cuts, mean absolute start error fell from 30.3 to 27.8 ms and en
 
 Inspect the per-cue waveforms alongside playback, particularly during music, effects and overlapping speakers. Use a distinct output and diagnostics destination for each test. Verify identical timestamps with and without diagnostics, direct and supervised execution, and rejection of unexpected worker fields.
 
-## Automated checks for v3.8.1
+## Automated checks for v3.9.0
 
 The hosted jobs run these checks from the repository root with Rust `1.100.1`, `rustfmt`, and `clippy`:
 

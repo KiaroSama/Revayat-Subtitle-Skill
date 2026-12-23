@@ -114,7 +114,7 @@ fn convert_removes_balanced_and_stray_controls_from_dialogue() -> Result<()> {
     )?);
     let output = document::parse(&fs::read_to_string(root.join("output.ass"))?, "ass")
         .map_err(anyhow::Error::msg)?;
-    assert_eq!(output.cues[0].text, "سلام A 12 B");
+    assert_eq!(output.cues[0].text, r"{\fe-1}سلام A 12 B");
     success(&command(
         root,
         &[
@@ -154,7 +154,7 @@ fn convert_repairs_cross_line_controls_as_one_cue() -> Result<()> {
     )?);
     let output = document::parse(&fs::read_to_string(root.join("output.ass"))?, "ass")
         .map_err(anyhow::Error::msg)?;
-    assert_eq!(output.cues[0].text, r"A 12\Nسلام B");
+    assert_eq!(output.cues[0].text, r"{\fe-1}A 12\Nسلام B");
     markup::validate_bidi(output.cues[0].text.clone(), "ass".into()).map_err(anyhow::Error::msg)?;
     Ok(())
 }

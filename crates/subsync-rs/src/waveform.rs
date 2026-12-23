@@ -64,7 +64,14 @@ impl Waveform {
         aligned: &mut [SubtitleCue],
         vad: &VadResult,
         config: &SyncConfig,
+        sign_flags: Option<&[bool]>,
     ) -> Result<(), SyncError> {
+        let is_sign = |index: usize| {
+            sign_flags
+                .and_then(|flags| flags.get(index))
+                .copied()
+                .unwrap_or(false)
+        };
         let voiced = |start: u64, end: u64| {
             let first = (start / 10) as usize;
             let last = (end / 10) as usize;
@@ -76,7 +83,9 @@ impl Waveform {
         for (g, group) in plan.groups.iter().enumerate() {
             check_cancelled()?;
             let indices = &plan.order[group.first..group.end];
-            if let &[i] = indices {
+            if let &[i] = indices
+                && !is_sign(i)
+            {
                 let cue = aligned[i];
                 let base = shifted[i];
                 let lead = config.lead_in_ms;
@@ -178,7 +187,7 @@ mod tests {
             vad.voiced_activity[100..200].fill(1);
         }
         Waveform(data)
-            .refine(&plan, input, &mut result, &vad, &config)
+            .refine(&plan, input, &mut result, &vad, &config, None)
             .unwrap();
         result
     }

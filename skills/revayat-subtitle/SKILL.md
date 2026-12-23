@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.8.1"
+  version: "3.9.0"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -221,12 +221,19 @@ with explicit `\N` breaks (up to 42 visible characters per line), and removes hi
 Output defaults to ASS
 using bundled `B Koodak` (`assets/fonts/BKOODB.TTF`) at size `110`, with outline and
 shadow `2` and margins `10,10,10`. The Default style is non-bold unless the source
-Default style is bold or the user overrides it. Preserve inline emphasis, alignment, colors, positioning,
+Default style is bold or the user overrides it (such as a reference style from
+already-fixed episodes). **Never** emit hidden bidi controls (`U+200E`, `U+200F`,
+`U+202A`–`U+202E`, `U+2066`–`U+2069`) into `.ass` or `.srt` files; converted
+Persian/RTL ASS dialogue emits per-dialogue `{\fe-1}` alongside `Encoding=-1` so
+Subtitle Edit 4.0.16 style/MarginV edits preserve whole-text RTL ordering and
+punctuation. Preserve inline emphasis, alignment, colors, positioning,
 animations and vector drawings. If the user asks for SRT from an SRT base, set
 `--output-format srt` on `prepare` so `status` and `build` match. Use `translator-ass` (or `--translator-mode`) to produce chronological
 Translator Mode ASS files with primary cues and missing donor timing slots, and use
-`revayat-subtitle sync` (see [audio sync](references/audio-sync.md)) to synchronize
-subtitles against video audio via FFmpeg and the Rust `subsync` engine.
+`revayat-subtitle sync` or `sync-batch` (see [audio sync](references/audio-sync.md))
+to run **mandatory dialogue-by-dialogue** synchronization against video audio via
+FFmpeg and the Rust `subsync` engine (never a uniform global shift alone), keeping
+ASS sign/title/typeset layers frame-locked to the episode shift.
 
 ## Step 7: Check names, meaning and typography
 

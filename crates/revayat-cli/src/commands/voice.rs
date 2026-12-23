@@ -238,12 +238,13 @@ fn lint_with(
             let (text, identity, permissions) = read_text_file(path)?;
             (text, args.in_place.then_some((identity, permissions)))
         };
-        let normalized = persian_lint::normalize_str(&text, &args.digits).map_err(core_error)?;
+        let normalized =
+            super::lint_media::normalize(path, &text, &args.digits).map_err(core_error)?;
         let fixed = &normalized.text;
         let stats = &normalized.stats;
         let total = stats.values().sum::<usize>();
         let suggestions =
-            persian_lint::suggestions_str(if args.fix { fixed } else { &text }, args.style)
+            super::lint_media::suggestions(path, if args.fix { fixed } else { &text }, args.style)
                 .map_err(core_error)?;
         if args.fix {
             if let Some((identity, permissions)) = original_file {

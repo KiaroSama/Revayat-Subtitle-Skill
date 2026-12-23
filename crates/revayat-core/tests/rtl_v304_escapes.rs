@@ -247,7 +247,13 @@ fn ass_conversion_splits_only_renderer_newlines_and_keeps_their_bytes() -> Check
             ..conversion::Options::default()
         };
         let (actual, _) = conversion::convert(&doc, &options)?;
-        let expected = format!("{tags}سلام{escape}دنیا");
+        let expected = if !effect.trim().is_empty() || tags.contains(r"\r") {
+            format!("{tags}سلام{escape}دنیا")
+        } else if let Some(rest) = tags.strip_prefix('{') {
+            format!(r"{{\fe-1{rest}سلام{escape}دنیا")
+        } else {
+            format!(r"{{\fe-1}}سلام{escape}دنیا")
+        };
         assert_eq!(
             actual.cues[0].text, expected,
             "mode={mode} effect={effect} tags={tags}"

@@ -18,19 +18,26 @@ Fix the sentence itself when the source was stored in visual order. A direction
 mark cannot repair word order. The same applies to Latin names, acronyms, URLs,
 dates, measurements and numbers; preserve a meaningful Latin literal.
 
-Deliver logical order without hidden direction controls. Directional marks,
-embeddings and isolates from earlier outputs can show up as question marks in
-editors. Keep the speaker dash at the beginning and sentence punctuation at the
-logical end. Preserve ZWNJ inside words, markup, drawing data and ASS escapes.
-Check the rendered result with numbers and Latin names. A player can choose a
-different base direction for Latin-leading lines. Use its paragraph controls
-instead of inserting invisible characters. For timing-only sync, convert a
-separate copy to clean existing marks. Sync itself preserves the source text.
+Deliver logical order without hidden direction controls. **Never** emit
+directional marks, embeddings, or isolates (`U+200E`, `U+200F`, `U+202A`–`U+202E`,
+`U+2066`–`U+2069`) into `.ass` or `.srt` subtitle files; editors such as Subtitle
+Edit can render them as `[RLI]`/`[PDI]` boxes or question marks. Keep the speaker
+dash at the beginning and sentence punctuation at the logical end. Preserve ZWNJ
+inside words, markup, drawing data and ASS escapes. Check the rendered result
+with numbers and Latin names. A player can choose a different base direction for
+Latin-leading lines. Use its paragraph controls instead of inserting invisible
+characters. For timing-only sync, convert a separate copy to clean existing marks.
+Sync itself preserves the source text.
 
 For ordinary Persian ASS dialogue, libass can infer direction using
 [Encoding=-1](https://github.com/libass/libass/wiki/Libass%27-ASS-Extensions#encoding-1).
-VSFilter rejects this extension. Check the intended player, particularly for
-mixed scripts and complex typesetting. SRT relies on player settings.
+Because Subtitle Edit 4.0.16 resets style `Encoding=-1` to `1` when editing
+styles or vertical margins (`SsaStyle.ToRawAss`), emit per-dialogue `{\fe-1}`
+alongside the `Encoding=-1` RTL style on converted Persian/RTL dialogue cues so
+whole-text RTL ordering and punctuation survive editor roundtrips without hidden
+bidi characters. VSFilter rejects this extension. Check the intended player,
+particularly for mixed scripts and complex typesetting. SRT relies on player
+settings.
 
 ## Punctuation and quotation scope
 

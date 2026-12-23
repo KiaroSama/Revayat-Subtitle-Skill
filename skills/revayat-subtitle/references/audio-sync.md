@@ -1,6 +1,6 @@
 # Subtitle audio sync
 
-Run `revayat-subtitle sync` for in-process alignment, add `--timeout 300` for a supervised whole-operation deadline, or use `revayat-subtitle subsync` directly.
+Run `revayat-subtitle sync` for in-process alignment, add `--timeout 300` for a supervised whole-operation deadline, or use `revayat-subtitle subsync` directly. **Dialogue-by-dialogue cue-by-cue alignment is mandatory** for spoken lines; never rely solely on a uniform global timeline shift. When spoken dialogue exists in an ASS file, sign, title, and positioned override cues are excluded from driving global correlation, local DP scoring, group refinement, onset snapping, end adjustment, and waveform refinement so they remain frame-locked to the episode shift without causing false mid-episode splits.
 
 ```text
 revayat-subtitle sync --video "episode.mkv" --in "original.ass" --out "aligned.ass" --json-report "sync-report.json" --diagnostics "waveform.json" --timeout 300
