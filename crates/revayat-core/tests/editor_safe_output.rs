@@ -324,3 +324,36 @@ fn p059_speaker_em_dash() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn pt12_pt13_double_punctuation_and_multistyle_persian_rtl() -> Result<(), String> {
+    let mut source = document::ass_template(None, "MultiStyle", 1920, 1080)?;
+    let mut italics = source.styles["Default"].clone();
+    italics[0] = "Italics".into();
+    source.styles.insert("Italics".into(), italics);
+    let mut sign = source.styles["Default"].clone();
+    sign[0] = "Eyecatch".into();
+    source.styles.insert("Eyecatch".into(), sign);
+
+    for (id, style, text) in [
+        ("c000001", "Italics", "!!چه خبر"),
+        ("c000002", "Eyecatch", "عنوان"),
+    ] {
+        let mut cue = document::Cue {
+            id: id.into(),
+            start: 1000,
+            end: 2500,
+            text: text.into(),
+            ..Default::default()
+        };
+        cue.fields.insert("style".into(), style.into());
+        source.cues.push(cue);
+    }
+    let (converted, _) = conversion::convert(&source, &conversion::Options::default())?;
+    assert_eq!(converted.cues[0].text, r"{\fe-1}چه خبر!!");
+    assert_eq!(converted.cues[0].fields["style"], "Italics RTL");
+    assert_eq!(cue_encoding(&converted, &converted.cues[0]), "-1");
+    assert_eq!(converted.cues[1].fields["style"], "Eyecatch");
+    assert_eq!(cue_encoding(&converted, &converted.cues[1]), "1");
+    Ok(())
+}

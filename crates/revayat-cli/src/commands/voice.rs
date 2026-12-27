@@ -391,13 +391,15 @@ const BANKS: [(&str, &str, &str); 2] = [
 fn bundled_data_in_roots<'a>(roots: impl IntoIterator<Item = &'a Path>) -> Option<PathBuf> {
     roots
         .into_iter()
-        .flat_map(|root| [root.join("skills/revayat-subtitle"), root.to_owned()])
         .flat_map(|root| {
             [
-                root.join("voice/persian/scripts/data"),
-                root.join("voice/persian/data"),
+                root.join("skills/persian"),
+                root.join("skills/persian-writing"),
+                root.join("persian"),
+                root.join("persian-writing"),
             ]
         })
+        .flat_map(|root| [root.join("scripts/data"), root.join("data")])
         .find(|path| {
             path.is_dir()
                 && BANKS.iter().any(|(_, filename, _)| {
@@ -688,7 +690,7 @@ mod tests {
     #[test]
     fn packaged_lookup_bank_search_ignores_unbundled_ancestors() {
         let root = tempfile::tempdir().expect("temp dir");
-        let decoy = root.path().join("voice/persian/data/idioms.tsv");
+        let decoy = root.path().join("skills/persian/data/idioms.tsv");
         fs::create_dir_all(decoy.parent().expect("parent")).expect("create decoy dir");
         fs::write(&decoy, "decoy\tبدل\t\n").expect("write decoy");
         let isolated = root.path().join("tools");
@@ -699,7 +701,7 @@ mod tests {
         fs::create_dir_all(&bin_dir).expect("create bin dir");
         assert_eq!(
             bundled_data_in_roots(packaged_roots(Some(&bin_dir))),
-            Some(root.path().join("voice/persian/data"))
+            Some(root.path().join("skills/persian/data"))
         );
     }
 }

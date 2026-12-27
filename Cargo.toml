@@ -3,9 +3,9 @@ resolver = "3"
 members = ["crates/revayat-core", "crates/subsync-rs", "crates/revayat-cli"]
 
 [workspace.package]
-version = "3.9.0"
+version = "3.9.1"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 
@@ -17,7 +17,7 @@ sha2 = "0.11"
 hex = "0.4"
 same-file = "1"
 ctrlc = { version = "3.5", features = ["termination"] }
-process-wrap = { version = "11", default-features = false }
+process-wrap = { version = "=11.0.0", default-features = false }
 winsafe = { version = "0.0.29", default-features = false, features = ["kernel"] }
 rustix = "1.1"
 proptest = "1.12"
@@ -35,3 +35,4 @@ trivial_numeric_casts = "warn"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+trim-paths = "object"

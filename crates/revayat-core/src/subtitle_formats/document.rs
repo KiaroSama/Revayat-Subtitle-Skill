@@ -293,6 +293,25 @@ pub(crate) fn ass_bidi_context(doc: &Document, cue: &Cue) -> crate::markup::bidi
     )
 }
 
+pub(crate) fn is_persian_dialogue_style(style: &str, generated_style: &str) -> bool {
+    if style == generated_style {
+        return true;
+    }
+    let low = style.trim().trim_start_matches('*').to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "default"
+            | "default_top"
+            | "default-overlapchat"
+            | "defaultitaly"
+            | "italics"
+            | "italics_top"
+            | "flashback"
+            | "flashback_italics"
+            | "narration"
+    ) || low.starts_with("default ")
+}
+
 pub(crate) fn use_rtl_dialogue_style(
     doc: &mut Document,
     cue: &mut Cue,
@@ -306,7 +325,7 @@ pub(crate) fn use_rtl_dialogue_style(
         cue.fields.get("style").map_or("Default", String::as_str),
         true,
     );
-    if style != generated_style
+    if !is_persian_dialogue_style(style, generated_style)
         || cue
             .fields
             .get("effect")

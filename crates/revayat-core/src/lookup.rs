@@ -13,7 +13,7 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-const DATA: &str = "voice/persian/scripts/data";
+const DATA: &str = "skills/persian/scripts/data";
 const SUFFIX: &str = "(?:es|s|ed|ing|d)?";
 // Python's word characters are Unicode letters, numbers, and underscore.
 const BOUNDARY: &str = r"(?:(?<![\pL\pN_])(?=[\pL\pN_])|(?<=[\pL\pN_])(?![\pL\pN_]))";
@@ -157,10 +157,10 @@ fn load_bank(fname: &str) -> Result<Vec<LookupEntry>, String> {
     }
     let built_in = match fname {
         "idioms.tsv" => {
-            include_str!("../../../skills/revayat-subtitle/voice/persian/scripts/data/idioms.tsv")
+            include_str!("../../../skills/persian/scripts/data/idioms.tsv")
         }
         "glossary.tsv" => {
-            include_str!("../../../skills/revayat-subtitle/voice/persian/scripts/data/glossary.tsv")
+            include_str!("../../../skills/persian/scripts/data/glossary.tsv")
         }
         _ => "",
     };

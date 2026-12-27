@@ -31,7 +31,7 @@ fn repair_leading_punctuation(
 ) {
     let start = parts[first].trim_start_matches(|c| py_space(c) || BIDI.contains(c));
     let prefix = [
-        "...", "?!", "!?", "؟!", "!؟", ".", "،", "؛", "!", "؟", "?", "…",
+        "...", "?!", "!?", "؟!", "!؟", "!!", "؟؟", ".", "،", "؛", "!", "؟", "?", "…",
     ]
     .into_iter()
     .find(|prefix| {

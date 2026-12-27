@@ -140,10 +140,10 @@ fn editorial_review_requires_canon_source_checks_before_delivery() -> Result<()>
 }
 
 #[test]
-fn voice_reference_and_bundled_humanizer_agree_at_v4() -> Result<()> {
-    assert!(text(WORKFLOW)?.contains("voice/humanizer/SKILL.md (v4.0.0)"));
+fn voice_reference_and_bundled_humanizer_agree_at_v5() -> Result<()> {
+    assert!(text(WORKFLOW)?.contains("voice/humanizer/SKILL.md (v5.0.2)"));
     assert!(
-        text("skills/revayat-subtitle/voice/humanizer/SKILL.md")?.contains("version: \"4.0.0\"")
+        text("skills/revayat-subtitle/voice/humanizer/SKILL.md")?.contains("version: \"5.0.2\"")
     );
     Ok(())
 }
@@ -434,7 +434,7 @@ fn badges(path: &str) -> Result<()> {
             "duplicate badge color {color}"
         );
     }
-    assert!(urls.iter().any(|url| url.contains("/Rust-1.100.1-8b5cf6")));
+    assert!(urls.iter().any(|url| url.contains("/Rust-1.101.0-8b5cf6")));
     assert!(
         urls.iter()
             .any(|url| url.contains("/Platform-") && url.contains("0891b2"))

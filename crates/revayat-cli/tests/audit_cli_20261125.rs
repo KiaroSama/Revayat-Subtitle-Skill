@@ -193,8 +193,8 @@ fn lookup_treats_a_non_directory_path_component_as_query_text() -> Result<()> {
 fn automatic_lookup_skips_empty_banks_but_explicit_empty_banks_stay_empty() -> Result<()> {
     let temporary = tempfile::tempdir()?;
     let portable = temporary.path().join("portable/bin");
-    let empty = portable.join("voice/persian/scripts/data");
-    let later = temporary.path().join("portable/voice/persian/data");
+    let empty = portable.join("skills/persian/scripts/data");
+    let later = temporary.path().join("portable/skills/persian/data");
     fs::create_dir_all(&empty)?;
     fs::create_dir_all(&later)?;
     fs::write(

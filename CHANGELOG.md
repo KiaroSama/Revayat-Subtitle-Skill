@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.9.1] - 2026-12-27
+
+- **Onset-aware global plateau tie-breaking (`subsync-rs`, `PT-08`):** break near-peak FFT box-overlap plateaus (`score(c) >= peak - 0.025`, within ±600 ms) using cue-start speech onset contrast (`post[0..200ms] - pre[-150..0ms]`), switching only when onset contrast improves by more than `0.04`. Keeps sharp synthetic peaks byte-identical to `v3.6.0`.
+- **Inline-tag space preservation (`revayat-cli`, `PT-09`):** keep word spaces immediately before inline ASS `{...}` and SRT `<...>` tags continuing the same logical line during `lint`, while still trimming real trailing whitespace at line ends and before `\N`/`\n`.
+- **Flexible batch episode pairing (`revayat-cli`, `PT-10`):** match single- or two-digit season tokens and fansub dash patterns (`S2 - 01`, `S2e01`, `S2E12 [END]`, `S01OVA02`) normalized to `S{:02}E{number}` / `S{:02}OVA{number}`, while still rejecting ambiguous multi-episode names.
+- **ASS sign priority & multi-style RTL guard (`subsync-rs`, `revayat-core`, `PT-11`, `PT-12`, `PT-13`):** evaluate `\pos`/`\move`/`\org`/`\p1..9` override tags before dialogue style allowlists; classify `eyecatch`/`next ep`/`next title`/`main top`/`tr`/`ed-and` as signs and `flashback_italics`/`defaultitaly` as dialogue; repair leading `!!` and `؟؟`; apply `Encoding=-1` RTL styles and per-dialogue `{\fe-1}` across plain Persian dialogue styles during conversion.
+- **Native self-contained writing skills (`SKILLS-01`):** bundle MIT-licensed `skills/persian`, `skills/persian-writing`, `skills/ux-writing`, and `skills/avoid-ai-writing` natively at repo root (zero bundled scripts), upgrade `humanizer` to `5.0.2`, remove duplicate `skills/revayat-subtitle/voice/persian/`, update `lookup`/`install` discovery, and sync all multi-harness manifests to `3.9.1`.
+- **Toolchain & dependencies:** bump pinned Rust to `1.101.0` with `trim-paths = "object"` in `[profile.release]`, update `flate2` to `1.2.0` and `uuid` to `1.30.0`, keep `process-wrap` pinned at `=11.0.0` (avoiding mandatory `tokio` + `windows 0.101` jump), and refresh lockfile patch updates.
+
 ## [3.9.0] - 2026-12-23
 
 - **Sign/title-aware dialogue-by-dialogue sync (`subsync-rs`):** exclude ASS sign, title, and positioned override cues from driving global correlation, local DP shift scoring, group refinement, onset snapping, end adjustment, and waveform refinement when spoken dialogue exists, keeping overlapping stat cards and OP/title layers frame-locked to the episode shift without triggering false mid-episode splits.

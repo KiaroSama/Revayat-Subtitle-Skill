@@ -75,11 +75,17 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
                     } else if prefix.trim().eq_ignore_ascii_case("Dialogue")
                         && let Some((_, prose, _)) = split_ass_text(data, columns)
                     {
-                        for seg in prose_segments(prose, true) {
-                            if let Segment::Prose(p) = seg
-                                && !p.trim().is_empty()
-                            {
-                                out.extend(persian_lint::suggestions_str(p, style)?);
+                        let segs = prose_segments(prose, true);
+                        for (idx, seg) in segs.iter().enumerate() {
+                            if let Segment::Prose(p) = seg {
+                                let part = if has_inline_continuation(&segs[idx + 1..]) {
+                                    p.trim_end_matches([' ', '\t'])
+                                } else {
+                                    p
+                                };
+                                if !part.trim().is_empty() {
+                                    out.extend(persian_lint::suggestions_str(part, style)?);
+                                }
                             }
                         }
                     }
@@ -94,11 +100,17 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
                 if is_srt_metadata(body) {
                     continue;
                 }
-                for seg in prose_segments(body, false) {
-                    if let Segment::Prose(p) = seg
-                        && !p.trim().is_empty()
-                    {
-                        out.extend(persian_lint::suggestions_str(p, style)?);
+                let segs = prose_segments(body, false);
+                for (idx, seg) in segs.iter().enumerate() {
+                    if let Segment::Prose(p) = seg {
+                        let part = if has_inline_continuation(&segs[idx + 1..]) {
+                            p.trim_end_matches([' ', '\t'])
+                        } else {
+                            p
+                        };
+                        if !part.trim().is_empty() {
+                            out.extend(persian_lint::suggestions_str(part, style)?);
+                        }
                     }
                 }
             }
@@ -166,6 +178,18 @@ fn transform_srt(text: &str, digits: &str) -> Result<NormalizedText, String> {
     Ok(NormalizedText { text: out, stats })
 }
 
+fn has_inline_continuation(rest: &[Segment<'_>]) -> bool {
+    for seg in rest {
+        match seg {
+            Segment::LineBreak(_) => return false,
+            Segment::Prose(p) if !p.is_empty() => return true,
+            Segment::Raw(r) if *r == r"\h" => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn lint_segments(
     input: &str,
     ass_escapes: bool,
@@ -173,18 +197,32 @@ fn lint_segments(
     out: &mut String,
     stats: &mut BTreeMap<String, usize>,
 ) -> Result<(), String> {
-    for seg in prose_segments(input, ass_escapes) {
+    let segs = prose_segments(input, ass_escapes);
+    for (idx, seg) in segs.iter().enumerate() {
         match seg {
-            Segment::Raw(raw) => out.push_str(raw),
+            Segment::Raw(raw) | Segment::LineBreak(raw) => out.push_str(raw),
             Segment::Prose(p) => {
-                if p.trim().is_empty() {
-                    out.push_str(p);
+                // PT-09: Keep word spaces immediately before inline ASS/SRT formatting tags.
+                let (core, trailing) = if has_inline_continuation(&segs[idx + 1..]) {
+                    let end = p.trim_end_matches([' ', '\t']).len();
+                    (&p[..end], &p[end..])
                 } else {
-                    let norm = persian_lint::normalize_str(p, digits)?;
+                    (*p, "")
+                };
+                if core.trim().is_empty() {
+                    out.push_str(core);
+                } else {
+                    let norm = persian_lint::normalize_str(core, digits)?;
                     for (k, v) in norm.stats {
                         *stats.entry(k).or_default() += v;
                     }
                     out.push_str(&norm.text);
+                }
+                if !trailing.is_empty() {
+                    out.push(' ');
+                    if trailing.len() > 1 || trailing.contains('\t') {
+                        *stats.entry("collapsed_spaces".into()).or_default() += 1;
+                    }
                 }
             }
         }
@@ -230,6 +268,7 @@ fn split_ass_text(data: &str, (count, text_col): (usize, usize)) -> Option<(&str
 
 enum Segment<'a> {
     Raw(&'a str),
+    LineBreak(&'a str),
     Prose(&'a str),
 }
 
@@ -239,6 +278,7 @@ fn prose_segments(input: &str, ass_escapes: bool) -> Vec<Segment<'_>> {
     let mut i = 0;
     let mut prose_start = 0;
     while i < bytes.len() {
+        let mut is_break = false;
         let tag_end = if bytes[i] == b'{' {
             input[i + 1..].find('}').map(|rel| i + 1 + rel + 1)
         } else if !ass_escapes && bytes[i] == b'<' {
@@ -247,6 +287,7 @@ fn prose_segments(input: &str, ass_escapes: bool) -> Vec<Segment<'_>> {
             && bytes[i] == b'\\'
             && matches!(bytes.get(i + 1), Some(b'N' | b'n' | b'h'))
         {
+            is_break = matches!(bytes.get(i + 1), Some(b'N' | b'n'));
             Some(i + 2)
         } else {
             None
@@ -255,7 +296,11 @@ fn prose_segments(input: &str, ass_escapes: bool) -> Vec<Segment<'_>> {
             if prose_start < i {
                 out.push(Segment::Prose(&input[prose_start..i]));
             }
-            out.push(Segment::Raw(&input[i..end]));
+            if is_break {
+                out.push(Segment::LineBreak(&input[i..end]));
+            } else {
+                out.push(Segment::Raw(&input[i..end]));
+            }
             i = end;
             prose_start = end;
         } else {

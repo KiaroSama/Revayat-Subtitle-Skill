@@ -21,35 +21,61 @@ fn batch_episode_key(stem: &str) -> Option<String> {
     if episode_identity(stem).is_some() {
         return Some(stem.to_owned());
     }
-    // Extract a single unambiguous SxxEyy / SxxOVAyy token from release filenames.
+    // PT-10: Extract a single unambiguous SxxEyy / Sx - yy / SxxOVAyy token from release filenames.
     let bytes = stem.as_bytes();
     let is_alnum = |b: u8| b.is_ascii_alphanumeric();
     let mut matches = BTreeSet::new();
     let mut i = 0;
     while i < bytes.len() {
         let boundary_before = i == 0 || !is_alnum(bytes[i - 1]);
-        if boundary_before && matches!(bytes[i], b'S' | b's') && i + 6 <= bytes.len() {
-            let mut rest = &bytes[i + 1..];
-            if rest.len() >= 2 && rest[0].is_ascii_digit() && rest[1].is_ascii_digit() {
-                let season = &stem[i + 1..i + 3];
-                rest = &rest[2..];
-                let kind = if matches!(rest.first(), Some(b'E' | b'e')) {
-                    rest = &rest[1..];
-                    Some("E")
-                } else if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case(b"OVA") {
-                    rest = &rest[3..];
-                    Some("OVA")
-                } else {
-                    None
-                };
-                if let Some(kind) = kind {
-                    let digits_len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-                    let boundary_after = digits_len == rest.len() || !is_alnum(rest[digits_len]);
-                    if boundary_after && (digits_len == 2 || (digits_len == 3 && rest[0] != b'0')) {
-                        let number = std::str::from_utf8(&rest[..digits_len]).ok()?;
-                        matches.insert(format!("S{season}{kind}{number}"));
-                        i += 1 + 2 + kind.len() + digits_len;
-                        continue;
+        if boundary_before && matches!(bytes[i], b'S' | b's') {
+            let s_digits = bytes[i + 1..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            if (1..=2).contains(&s_digits) {
+                let season_num = stem[i + 1..i + 1 + s_digits].parse::<u32>().ok()?;
+                if (1..=99).contains(&season_num) {
+                    let mut pos = i + 1 + s_digits;
+                    let mut rest = &bytes[pos..];
+                    let kind = if matches!(rest.first(), Some(b'E' | b'e')) {
+                        pos += 1;
+                        rest = &bytes[pos..];
+                        Some("E")
+                    } else if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case(b"OVA") {
+                        pos += 3;
+                        rest = &bytes[pos..];
+                        Some("OVA")
+                    } else {
+                        // Fansub dash pattern such as "S2 - 01" or "S02-01".
+                        let mut p = 0;
+                        while p < rest.len() && matches!(rest[p], b' ' | b'\t' | b'.' | b'_') {
+                            p += 1;
+                        }
+                        if p < rest.len() && rest[p] == b'-' {
+                            p += 1;
+                            while p < rest.len() && matches!(rest[p], b' ' | b'\t' | b'.' | b'_') {
+                                p += 1;
+                            }
+                            pos += p;
+                            rest = &bytes[pos..];
+                            Some("E")
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(kind) = kind {
+                        let digits_len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+                        let boundary_after =
+                            digits_len == rest.len() || !is_alnum(rest[digits_len]);
+                        if boundary_after
+                            && (digits_len == 2 || (digits_len == 3 && rest[0] != b'0'))
+                        {
+                            let number = std::str::from_utf8(&rest[..digits_len]).ok()?;
+                            matches.insert(format!("S{season_num:02}{kind}{number}"));
+                            i = pos + digits_len;
+                            continue;
+                        }
                     }
                 }
             }

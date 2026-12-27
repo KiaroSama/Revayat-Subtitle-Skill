@@ -52,7 +52,18 @@ pub(super) fn global_match(
             .get_inplace_scratch_len()
             .max(inverse.get_inplace_scratch_len())
     ];
-    let (audio_sum, audio_energy) = stats(weights, n);
+    let mut weight_prefix = Vec::with_capacity(weights.len() + 1);
+    weight_prefix.push(0.0_f64);
+    let mut audio_sum = 0.0_f64;
+    let mut audio_sq = 0.0_f64;
+    for &w in weights {
+        let v = f64::from(w);
+        audio_sum += v;
+        audio_sq += v * v;
+        weight_prefix.push(audio_sum);
+    }
+    let audio_energy = (audio_sq - audio_sum * audio_sum / n as f64).max(0.0);
+    let duration_ms = weights.len() as u64 * frame_ms as u64;
     let mut audio = vec![Complex::default(); n];
     for (bin, &weight) in audio.iter_mut().zip(weights) {
         bin.re = weight;
@@ -108,6 +119,60 @@ pub(super) fn global_match(
                 peak = value;
                 shift = candidate;
             }
+        }
+        // PT-08: Break near-peak box-overlap plateaus using cue-start speech onset contrast.
+        // Compute base onset lazily so sharp peaks pay zero extra cue passes.
+        let plateau_radius = 600_i64 / frame.max(1);
+        let lo = (shift - plateau_radius).max(-bound);
+        let hi = (shift + plateau_radius).min(bound);
+        let mut base_onset: Option<f64> = None;
+        let mut best_shift = shift;
+        let mut best_onset = f64::NEG_INFINITY;
+        let mut best_corr = peak;
+        for candidate in lo..=hi {
+            if candidate == shift {
+                continue;
+            }
+            let corr = score(candidate);
+            if corr < peak - 0.025 {
+                continue;
+            }
+            let baseline = *base_onset.get_or_insert_with(|| {
+                let value = onset_contrast(
+                    &scaled,
+                    &weight_prefix,
+                    duration_ms,
+                    frame_ms,
+                    config.lead_in_ms,
+                    shift,
+                );
+                best_onset = value;
+                value
+            });
+            let onset = onset_contrast(
+                &scaled,
+                &weight_prefix,
+                duration_ms,
+                frame_ms,
+                config.lead_in_ms,
+                candidate,
+            );
+            let better = onset > best_onset + 1e-7
+                || ((onset - best_onset).abs() <= 1e-7
+                    && (corr > best_corr + 1e-7
+                        || ((corr - best_corr).abs() <= 1e-7
+                            && candidate.abs_diff(shift) < best_shift.abs_diff(shift))));
+            if better && onset > baseline + 1e-7 {
+                best_shift = candidate;
+                best_onset = onset;
+                best_corr = corr;
+            }
+        }
+        if let Some(baseline) = base_onset
+            && best_shift != shift
+            && best_onset > baseline + 0.04
+        {
+            shift = best_shift;
         }
         // Require more than a small correlation gain before retiming the whole subtitle.
         if ratio == 1.0 {
@@ -166,6 +231,42 @@ pub(super) fn global_match(
         ));
     }
     Ok(solution)
+}
+
+fn mean_weight(prefix: &[f64], start_ms: u64, end_ms: u64, frame_ms: u64) -> f64 {
+    let frames = prefix.len().saturating_sub(1) as u64;
+    let a = (start_ms / frame_ms).min(frames) as usize;
+    let b = end_ms.div_ceil(frame_ms).min(frames) as usize;
+    if b <= a {
+        0.0
+    } else {
+        (prefix[b] - prefix[a]) / (b - a) as f64
+    }
+}
+
+fn onset_contrast(
+    cues: &[SubtitleCue],
+    prefix: &[f64],
+    duration_ms: u64,
+    frame_ms: u32,
+    lead_in_ms: u64,
+    shift_frames: i64,
+) -> f64 {
+    let frame = u64::from(frame_ms.max(1));
+    let mut sum = 0.0_f64;
+    let mut count = 0_u64;
+    for cue in cues {
+        let t = cue.start_ms as i64 + shift_frames * frame as i64 + lead_in_ms as i64;
+        if t < 0 || t as u64 >= duration_ms {
+            continue;
+        }
+        let t = t as u64;
+        let pre = mean_weight(prefix, t.saturating_sub(150), t, frame);
+        let post = mean_weight(prefix, t, (t + 200).min(duration_ms), frame);
+        sum += post - pre;
+        count += 1;
+    }
+    if count > 0 { sum / count as f64 } else { 0.0 }
 }
 
 fn stats(signal: &[f32], n: usize) -> (f64, f64) {

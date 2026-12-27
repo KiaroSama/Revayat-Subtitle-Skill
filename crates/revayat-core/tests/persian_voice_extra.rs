@@ -8,8 +8,7 @@ const IDIOM_QUERY: &str = "It cost an arm and a leg, so let's break the ice.";
 
 fn bank_path(bank: &str) -> PathBuf {
     Path::new(ROOT)
-        .join(SKILL)
-        .join("voice/persian/scripts/data")
+        .join("skills/persian/scripts/data")
         .join(bank)
 }
 
@@ -227,14 +226,19 @@ fn lookup_text_returns_empty_banks_for_unmatched_text() -> Result<(), String> {
 const POLICY: &str = include_str!("../../../skills/revayat-subtitle/references/target-voice.md");
 const MANIFEST: &str = include_str!("../../../.claude-plugin/plugin.json");
 const MAIN_GUIDE: &str = include_str!("../../../skills/revayat-subtitle/SKILL.md");
-const PERSIAN: &str = include_str!("../../../skills/revayat-subtitle/voice/persian/SKILL.md");
+const PERSIAN: &str = include_str!("../../../skills/persian/SKILL.md");
 const HUMANIZER: &str = include_str!("../../../skills/revayat-subtitle/voice/humanizer/SKILL.md");
 
-fn check_guide(name: &str, language: &str, resources: &[&str]) -> Result<(), serde_json::Error> {
+fn check_guide_at(
+    name: &str,
+    language: &str,
+    link: &str,
+    manifest_entry: &str,
+    guide_root: PathBuf,
+    resources: &[&str],
+) -> Result<(), serde_json::Error> {
     let manifest: Value = serde_json::from_str(MANIFEST)?;
-    let route = format!(
-        "| `{language}` | [{name}](../voice/{name}/SKILL.md) | `revayat-subtitle:{name}` |"
-    );
+    let route = format!("| `{language}` | [{name}]({link}) | `revayat-subtitle:{name}` |");
     assert!(
         POLICY.lines().any(|line| line.starts_with(&route)),
         "{name}"
@@ -242,10 +246,9 @@ fn check_guide(name: &str, language: &str, resources: &[&str]) -> Result<(), ser
     assert!(
         manifest["skills"]
             .as_array()
-            .is_some_and(|entries| entries.contains(&json!(format!("./{SKILL}/voice/{name}")))),
+            .is_some_and(|entries| entries.contains(&json!(manifest_entry))),
         "{name}"
     );
-    let guide_root = Path::new(ROOT).join(SKILL).join("voice").join(name);
     for resource in ["SKILL.md", "LICENSE"]
         .into_iter()
         .chain(resources.iter().copied())
@@ -260,6 +263,17 @@ fn check_guide(name: &str, language: &str, resources: &[&str]) -> Result<(), ser
     Ok(())
 }
 
+fn check_guide(name: &str, language: &str, resources: &[&str]) -> Result<(), serde_json::Error> {
+    check_guide_at(
+        name,
+        language,
+        &format!("../voice/{name}/SKILL.md"),
+        &format!("./{SKILL}/voice/{name}"),
+        Path::new(ROOT).join(SKILL).join("voice").join(name),
+        resources,
+    )
+}
+
 #[test]
 fn main_skill_links_target_voice_policy() {
     assert!(MAIN_GUIDE.contains("(references/target-voice.md)"));
@@ -267,9 +281,12 @@ fn main_skill_links_target_voice_policy() {
 
 #[test]
 fn persian_guide_and_banks_are_routed_and_declared() -> Result<(), serde_json::Error> {
-    check_guide(
+    check_guide_at(
         "persian",
         "fa",
+        "../../persian/SKILL.md",
+        "./skills/persian",
+        Path::new(ROOT).join("skills/persian"),
         &[
             "NOTICE",
             "scripts/data/idioms.tsv",
@@ -286,7 +303,7 @@ fn russian_guide_and_typography_are_routed_and_declared() -> Result<(), serde_js
 
 #[test]
 fn english_humanizer_guide_is_routed_and_declared() -> Result<(), serde_json::Error> {
-    check_guide("humanizer", "en", &[])
+    check_guide("humanizer", "en", &["references/full-guide.md"])
 }
 
 #[test]
@@ -298,13 +315,12 @@ fn persian_guide_routes_lint_and_lookup_to_rust_cli() {
 }
 
 #[test]
-fn humanizer_is_bundled_at_version_four() {
+fn humanizer_is_bundled_at_version_five() {
     let frontmatter = HUMANIZER.split("---").nth(1).unwrap_or_default();
     assert!(frontmatter.lines().any(|line| line == "name: humanizer"));
     assert!(
         frontmatter
             .lines()
-            .any(|line| line.trim() == "version: \"4.0.0\"")
+            .any(|line| line.trim() == "version: \"5.0.2\"")
     );
-    assert!(HUMANIZER.contains("https://github.com/blader/humanizer/releases/tag/v4.0.0"));
 }

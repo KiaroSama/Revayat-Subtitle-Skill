@@ -241,13 +241,15 @@ pub fn normalize_str(text: &str, digits: &str) -> Result<NormalizedText, String>
             _ => None,
         }),
     );
-    sub!(
-        masked,
-        r"(?m)(?:(?<=\s)|^)ـ+(?=\s|$)",
-        "–",
-        "kashida_dash_to_en_dash"
-    );
-    sub!(masked, "ـ", "", "kashida_removed");
+    if masked.contains('ـ') {
+        sub!(
+            masked,
+            r"(?m)(?:(?<=\s)|^)ـ+(?=\s|$)",
+            "–",
+            "kashida_dash_to_en_dash"
+        );
+        sub!(masked, "ـ", "", "kashida_removed");
+    }
 
     let doc_persian = persian_line(&masked);
     match digits {
@@ -280,33 +282,37 @@ pub fn normalize_str(text: &str, digits: &str) -> Result<NormalizedText, String>
         }
         // A digit cannot be another match's trailing percent, so consuming and
         // restoring it preserves adjacent conversions without a lookbehind VM.
-        sub!(line, r"([۰-۹])%", "${1}٪", "percent_to_persian");
+        if line.contains('%') {
+            sub!(line, r"([۰-۹])%", "${1}٪", "percent_to_persian");
+        }
         bump("comma_to_persian", punctuation(&mut line, ',', '،', pl));
         bump("semicolon_to_persian", punctuation(&mut line, ';', '؛', pl));
         bump(
             "question_mark_to_persian",
             punctuation(&mut line, '?', '؟', pl),
         );
-        bump(
-            "quotes_to_guillemets",
-            rewrite(
-                &mut line,
-                regex!(r#""([^"\n]*)"|“([^“”\n]*)”"#),
-                |captures, result| {
-                    let inner = captures
-                        .get(1)
-                        .or_else(|| captures.get(2))
-                        .map_or("", |m| m.as_str());
-                    if !pl && !persian_line(inner) {
-                        return false;
-                    }
-                    result.push('«');
-                    result.push_str(inner);
-                    result.push('»');
-                    true
-                },
-            )?,
-        );
+        if line.contains('"') || line.contains('“') {
+            bump(
+                "quotes_to_guillemets",
+                rewrite(
+                    &mut line,
+                    regex!(r#""([^"\n]*)"|“([^“”\n]*)”"#),
+                    |captures, result| {
+                        let inner = captures
+                            .get(1)
+                            .or_else(|| captures.get(2))
+                            .map_or("", |m| m.as_str());
+                        if !pl && !persian_line(inner) {
+                            return false;
+                        }
+                        result.push('«');
+                        result.push_str(inner);
+                        result.push('»');
+                        true
+                    },
+                )?,
+            );
+        }
         if pl {
             sub!(
                 line,
@@ -314,85 +320,105 @@ pub fn normalize_str(text: &str, digits: &str) -> Result<NormalizedText, String>
                 "$1",
                 "space_before_punct"
             );
+            if line.contains('!') {
+                sub!(
+                    line,
+                    r"(!)(?=[^\s»)\]\x00،؛؟!.…])",
+                    "$1 ",
+                    "space_after_punct"
+                );
+            }
+        }
+        if line.contains("...") {
             sub!(
                 line,
-                r"(!)(?=[^\s»)\]\x00،؛؟!.…])",
-                "$1 ",
-                "space_after_punct"
+                &format!(r"(?<=[{PL}\u{{200c}}])\.{{3,}}"),
+                "…",
+                "ellipsis"
             );
         }
-        sub!(
-            line,
-            &format!(r"(?<=[{PL}\u{{200c}}])\.{{3,}}"),
-            "…",
-            "ellipsis"
-        );
-        sub!(
-            line,
-            &format!(r"(?<![{PL}\u{{200c}}])(نمی|می)[ \t]+(?=[{PL}])"),
-            "${1}\u{200c}",
-            "zwnj_mi_prefix"
-        );
-        sub!(
-            line,
-            &format!(
-                r"(?<=[{PLD}])[ \t]+(هایشان|هایتان|هایمان|هایی|هایم|هایت|هایش|های|ها)(?![{PL}])(?! و هوی)"
-            ),
-            "\u{200c}$1",
-            "zwnj_plural_ha"
-        );
-        sub!(
-            line,
-            &format!(r"(?<=[{PLD}])[ \t]+(ترین)(?![{PL}])"),
-            "\u{200c}$1",
-            "zwnj_superlative"
-        );
+        if line.contains("می") {
+            sub!(
+                line,
+                &format!(r"(?<![{PL}\u{{200c}}])(نمی|می)[ \t]+(?=[{PL}])"),
+                "${1}\u{200c}",
+                "zwnj_mi_prefix"
+            );
+        }
+        if line.contains("ها") {
+            sub!(
+                line,
+                &format!(
+                    r"(?<=[{PLD}])[ \t]+(هایشان|هایتان|هایمان|هایی|هایم|هایت|هایش|های|ها)(?![{PL}])(?! و هوی)"
+                ),
+                "\u{200c}$1",
+                "zwnj_plural_ha"
+            );
+        }
+        if line.contains("ترین") {
+            sub!(
+                line,
+                &format!(r"(?<=[{PLD}])[ \t]+(ترین)(?![{PL}])"),
+                "\u{200c}$1",
+                "zwnj_superlative"
+            );
+        }
         // A failed enclitic test cannot succeed again from inside the same Persian word.
-        bump(
-            "zwnj_heh_enclitic",
-            rewrite(
-                &mut line,
-                regex!(&format!(
-                    r"(?<![{PL}])([{PL}]*ه)[ \t]+(اند|ایم|اید|ام|ات|اش|ای)(?![{PL}])"
-                )),
-                |captures, result| {
-                    let word = captures.get(1).map_or("", |m| m.as_str());
-                    if word == "ه"
-                        || matches!(
-                            word,
-                            "که" | "چه"
-                                | "نه"
-                                | "به"
-                                | "سه"
-                                | "بله"
-                                | "آنچه"
-                                | "چنانچه"
-                                | "اگرچه"
-                                | "گرچه"
-                        )
-                    {
-                        return false;
-                    }
-                    captures.expand("${1}\u{200c}$2", result);
-                    true
-                },
-            )?,
-        );
+        if line.contains('ه') && line.contains('ا') {
+            bump(
+                "zwnj_heh_enclitic",
+                rewrite(
+                    &mut line,
+                    regex!(&format!(
+                        r"(?<![{PL}])([{PL}]*ه)[ \t]+(اند|ایم|اید|ام|ات|اش|ای)(?![{PL}])"
+                    )),
+                    |captures, result| {
+                        let word = captures.get(1).map_or("", |m| m.as_str());
+                        if word == "ه"
+                            || matches!(
+                                word,
+                                "که" | "چه"
+                                    | "نه"
+                                    | "به"
+                                    | "سه"
+                                    | "بله"
+                                    | "آنچه"
+                                    | "چنانچه"
+                                    | "اگرچه"
+                                    | "گرچه"
+                            )
+                        {
+                            return false;
+                        }
+                        captures.expand("${1}\u{200c}$2", result);
+                        true
+                    },
+                )?,
+            );
+        }
         sub!(
             line,
             &format!(r"(?<=[{AR}])[ \t]+([،؛؟»])"),
             "$1",
             "space_before_punct"
         );
-        sub!(line, r"«[ \t]+", "«", "space_after_openquote");
-        sub!(
-            line,
-            r"([،؛؟])(?=[^\s»)\]\x00،؛؟!.…])",
-            "$1 ",
-            "space_after_punct"
-        );
-        sub!(line, r"(?<=\S)[ \t]{2,}(?=\S)", " ", "collapsed_spaces");
-        sub!(line, r"[ \t]+\z", "", "trailing_space");
+        if line.contains('«') {
+            sub!(line, r"«[ \t]+", "«", "space_after_openquote");
+        }
+        if line.contains('،') || line.contains('؛') || line.contains('؟') {
+            sub!(
+                line,
+                r"([،؛؟])(?=[^\s»)\]\x00،؛؟!.…])",
+                "$1 ",
+                "space_after_punct"
+            );
+        }
+        if line.contains("  ") || line.contains('\t') {
+            sub!(line, r"(?<=\S)[ \t]{2,}(?=\S)", " ", "collapsed_spaces");
+        }
+        if line.ends_with([' ', '\t']) {
+            sub!(line, r"[ \t]+\z", "", "trailing_space");
+        }
         lines.push(line);
     }
     let masked = lines.join("\n");

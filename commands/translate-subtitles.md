@@ -7,7 +7,7 @@ Use `revayat-subtitle` for **$ARGUMENTS**. Resolve the installed skill's `SKILL.
 follow its intake checklist and run the [six stages with the supplied prompts](../skills/revayat-subtitle/references/multi-agent-workflow.md)
 in order: Initial Translation, Typesetting & Layout, Editorial Review, Translation
 Applier & Edition Builder, File Re-Check & Issue Fixer, Final Review & Delivery.
-Persian is the default target. For dialogue, use natural spoken Persian unless
+Persian is the default target. Always load and apply the bundled native skills inside `skills/` (`persian`, `persian-writing`, `avoid-ai-writing`, and `ux-writing`) on every translation and review pass without relying on external installs. For dialogue, use natural spoken/colloquial Persian (گفتاری و محاوره‌ای) unless
 its speaker, relationship or medium calls for another register. Follow the
 [Persian fidelity and read-aloud checks](../skills/revayat-subtitle/references/persian-review.md).
 For another target, choose its voice guide. Translate

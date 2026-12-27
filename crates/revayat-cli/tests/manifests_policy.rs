@@ -155,11 +155,15 @@ fn additional_hosts_discover_both_skills_without_mcp_servers() -> Result<()> {
     let skills = muse["capabilities"]["skills"]
         .as_array()
         .expect("Muse skills");
-    assert_eq!(skills.len(), 2);
-    for (skill, name) in skills
-        .iter()
-        .zip(["revayat-subtitle", "revayat-subtitle-sync"])
-    {
+    assert_eq!(skills.len(), 6);
+    for (skill, name) in skills.iter().zip([
+        "revayat-subtitle",
+        "revayat-subtitle-sync",
+        "persian",
+        "persian-writing",
+        "ux-writing",
+        "avoid-ai-writing",
+    ]) {
         assert_eq!(skill["id"], name);
         assert_eq!(skill["path"], format!("skills/{name}/SKILL.md"));
     }
@@ -284,7 +288,6 @@ fn standard_install_includes_both_skills_and_bundled_voice_and_ffmpeg_assets() -
     for asset in [
         "SKILL.md",
         "voice/humanizer/SKILL.md",
-        "voice/persian/SKILL.md",
         "voice/great-russian/SKILL.md",
         "ffmpeg/SKILL.md",
         "ffmpeg/references/sync-and-probing.md",
@@ -326,7 +329,10 @@ fn plugin_install_includes_all_manifests_commands_and_nested_skills() -> Result<
         "skills/revayat-subtitle/SKILL.md",
         "skills/revayat-subtitle-sync/SKILL.md",
         "skills/revayat-subtitle/ffmpeg/SKILL.md",
-        "skills/revayat-subtitle/voice/persian/SKILL.md",
+        "skills/persian/SKILL.md",
+        "skills/persian-writing/SKILL.md",
+        "skills/ux-writing/SKILL.md",
+        "skills/avoid-ai-writing/SKILL.md",
     ] {
         assert_eq!(fs::read(target.join(path))?, fs::read(root().join(path))?);
     }
@@ -373,7 +379,14 @@ fn p065_older_plugin_payload() -> Result<()> {
 }
 
 fn discovery(path: &str, data: &Value, bundle: &Path) -> Result<()> {
-    let required = ["revayat-subtitle", "revayat-subtitle-sync"];
+    let required = [
+        "revayat-subtitle",
+        "revayat-subtitle-sync",
+        "persian",
+        "persian-writing",
+        "ux-writing",
+        "avoid-ai-writing",
+    ];
     ensure!(
         !data.to_string().contains("integrations/opencode"),
         "Retired registration in {path}"

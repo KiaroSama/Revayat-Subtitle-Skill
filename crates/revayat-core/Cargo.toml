@@ -14,7 +14,7 @@ caseless = "0.2.2"
 crc32fast = "1.5"
 encoding_rs = "0.8"
 fancy-regex = "0.22"
-flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
 hex = { workspace = true }
 html-escape = "0.3.1"
 idna = "1"

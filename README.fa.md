@@ -12,7 +12,7 @@
 [![Repository license](https://img.shields.io/github/license/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=2563eb)](LICENSE)
 [![Latest published release](https://img.shields.io/github/v/release/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ea580c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases)
 [![Latest Git tag](https://img.shields.io/github/v/tag/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&label=Tag&color=c2410c)](#releases-and-tags)
-[![Pinned Rust version](https://img.shields.io/badge/Rust-1.100.1-8b5cf6?style=flat-square)](rust-toolchain.toml)
+[![Pinned Rust version](https://img.shields.io/badge/Rust-1.101.0-8b5cf6?style=flat-square)](rust-toolchain.toml)
 [![64-bit Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(64--bit)-0891b2?style=flat-square)](docs/platforms.md#supported-platforms)
 [![Install with the Rust CLI](https://img.shields.io/badge/Install-Rust%20CLI-4f46e5?style=flat-square)](#install)
 [![English and Persian documentation](https://img.shields.io/badge/Docs-English%20%7C%20Persian-0284c7?style=flat-square)](#documentation)
@@ -28,7 +28,7 @@
 
 ‏⁧روایت زیرنویس اسکیلی برای ترجمه و بازبینی زیرنویس است. با ابزارهایش می‌توانید فایل‌های ASS و SRT را تبدیل کنید، نمایش زیرنویس را روی تصویر ببینید و زمان هر خط را با دیالوگ هماهنگ کنید. زبان پیش‌فرض ترجمه فارسی است. فایل ZIP نهایی زیرنویس‌های بازبینی‌شده را دارد و واژه‌نامهٔ مجموعه جداگانه تحویل داده می‌شود.⁩
 
-‏⁧نسخهٔ `3.9.0` همهٔ فرمان‌ها را در یک فایل اجرایی به نام `revayat-subtitle` ارائه می‌کند. کد پروژه به‌طور کامل با Rust `1.100.1` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
+‏⁧نسخهٔ `3.9.1` همهٔ فرمان‌ها را در یک فایل اجرایی به نام `revayat-subtitle` ارائه می‌کند. کد پروژه به‌طور کامل با Rust `1.101.0` و ویرایش `2024` نوشته شده و هیچ اسکریپتی به زبان Python، PowerShell یا Bash همراهش نیست. انتشار و CI فقط ویندوز و لینوکس ۶۴ بیتی را روی معماری‌های x64 و arm64 پوشش می‌دهند.⁩
 
 <a id="install"></a>
 
@@ -40,7 +40,7 @@
 
 ### ‏⁧ساخت از روی کد منبع⁩
 
-‏⁧در پوشهٔ اصلی مخزن، با Rust `1.100.1` و پیونددهندهٔ مناسب معماری خود، برنامه را بسازید. سپس خروجی Cargo را در `bin/` کپی کنید و پیش از نصب، مسیرهایی را که قرار است تغییر کنند ببینید.⁩
+‏⁧در پوشهٔ اصلی مخزن، با Rust `1.101.0` و پیونددهندهٔ مناسب معماری خود، برنامه را بسازید. سپس خروجی Cargo را در `bin/` کپی کنید و پیش از نصب، مسیرهایی را که قرار است تغییر کنند ببینید.⁩
 
 ‏⁧ساخت از روی کد منبع در macOS از انتشار فایل بدون بازنویسی فایل موجود پشتیبانی می‌کند. CI و انتشار برنامه‌های امضاشده، macOS را پوشش نمی‌دهند.⁩
 
@@ -143,7 +143,7 @@ revayat-subtitle translator-ass "base.ass" --donor "donor.srt" --source-comments
 5. ‏⁧بازبینی دوبارهٔ فایل و رفع ایراد: این مرحله به سه بخش جداگانه تقسیم می‌شود؛ بررسی نقادانه (`5a`)، رفع ایرادها (`5b`) و تأیید مستقل (`5c`) روی تصاویر تازهٔ همان نسخه، همراه با ثبت نتیجه در `<work>/review-ledger.tsv`.⁩
 6. ‏⁧بازبینی نهایی و تحویل: بازبین مستقل نسخه و شواهدش را تطبیق می‌دهد و برای هر قسمت یک زیرنویس در پوشهٔ `Sub/` داخل `Sub.zip` می‌گذارد.⁩
 
-‏⁧راهنمای همراه [humanizer v4.0.0](skills/revayat-subtitle/voice/humanizer/SKILL.md) به ویراستار کمک می‌کند عبارت‌های قالبی را بدون دست‌بردن در معنا عوض کند. [راهنمای فارسی](skills/revayat-subtitle/voice/persian/SKILL.md) و [راهنمای بازبینی فارسی](skills/revayat-subtitle/references/persian-review.md) به لحن گفتاری و روان، دقت معنا، خوانش با صدای بلند، نیم‌فاصله، حروف فارسی و نشانه‌گذاری می‌پردازند. [راهنماهای لحن زبان مقصد](skills/revayat-subtitle/references/target-voice.md) انگلیسی و روسی را هم پوشش می‌دهند.⁩
+‏⁧چهار اسکیل اصلی نگارش به‌صورت مستقل داخل پوشهٔ `skills/` قرار دارند: [persian](skills/persian/SKILL.md)، [persian-writing](skills/persian-writing/SKILL.md)، [avoid-ai-writing](skills/avoid-ai-writing/SKILL.md) و [ux-writing](skills/ux-writing/SKILL.md)، در کنار [humanizer v5.0.2](skills/revayat-subtitle/voice/humanizer/SKILL.md) و [great-russian](skills/revayat-subtitle/voice/great-russian/SKILL.md). فرایند ترجمه و بازبینی بدون نیاز به نصب بیرونی از این راهنماها استفاده می‌کند. این اسکیل‌ها به همراه [راهنمای بازبینی فارسی](skills/revayat-subtitle/references/persian-review.md) لحن گفتاری و محاوره‌ای، دقت معنا، خوانش با صدای بلند، نیم‌فاصله، حروف فارسی، نشانه‌گذاری و ویرایش متن غیرمصنوعی را پوشش می‌دهند. برای مسیریابی میان فارسی، روسی و انگلیسی، [راهنماهای لحن زبان مقصد](skills/revayat-subtitle/references/target-voice.md) را ببینید.⁩
 
 ‏⁧برای بازکردن محیط کار:⁩
 

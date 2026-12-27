@@ -259,6 +259,10 @@ impl SubtitleDocument {
 }
 
 fn is_ass_sign(style: &str, text: &str) -> bool {
+    // PT-11: Positioned/drawing override layers are always signs regardless of style name.
+    if has_sign_override_tag(text) {
+        return true;
+    }
     let low = style.trim().trim_start_matches('*').to_ascii_lowercase();
     if matches!(
         low.as_str(),
@@ -266,9 +270,11 @@ fn is_ass_sign(style: &str, text: &str) -> bool {
             | "default rtl"
             | "default_top"
             | "default-overlapchat"
+            | "defaultitaly"
             | "italics"
             | "italics_top"
             | "flashback"
+            | "flashback_italics"
             | "narration"
             | "darkchat"
             | "darkchat -2lines"
@@ -278,16 +284,22 @@ fn is_ass_sign(style: &str, text: &str) -> bool {
     {
         return false;
     }
-    if low.starts_with("title")
+    low.starts_with("title")
         || low.starts_with("ep title")
         || low.starts_with("sign")
         || low.starts_with("fighter")
         || low.starts_with("namechat")
         || low.starts_with("equip")
         || low.starts_with("phone")
+        || low.starts_with("next ep")
+        || low.starts_with("next title")
         || matches!(
             low.as_str(),
             "op" | "ed"
+                | "ed-and"
+                | "eyecatch"
+                | "main top"
+                | "tr"
                 | "opening"
                 | "ending"
                 | "credit"
@@ -297,10 +309,6 @@ fn is_ass_sign(style: &str, text: &str) -> bool {
                 | "card"
                 | "note"
         )
-    {
-        return true;
-    }
-    has_sign_override_tag(text)
 }
 
 fn has_sign_override_tag(text: &str) -> bool {

@@ -1,6 +1,6 @@
 # Review spoken Persian subtitles
 
-Use this for a Persian target. Stage 1 uses it to draft and self-check; Stage 3 applies both passes independently. Use the same checks on the candidate and final edition in Stages 5 and 6. A good read-aloud cannot settle an unclear source line.
+Use this for a Persian target alongside the four bundled native skills (`skills/persian`, `skills/persian-writing`, `skills/avoid-ai-writing`, and `skills/ux-writing`). Stage 1 uses it to draft and self-check; Stage 3 applies both passes independently. Use the same checks on the candidate and final edition in Stages 5 and 6. A good read-aloud cannot settle an unclear source line.
 
 ## Pass 1: Compare with the source
 
@@ -26,7 +26,7 @@ These examples assume ordinary dialogue. Keep formal language when it carries me
 
 ‏⁧Indirect: «آیا می‌توانی به من بگویی چه شد؟» Spoken: «می‌تونی بگی چی شد؟»⁩
 
-‏⁧Keep the distinction between familiar «تو» and respectful «شما». Check the speaker's relationship to the addressee before changing either.⁩
+‏⁧Keep the distinction between familiar «تو» and respectful «شما». Check the speaker's relationship to the addressee before changing either. Fix common colloquial typos and broken spacing (for example «نیتسم» → «نیستم», «راجب» → «راجع به», «حدأقل» → «حداقل», «بی شعوری» → «بی‌شعوری», «بزودی» → «به‌زودی», and stray kashida endings like «عشق‌ـه» → «عشقه»). Never leave written verb forms («می‌خواهم»، «می‌شود»، «این‌ها») in casual dialogue unless the character speaks formally.⁩
 
 After rewriting a line, check it against the source again. Fix anything that shifted during the read-aloud pass. Run `revayat-subtitle lint --check --style "TARGET_TEXT"` on a UTF-8 export of readable cue text. Check [Persian typography](persian-typography.md) for ZWNJ, Persian letters, quotation scope and mixed-script punctuation. Treat the lint results as suggestions to review by cue ID.
 

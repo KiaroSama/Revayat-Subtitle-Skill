@@ -84,4 +84,5 @@ perf.data.old
 !/.env.template
 !/.env.dist
 /.opencode/plugins/numera-hook-maker-bridge/
+/.opencode/plugins/numera-hook-maker-bridge.lock
 **/node_modules/

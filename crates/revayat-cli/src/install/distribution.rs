@@ -11,6 +11,20 @@ use std::{
 
 pub const NAME: &str = "revayat-subtitle";
 pub const SYNC: &str = "revayat-subtitle-sync";
+pub const WRITING_SKILLS: &[&str] = &[
+    "persian",
+    "persian-writing",
+    "ux-writing",
+    "avoid-ai-writing",
+];
+pub const NATIVE_SKILLS: &[&str] = &[
+    NAME,
+    SYNC,
+    "persian",
+    "persian-writing",
+    "ux-writing",
+    "avoid-ai-writing",
+];
 pub const AGENTS: &[&str] = &[
     "claude",
     "codex",
@@ -172,13 +186,13 @@ fn validate_native_payload(root: &Path, payload: &Payload) -> io::Result<()> {
     }
     if package["pi"]["skills"] != json!(["./skills"])
         || opencode["skills"] != json!(["./skills"])
-        || [NAME, SYNC].iter().any(|skill| {
+        || NATIVE_SKILLS.iter().any(|skill| {
             let entry = Path::new("skills").join(skill).join("SKILL.md");
             !payload.iter().any(|(_, file)| *file == entry)
         })
     {
         return Err(invalid(
-            "Plugin payload needs native Pi and OpenCode skill declarations and both skill entry points",
+            "Plugin payload needs native Pi and OpenCode skill declarations and all bundled skill entry points",
         ));
     }
     Ok(())
@@ -213,6 +227,22 @@ pub fn payloads(
             )?);
         } else {
             result.insert(SYNC.into(), place(sync_files, &sync, Path::new(""))?);
+        }
+    }
+    if plugin {
+        for name in WRITING_SKILLS {
+            let dir = root.join("skills").join(name);
+            distribution_files(&[dir.join("SKILL.md")])?;
+            let files = discover(&dir, &["md", "yaml", "yml", "tsv", "json", "txt"])?;
+            main.extend(place(files, &dir, &Path::new("skills").join(name))?);
+        }
+    } else if include_sync {
+        for name in WRITING_SKILLS {
+            let dir = root.join("skills").join(name);
+            if dir.join("SKILL.md").is_file() {
+                let files = discover(&dir, &["md", "yaml", "yml", "tsv", "json", "txt"])?;
+                result.insert((*name).into(), place(files, &dir, Path::new(""))?);
+            }
         }
     }
     if plugin {

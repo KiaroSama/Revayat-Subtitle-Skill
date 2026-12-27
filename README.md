@@ -10,7 +10,7 @@
 [![Repository license](https://img.shields.io/github/license/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=2563eb)](LICENSE)
 [![Latest published release](https://img.shields.io/github/v/release/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&color=ea580c)](https://github.com/KiaroSama/Revayat-Subtitle-Skill/releases)
 [![Latest Git tag](https://img.shields.io/github/v/tag/KiaroSama/Revayat-Subtitle-Skill?style=flat-square&label=Tag&color=c2410c)](#releases-and-tags)
-[![Pinned Rust version](https://img.shields.io/badge/Rust-1.100.1-8b5cf6?style=flat-square)](rust-toolchain.toml)
+[![Pinned Rust version](https://img.shields.io/badge/Rust-1.101.0-8b5cf6?style=flat-square)](rust-toolchain.toml)
 [![64-bit Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(64--bit)-0891b2?style=flat-square)](docs/platforms.md#supported-platforms)
 [![Install with the Rust CLI](https://img.shields.io/badge/Install-Rust%20CLI-4f46e5?style=flat-square)](#install)
 [![English and Persian documentation](https://img.shields.io/badge/Docs-English%20%7C%20Persian-0284c7?style=flat-square)](#documentation)
@@ -26,7 +26,7 @@
 
 Revayat Subtitle is a skill for translating and reviewing subtitles, with tools to convert ASS and SRT, check rendered frames, and align cues to dialogue audio. Persian is the default translation language. The final ZIP contains the reviewed episode subtitles; the series glossary is delivered separately.
 
-Version `3.9.0` ships one Rust executable, `revayat-subtitle`, with built-in sync. The project uses Rust `1.100.1`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
+Version `3.9.1` ships one Rust executable, `revayat-subtitle`, with built-in sync. The project uses Rust `1.101.0`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
 
 ## Install
 
@@ -36,7 +36,7 @@ The executable runs directly. Replace `subsync ...` in older scripts with `revay
 
 ### Build from source
 
-From the repository root, with Rust `1.100.1` and the native target's linker available, build the executable and copy Cargo's output into the project's `bin/` directory. macOS source builds support atomic publication, but macOS is outside CI and signed releases.
+From the repository root, with Rust `1.101.0` and the native target's linker available, build the executable and copy Cargo's output into the project's `bin/` directory. macOS source builds support atomic publication, but macOS is outside CI and signed releases.
 
 Windows (PowerShell 7), producing `bin/revayat-subtitle.exe`:
 
@@ -119,7 +119,7 @@ The coordinator prepares a workspace from ASS, SRT, a folder, or a ZIP, checks t
 5. File Re-Check & Issue Repair: Split adversarial recheck (`5a`), targeted repair (`5b`), and independent approval (`5c`) over fresh render samples, recording current-build verdicts in `<work>/review-ledger.tsv`.
 6. Final Review & Delivery: An independent reviewer checks the current build and its evidence, then packages one subtitle per episode under `Sub/` in `Sub.zip`.
 
-The bundled [humanizer v4.0.0](skills/revayat-subtitle/voice/humanizer/SKILL.md) helps editors remove formulaic phrasing without changing meaning. The [Persian guide](skills/revayat-subtitle/voice/persian/SKILL.md) and [Persian review guide](skills/revayat-subtitle/references/persian-review.md) cover spoken conversational register, source fidelity, read-aloud checks, نیم‌فاصله (ZWNJ), Persian letters, and punctuation. [Target voice guides](skills/revayat-subtitle/references/target-voice.md) also cover English and Russian.
+All four core writing skills ship natively under `skills/`: [persian](skills/persian/SKILL.md), [persian-writing](skills/persian-writing/SKILL.md), [avoid-ai-writing](skills/avoid-ai-writing/SKILL.md), and [ux-writing](skills/ux-writing/SKILL.md), alongside [humanizer v5.0.2](skills/revayat-subtitle/voice/humanizer/SKILL.md) and [great-russian](skills/revayat-subtitle/voice/great-russian/SKILL.md). Translation and review passes apply the native guides without relying on external installs. Together with the [Persian review guide](skills/revayat-subtitle/references/persian-review.md), they cover colloquial spoken register, source fidelity, read-aloud checks, نیم‌فاصله (ZWNJ), Persian letters, punctuation, and anti-AI editing. See [target voice guides](skills/revayat-subtitle/references/target-voice.md) for routing across Persian, Russian, and English.
 
 Start a workspace with:
 

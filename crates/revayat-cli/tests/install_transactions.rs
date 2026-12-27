@@ -257,10 +257,24 @@ fn p088_single_binary_payload() -> Result<()> {
                 "LICENSE",
                 "assets/fonts/BKOODB.TTF",
                 "assets/fonts/NOTICE.txt",
-                "voice/persian/scripts/data/idioms.tsv",
-                "voice/persian/scripts/data/glossary.tsv",
             ] {
                 assert_eq!(fs::read(skill.join(asset))?, fs::read(main.join(asset))?);
+            }
+            for writing in [
+                "persian",
+                "persian-writing",
+                "ux-writing",
+                "avoid-ai-writing",
+            ] {
+                let dst = if plugin {
+                    target.join("skills").join(writing)
+                } else {
+                    target.with_file_name(writing)
+                };
+                assert_eq!(
+                    fs::read(dst.join("SKILL.md"))?,
+                    fs::read(h.source.join("skills").join(writing).join("SKILL.md"))?
+                );
             }
             assert!(!skill.join("obsolete.py").exists());
             if plugin {

@@ -2,7 +2,7 @@
 
 ## Supported platforms
 
-Revayat Subtitle `3.9.0` builds from Rust `1.100.1`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
+Revayat Subtitle `3.9.1` builds from Rust `1.101.0`, edition `2024`. The [CI workflow](../.github/workflows/ci.yml) and [release workflow](../.github/workflows/release.yml) target these 64-bit platforms only:
 
 | OS | Architecture | Rust target | Local executable |
 | --- | --- | --- | --- |
@@ -43,7 +43,7 @@ Before reverting runtime binaries or skill payloads, retain the compatible newer
 
 ## Plugin manifests
 
-The host packages share the `3.9.0` skill tree and provide `revayat-subtitle` and `revayat-subtitle-sync`:
+The host packages share the `3.9.1` skill tree and provide six native skills: `revayat-subtitle`, `revayat-subtitle-sync`, `persian`, `persian-writing`, `ux-writing`, and `avoid-ai-writing`:
 
 - Claude Code: `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (skills and four Markdown commands).
 - Cursor: `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` (skills and four Markdown commands).

@@ -1,8 +1,8 @@
 {
   "name": "revayat-subtitle",
-  "version": "3.9.0",
+  "version": "3.9.1",
   "license": "GPL-3.0-or-later",
-  "description": "Translate, review and sync ASS and SRT subtitles using the Rust CLI and FFmpeg. Persian is the default. Voice guides for Persian, Russian and English are included.",
+  "description": "Translate, review and sync ASS and SRT subtitles using the Rust CLI and FFmpeg. Persian is the default. Native persian, persian-writing, ux-writing, avoid-ai-writing, humanizer and great-russian guides are bundled.",
   "author": {
     "name": "Kiaro Sama",
     "email": "Kiaro.Sama.Dev@gmail.com"
@@ -24,6 +24,22 @@
       {
         "id": "revayat-subtitle-sync",
         "path": "skills/revayat-subtitle-sync/SKILL.md"
+      },
+      {
+        "id": "persian",
+        "path": "skills/persian/SKILL.md"
+      },
+      {
+        "id": "persian-writing",
+        "path": "skills/persian-writing/SKILL.md"
+      },
+      {
+        "id": "ux-writing",
+        "path": "skills/ux-writing/SKILL.md"
+      },
+      {
+        "id": "avoid-ai-writing",
+        "path": "skills/avoid-ai-writing/SKILL.md"
       }
     ],
     "commands": [],

@@ -190,3 +190,91 @@ fn pt02_weak_initial_hangover_cannot_override_global_shift_for_free() {
     assert_eq!(report.split_segments.len(), 1);
     assert_eq!(report.split_segments[0].shift_ms, report.global_offset_ms);
 }
+
+#[test]
+fn pt08_global_match_breaks_hangover_plateau_using_speech_onsets() {
+    // 10 cues whose true start matches +1160 ms speech, with a 420 ms post-speech tail
+    // and slightly wider audio segments that cause box-overlap cross-correlation to plateau early.
+    let mut srt = String::new();
+    let mut spans = Vec::new();
+    for i in 0..10 {
+        let speech_s = 10_000 + i * 5_000;
+        let speech_e = speech_s + 2_200;
+        // Include a quiet post-speech hangover tail so shifting -220 ms barely drops overlap.
+        spans.push((speech_s, speech_e + 420));
+        let sub_s = speech_s - 1_160;
+        let sub_e = speech_e - 1_160;
+        srt.push_str(&format!(
+            "{}\n00:00:{:02},{:03} --> 00:00:{:02},{:03}\nLine {i}\n\n",
+            i + 1,
+            sub_s / 1000,
+            sub_s % 1000,
+            sub_e / 1000,
+            sub_e % 1000
+        ));
+    }
+    let mut doc = SubtitleDocument::parse(&srt, None).expect("parse srt");
+    let vad = build_vad(70_000, &spans);
+    let config = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 5_000,
+        max_split_offset_ms: 0,
+        snap_ms: 0,
+        end_adjust_ms: 0,
+        lead_in_ms: 0,
+        ..SyncConfig::default()
+    };
+    let report = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync");
+    assert!(
+        report.global_offset_ms.abs_diff(1_160) <= 20,
+        "expected onset-resolved offset ~1160 ms, got {} ms",
+        report.global_offset_ms
+    );
+}
+
+#[test]
+fn pt11_positioned_battlechat_and_credits_stay_frame_locked_as_signs() {
+    let mut ass = String::from(
+        "[Script Info]\nScriptType: v4.00+\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    let mut spans = Vec::new();
+    for i in 0..8 {
+        let s = 12_000 + i * 4_000;
+        spans.push((s, s + 2_000));
+        let sub_s = s - 1_000;
+        let sub_e = s + 2_000 - 1_000;
+        let style = if i % 2 == 0 {
+            "Flashback_Italics"
+        } else {
+            "DefaultItaly"
+        };
+        ass.push_str(&format!(
+            "Dialogue: 0,0:00:{:02}.{:02},0:00:{:02}.{:02},{style},,0,0,0,,Line {i}\n",
+            sub_s / 1000,
+            (sub_s % 1000) / 10,
+            sub_e / 1000,
+            (sub_e % 1000) / 10
+        ));
+    }
+    // Competing audio burst near positioned BattleChat overlay and Eyecatch.
+    spans.push((2_000, 3_500));
+    ass.push_str(
+        "Dialogue: 1,0:00:02.00,0:00:04.00,BattleChat-low,,0,0,0,,{\\pos(693,915)}Skill\n",
+    );
+    ass.push_str("Dialogue: 1,0:00:02.00,0:00:04.00,Eyecatch,,0,0,0,,Break\n");
+    let mut doc = SubtitleDocument::parse(&ass, None).expect("parse ass");
+    let vad = build_vad(50_000, &spans);
+    let config = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 4_000,
+        max_split_offset_ms: 2_000,
+        ..SyncConfig::default()
+    };
+    let report = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync");
+    let bc = doc.cues[8];
+    let eye = doc.cues[9];
+    assert_eq!(bc.end_ms - bc.start_ms, 2_000);
+    assert_eq!(eye.end_ms - eye.start_ms, 2_000);
+    assert_eq!(bc.start_ms as i64 - 2_000, report.global_offset_ms);
+    assert_eq!(eye.start_ms as i64 - 2_000, report.global_offset_ms);
+}

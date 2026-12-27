@@ -86,7 +86,7 @@ fn process(
         ));
     }
     let mut removed = Vec::new();
-    let mut rtl_style = None;
+    let mut rtl_styles = std::collections::BTreeMap::<String, Option<String>>::new();
     for source in &doc.cues {
         document::effective_times(source.start, source.end, "ass")?;
         let mut cue = if doc.kind == "srt" {
@@ -114,7 +114,13 @@ fn process(
             )?;
         }
         if options.direction == "rtl" {
-            document::use_rtl_dialogue_style(&mut result, &mut cue, style, &mut rtl_style)?;
+            let cue_style = document::ass_style_name(
+                cue.fields.get("style").map_or(style, String::as_str),
+                true,
+            )
+            .to_owned();
+            let entry = rtl_styles.entry(cue_style).or_insert(None);
+            document::use_rtl_dialogue_style(&mut result, &mut cue, style, entry)?;
         }
         result.cues.push(cue);
     }

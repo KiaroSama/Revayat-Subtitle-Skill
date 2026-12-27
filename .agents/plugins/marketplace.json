@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "revayat-subtitle",
-      "version": "3.9.0",
+      "version": "3.9.1",
       "source": {
         "source": "url",
         "url": "https://github.com/KiaroSama/Revayat-Subtitle-Skill.git"
@@ -16,8 +16,8 @@
         "authentication": "ON_USE"
       },
       "category": "Productivity",
-      "description": "Translate, review and sync ASS and SRT subtitles using the Rust CLI and FFmpeg. Persian is the default. Voice guides for Persian, Russian and English are included."
+      "description": "Translate, review and sync ASS and SRT subtitles using the Rust CLI and FFmpeg. Persian is the default. Native persian, persian-writing, ux-writing, avoid-ai-writing, humanizer and great-russian guides are bundled."
     }
   ],
-  "description": "Translate, review and sync ASS and SRT subtitles using the Rust CLI and FFmpeg. Persian is the default. Voice guides for Persian, Russian and English are included."
+  "description": "Translate, review and sync ASS and SRT subtitles using the Rust CLI and FFmpeg. Persian is the default. Native persian, persian-writing, ux-writing, avoid-ai-writing, humanizer and great-russian guides are bundled."
 }

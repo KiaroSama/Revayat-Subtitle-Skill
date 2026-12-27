@@ -1,5 +1,5 @@
 use super::{
-    distribution::{self, NAME, Payload, SYNC},
+    distribution::{self, NAME, NATIVE_SKILLS, Payload, SYNC, WRITING_SKILLS},
     files::*,
     journal::{existing, overlaps, path, path_key},
     recovery, registry,
@@ -46,20 +46,40 @@ pub fn plan_install(
     include_sync: bool,
 ) -> io::Result<Plan> {
     let payloads = distribution::payloads(root, plugin, include_sync)?;
-    plan_with_payloads(
-        root,
-        &expand_targets(targets, include_sync && !plugin),
-        force,
-        recovery,
-        payloads,
-    )
+    let targets = if include_sync && !plugin {
+        targets
+            .iter()
+            .flat_map(|p| {
+                std::iter::once(p.clone())
+                    .chain(std::iter::once(p.with_file_name(SYNC)))
+                    .chain(
+                        WRITING_SKILLS
+                            .iter()
+                            .filter(|&&s| payloads.contains_key(s))
+                            .map(|&s| p.with_file_name(s)),
+                    )
+            })
+            .collect()
+    } else {
+        targets.to_vec()
+    };
+    plan_with_payloads(root, &targets, force, recovery, payloads)
 }
 
 fn expand_targets(targets: &[PathBuf], include_sync: bool) -> Vec<PathBuf> {
     if include_sync {
         targets
             .iter()
-            .flat_map(|p| [p.clone(), p.with_file_name(SYNC)])
+            .flat_map(|p| {
+                let mut group = vec![p.clone(), p.with_file_name(SYNC)];
+                for &skill in WRITING_SKILLS {
+                    let candidate = p.with_file_name(skill);
+                    if observed(&candidate).ok().flatten().is_some() {
+                        group.push(candidate);
+                    }
+                }
+                group
+            })
             .collect()
     } else {
         targets.to_vec()
@@ -145,13 +165,16 @@ fn plan_targets(
                 "An installation already exists; use --force to retain a backup",
             ));
         }
-        let payload = if target.file_name().is_some_and(|n| n == SYNC)
-            && (uninstall || payloads.contains_key(SYNC))
-        {
-            SYNC
-        } else {
-            NAME
-        };
+        let payload = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| {
+                NATIVE_SKILLS
+                    .iter()
+                    .copied()
+                    .find(|&k| k == n && k != NAME && (uninstall || payloads.contains_key(k)))
+            })
+            .unwrap_or(NAME);
         if !uninstall && !payloads.contains_key(payload) {
             return Err(invalid("Missing installation payload"));
         }
@@ -174,7 +197,7 @@ fn plan_targets(
                 .target
                 .file_name()
                 .and_then(|x| x.to_str())
-                .is_some_and(|n| matches!(n, NAME | SYNC))
+                .is_some_and(|n| NATIVE_SKILLS.contains(&n))
                 || parent.file_name().is_none_or(|n| n != "skills")
             {
                 return Err(invalid(

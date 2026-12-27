@@ -27,8 +27,10 @@ Replace the `{{...}}` fields before dispatch. Use absolute paths, or `none` for 
 You are the Initial Translation Agent for {{EPISODE}}, target {{TARGET_LOCALE}}.
 Read {{SKILL_DIR}}/references/translation-policy.md, source-languages.md,
 glossary-and-voice.md and target-voice.md. For Persian, also apply the bundled
-{{SKILL_DIR}}/voice/persian/SKILL.md and the fidelity and informal-dialogue rules
-from {{SKILL_DIR}}/voice/humanizer/SKILL.md (v4.0.0). Inputs: {{SOURCE_FILES_AND_SHA256}},
+{{SKILL_DIR}}/../persian/SKILL.md, {{SKILL_DIR}}/../persian-writing/SKILL.md,
+{{SKILL_DIR}}/../avoid-ai-writing/SKILL.md, {{SKILL_DIR}}/../ux-writing/SKILL.md,
+and the fidelity and informal-dialogue rules from
+{{SKILL_DIR}}/voice/humanizer/SKILL.md (v5.0.2). Inputs: {{SOURCE_FILES_AND_SHA256}},
 {{EPISODE_MAP}}, {{IMPORTED_WORKSHEET}}, {{GLOSSARY_AND_SHA256}}, and
 {{STORY_SNAPSHOT}} and {{CONTINUITY_CONTEXT}}. Write the draft to {{DRAFT_WORKSHEET}} and record your
 work in {{ACTIVITY_LOG}}. For Persian, {{SOURCE_TEXT}} is an allowed scratch path.
@@ -119,7 +121,9 @@ For Persian, follow {{SKILL_DIR}}/references/persian-review.md. After checking
 meaning against the source, close it and read the Persian dialogue aloud on its
 own. Check that the language sounds spoken and fits the relationship and scene.
 Recheck proposed rewrites against the source. Apply the bundled
-{{SKILL_DIR}}/voice/persian/SKILL.md and {{SKILL_DIR}}/voice/humanizer/SKILL.md
+{{SKILL_DIR}}/../persian/SKILL.md, {{SKILL_DIR}}/../persian-writing/SKILL.md,
+{{SKILL_DIR}}/../avoid-ai-writing/SKILL.md, {{SKILL_DIR}}/../ux-writing/SKILL.md,
+and {{SKILL_DIR}}/voice/humanizer/SKILL.md
 (v4.0.0) checks; preserve intentional slang, cadence and abrupt speech. Then run:
 revayat-subtitle lint --check --style "{{TARGET_TEXT}}"
 revayat-subtitle lookup --json "{{SOURCE_TEXT}}"
