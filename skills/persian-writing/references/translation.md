@@ -353,7 +353,7 @@ of emotion (P59).
 ## P63 · English images that Persian doesn't use: re-express, don't copy
 A metaphor that works in English can read as nonsense, or as another image, in Persian. Keep the
 meaning (P59) and change the picture, or use plain words.
-- *hands back words combed and shiny* → ✓ «کلمه‌ها را مرتب و تر و تمیز تحویل می‌دهد» ✗ «کلمه‌ها را شانه‌زده و براق …» 
+- *hands back words combed and shiny* → ✓ «کلمه‌ها را مرتب و تر و تمیز تحویل می‌دهد» ✗ «کلمه‌ها را شانه‌زده و براق …»
 - Keep the image when Persian uses the same one: *a heart of stone* → «دلی از سنگ».
 - Abstract words need the same check: *wit* (quick, clever use of words) → «ظرافت کلام» or «بذله‌گویی», not «بدیهه» (improvisation).
 

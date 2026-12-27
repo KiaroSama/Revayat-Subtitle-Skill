@@ -138,25 +138,11 @@ pub(super) fn global_match(
                 continue;
             }
             let baseline = *base_onset.get_or_insert_with(|| {
-                let value = onset_contrast(
-                    &scaled,
-                    &weight_prefix,
-                    duration_ms,
-                    frame_ms,
-                    config.lead_in_ms,
-                    shift,
-                );
+                let value = onset_contrast(&scaled, &weight_prefix, duration_ms, frame_ms, shift);
                 best_onset = value;
                 value
             });
-            let onset = onset_contrast(
-                &scaled,
-                &weight_prefix,
-                duration_ms,
-                frame_ms,
-                config.lead_in_ms,
-                candidate,
-            );
+            let onset = onset_contrast(&scaled, &weight_prefix, duration_ms, frame_ms, candidate);
             let better = onset > best_onset + 1e-7
                 || ((onset - best_onset).abs() <= 1e-7
                     && (corr > best_corr + 1e-7
@@ -249,14 +235,14 @@ fn onset_contrast(
     prefix: &[f64],
     duration_ms: u64,
     frame_ms: u32,
-    lead_in_ms: u64,
     shift_frames: i64,
 ) -> f64 {
     let frame = u64::from(frame_ms.max(1));
     let mut sum = 0.0_f64;
     let mut count = 0_u64;
     for cue in cues {
-        let t = cue.start_ms as i64 + shift_frames * frame as i64 + lead_in_ms as i64;
+        // Align the raw subtitle start directly to speech onset (lead_in_ms is applied later by snap_start).
+        let t = cue.start_ms as i64 + shift_frames * frame as i64;
         if t < 0 || t as u64 >= duration_ms {
             continue;
         }
