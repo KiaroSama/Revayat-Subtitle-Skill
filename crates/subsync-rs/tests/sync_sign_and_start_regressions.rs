@@ -193,17 +193,17 @@ fn pt02_weak_initial_hangover_cannot_override_global_shift_for_free() {
 
 #[test]
 fn pt08_global_match_breaks_hangover_plateau_using_speech_onsets() {
-    // 10 cues whose true start matches +1160 ms speech, with a 420 ms post-speech tail
-    // and slightly wider audio segments that cause box-overlap cross-correlation to plateau early.
+    // 10 cues whose true start matches -1160 ms speech, with a 420 ms post-speech tail
+    // so raw FFT tie-breaking (preferring smaller |shift|) would land near -740 ms without PT-08.
     let mut srt = String::new();
     let mut spans = Vec::new();
     for i in 0..10 {
         let speech_s = 10_000 + i * 5_000;
         let speech_e = speech_s + 2_200;
-        // Include a quiet post-speech hangover tail so shifting -220 ms barely drops overlap.
+        // Include a quiet post-speech hangover tail so shifting +420 ms barely drops overlap.
         spans.push((speech_s, speech_e + 420));
-        let sub_s = speech_s - 1_160;
-        let sub_e = speech_e - 1_160;
+        let sub_s = speech_s + 1_160;
+        let sub_e = speech_e + 1_160;
         srt.push_str(&format!(
             "{}\n00:00:{:02},{:03} --> 00:00:{:02},{:03}\nLine {i}\n\n",
             i + 1,
@@ -226,8 +226,8 @@ fn pt08_global_match_breaks_hangover_plateau_using_speech_onsets() {
     };
     let report = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync");
     assert!(
-        report.global_offset_ms.abs_diff(1_160) <= 20,
-        "expected onset-resolved offset ~1160 ms, got {} ms",
+        report.global_offset_ms.abs_diff(-1_160) <= 20,
+        "expected onset-resolved offset ~-1160 ms, got {} ms",
         report.global_offset_ms
     );
 }
@@ -277,4 +277,59 @@ fn pt11_positioned_battlechat_and_credits_stay_frame_locked_as_signs() {
     assert_eq!(eye.end_ms - eye.start_ms, 2_000);
     assert_eq!(bc.start_ms as i64 - 2_000, report.global_offset_ms);
     assert_eq!(eye.start_ms as i64 - 2_000, report.global_offset_ms);
+}
+
+#[test]
+fn pt08_synthetic_v36_tone_keeps_exact_reference_timing() {
+    // Matches CI's `Compare sync with 3.6 on identical audio` synthetic waveform and SRT cues.
+    let rate = 16_000_u32;
+    let duration_s = 30_usize;
+    let mut pcm = Vec::with_capacity(rate as usize * duration_s);
+    for n in 0..(rate as usize * duration_s) {
+        let t = n as f64 / f64::from(rate);
+        let sample = if (t % 3.0) < 1.2 {
+            let tau = std::f64::consts::TAU;
+            0.1 * ((tau * 400.0 * t).sin() + (tau * 1200.0 * t).sin() + (tau * 2400.0 * t).sin())
+        } else {
+            0.0
+        };
+        pcm.push((sample * 32_767.0).round() as i16);
+    }
+    let mut srt = String::new();
+    for i in 1..10_u64 {
+        let s = 3 * i;
+        let e = 3 * i + 1;
+        srt.push_str(&format!(
+            "{i}\n00:{:02}:{:02},050 --> 00:{:02}:{:02},250\nSpeech\n\n",
+            s / 60,
+            s % 60,
+            e / 60,
+            e % 60
+        ));
+    }
+    let mut doc = SubtitleDocument::parse(&srt, None).expect("parse synthetic srt");
+    let config = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 1_000,
+        max_split_offset_ms: 500,
+        ..SyncConfig::default()
+    };
+    let report =
+        subsync_rs::sync_subtitles_with_pcm(&mut doc, &pcm, rate, &config, None).expect("sync");
+    assert_eq!(report.global_offset_ms, -40);
+    for (idx, cue) in doc.cues.iter().enumerate() {
+        let i = idx as u64 + 1;
+        assert_eq!(
+            cue.start_ms,
+            3_000 * i - 60,
+            "cue {i} start mismatch (global_offset_ms={})",
+            report.global_offset_ms
+        );
+        assert_eq!(
+            cue.end_ms,
+            3_000 * i + 1_450,
+            "cue {i} end mismatch (global_offset_ms={})",
+            report.global_offset_ms
+        );
+    }
 }

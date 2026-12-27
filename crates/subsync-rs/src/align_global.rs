@@ -130,7 +130,7 @@ pub(super) fn global_match(
         let mut best_onset = f64::NEG_INFINITY;
         let mut best_corr = peak;
         for candidate in lo..=hi {
-            if candidate == shift {
+            if candidate.abs_diff(shift) * (frame as u64) < 60 {
                 continue;
             }
             let corr = score(candidate);
@@ -156,7 +156,7 @@ pub(super) fn global_match(
         }
         if let Some(baseline) = base_onset
             && best_shift != shift
-            && best_onset > baseline + 0.04
+            && best_onset > baseline + 0.08
         {
             shift = best_shift;
         }
