@@ -199,12 +199,20 @@ fn convert(args: ConvertArgs, translator_mode: bool, donor_budget: u64) -> Resul
         args.outline.is_finite() && args.shadow.is_finite(),
         "Outline and shadow must be finite numbers"
     );
-    let (primary, _) = load_subtitle(&args.input, TEXT_LIMIT)?;
+    let (mut primary, _) = load_subtitle(&args.input, TEXT_LIMIT)?;
+    let repaired_styles = if args.repair_styles {
+        document::repair_undefined_styles(&mut primary, "Default")
+    } else {
+        Vec::new()
+    };
+    let font_size = args
+        .font_size
+        .unwrap_or_else(|| document::scaled_default_font_size(78, document::play_res_y(&primary)));
     let bold = args.bold || (!args.no_bold && document::source_default_style_is_bold(&primary));
     let style = subtitle_formats::build_ass_style_with_margins(
         "Default".into(),
         Some(json!(args.font)),
-        args.font_size,
+        font_size,
         Some(json!(args.outline)),
         Some(json!(args.shadow)),
         None,
@@ -232,7 +240,12 @@ fn convert(args: ConvertArgs, translator_mode: bool, donor_budget: u64) -> Resul
         let (doc, removed) = subtitle_formats::convert(&primary, &options).map_err(core_error)?;
         (doc, json!({"watermarks_removed": removed.len()}))
     };
-    let payload = document::serialize(&doc, &doc.cues, false).map_err(core_error)?;
+    let has_embedded = doc
+        .sections
+        .iter()
+        .any(|(name, _)| matches!(document::ass_key(name).as_str(), "[fonts]" | "[graphics]"));
+    let remove_fonts = !args.keep_embedded_fonts;
+    let payload = document::serialize(&doc, &doc.cues, remove_fonts).map_err(core_error)?;
     ensure!(
         document::parse(&payload, "ass")
             .map_err(core_error)?
@@ -242,7 +255,13 @@ fn convert(args: ConvertArgs, translator_mode: bool, donor_budget: u64) -> Resul
         "Output cue count changed during serialization"
     );
     publish_bytes(&args.out, payload.as_bytes())?;
-    let mut report = json!({"output": args.out, "cues": doc.cues.len()});
+    let mut report = json!({
+        "output": args.out,
+        "cues": doc.cues.len(),
+        "font_size": font_size,
+        "embedded_fonts_removed": remove_fonts && has_embedded,
+        "repaired_styles": repaired_styles,
+    });
     if let (Some(report), Value::Object(stats)) = (report.as_object_mut(), stats) {
         report.extend(stats);
     }

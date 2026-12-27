@@ -71,7 +71,7 @@ pub(super) fn refine_group_shifts(
             .checked_sub(1)
             .and_then(|index| segments.get(index))
             .filter(|seg| first_start < seg.end_ms);
-        let radius = limit.min(if base_bin >= 0.35 { 900 } else { 1500 });
+        let radius = limit.min(900);
         let low = (global_shift - limit)
             .max(base - radius)
             .max(previous_end as i64 - groups[first].start_ms as i64);
@@ -104,10 +104,8 @@ pub(super) fn refine_group_shifts(
                         continue;
                     }
                     let (raw, cand_bin, cand_onset) = score(candidate);
-                    if candidate.abs_diff(base) > 200
-                        && (base_bin >= 0.35 || open_voiced >= 0.40)
-                        && cand_onset < 0.25
-                    {
+                    // PT-21: Never jump a cue >200 ms onto non-onset noise/neighbor speech.
+                    if candidate.abs_diff(base) > 200 && cand_onset < 0.25 {
                         continue;
                     }
                     if cand_bin < base_bin + 0.12 {

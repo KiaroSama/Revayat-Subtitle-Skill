@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.9.1"
+  version: "3.9.2"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -120,13 +120,9 @@ the importer excludes only its own active staging tree, never unrelated folders
 whose names happen to look like staging directories. Read [subtitle-formats.md](references/subtitle-formats.md) for format
 boundaries and [workflow.md](references/workflow.md) for the working files.
 
-Inspect ASS attachment sections for actual embedded font data. If fonts are
-embedded and the user has not already explicitly chosen for this batch, ask:
-**"Should I remove the embedded fonts, or keep them?"** In a Persian conversation:
-**«فونت‌های جاسازی‌شده را حذف کنم یا نگه دارم؟»** Record the answer and set
-`font_policy` accordingly. Keep fonts intact while waiting; continue independent
-editorial work, but resolve the choice before final delivery. Do not ask when
-there are no embedded fonts, and do not repeat an already answered question.
+Inspect ASS attachment sections (`[Fonts]` and `[Graphics]`) for embedded font or graphic data.
+`revayat-subtitle convert` strips embedded `[Fonts]` and `[Graphics]` **by default** to avoid bloated subtitle files.
+Keep embedded fonts only when the user explicitly asks to keep them (pass `--keep-embedded-fonts` or set `font_policy: keep`), and record the font names and decision in the activity log.
 
 ## Step 3: Research and lock the names
 
@@ -190,9 +186,7 @@ Translate readable signs and lyrics while preserving vector paths and controls.
 
 Remove only verified advertisements, empty display lines and hidden comments.
 Prune unused styles, retaining a style referenced only by `\rStyle`.
-**Embedded fonts require the user's choice when present**, as specified in step 2.
-Keep them intact until that choice is known; use `font_policy: remove` only for
-an explicit removal answer. This is independent of unused-style cleanup.
+Embedded `[Fonts]` and `[Graphics]` are stripped by default during `convert` (`font_policy: remove`); keep them only on explicit user request (`--keep-embedded-fonts` / `font_policy: keep`). Audit all non-dialogue styles (`Main top`, `Credit`, `THKHCredit*`, etc.) and Persian credit labels (`ترجمان`, `مترجمان`, `تیم ترجمه`, `کاری از تیم`, `دنیای انیمه`, translator handles) while keeping Translator Notes (`TR`) and real story signs.
 
 **Continue when:** every candidate cue has an informed decision, target text is
 complete, donor links are meaningful, and all timing/structural edits are explained.
@@ -219,8 +213,9 @@ It removes verified fansub watermarks, unused styles and hidden comments, enforc
 Persian ZWNJ (نیم‌فاصله) without touching override tags, balances long display lines
 with explicit `\N` breaks (up to 42 visible characters per line), and removes hidden direction controls from display text.
 Output defaults to ASS
-using bundled `B Koodak` (`assets/fonts/BKOODB.TTF`) at size `110`, with outline and
-shadow `2` and margins `10,10,10`. The Default style is non-bold unless the source
+using bundled `B Koodak` (`assets/fonts/BKOODB.TTF`) at size `78` for `PlayResY=1080`,
+scaled automatically to each script's `PlayResY` (`52` at `720p`, `35` at `480p`), with outline and
+shadow `2` and margins `10,10,10`. Pass `--font-size` to override and `--repair-styles` when a fansub references undefined styles. Always verify single-line and wide 2-line dialogue frames with `-copyts` rendered PNGs for every distinct `PlayResY` in the batch (about 6–8% frame height per line, never filling the screen or clipping edges). The Default style is non-bold unless the source
 Default style is bold or the user overrides it (such as a reference style from
 already-fixed episodes). **Never** emit hidden bidi controls (`U+200E`, `U+200F`,
 `U+202A`–`U+202E`, `U+2066`–`U+2069`) into `.ass` or `.srt` files; converted

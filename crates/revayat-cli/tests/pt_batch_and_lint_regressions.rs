@@ -251,3 +251,161 @@ fn pt10_sync_batch_pairs_single_digit_season_dash_and_lowercase_e() -> Result<()
     assert_eq!(pairs[1]["episode"], "S02E12");
     Ok(())
 }
+
+#[test]
+fn pt17_convert_strips_embedded_fonts_by_default_and_honors_keep_flag() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("with_fonts.ass");
+    let stripped = dir.path().join("stripped.ass");
+    let kept = dir.path().join("kept.ass");
+    let ass = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,B Koodak,78,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
+        "[Fonts]\nfontname: TestFont_0.ttf\nAAAA\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,سلام دنیا.\n",
+    );
+    fs::write(&input, ass)?;
+
+    let out_strip = cli(
+        dir.path(),
+        &[
+            "convert",
+            input.to_str().unwrap(),
+            "--out",
+            stripped.to_str().unwrap(),
+        ],
+    )?;
+    assert!(
+        out_strip.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out_strip.stderr)
+    );
+    let report_strip: Value = serde_json::from_slice(&out_strip.stdout)?;
+    assert_eq!(report_strip["embedded_fonts_removed"], true);
+    let stripped_text = fs::read_to_string(&stripped)?;
+    assert!(!stripped_text.contains("[Fonts]"));
+    assert!(!stripped_text.contains("TestFont_0.ttf"));
+
+    let out_keep = cli(
+        dir.path(),
+        &[
+            "convert",
+            input.to_str().unwrap(),
+            "--out",
+            kept.to_str().unwrap(),
+            "--keep-embedded-fonts",
+        ],
+    )?;
+    assert!(
+        out_keep.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out_keep.stderr)
+    );
+    let report_keep: Value = serde_json::from_slice(&out_keep.stdout)?;
+    assert_eq!(report_keep["embedded_fonts_removed"], false);
+    assert!(fs::read_to_string(&kept)?.contains("[Fonts]"));
+    Ok(())
+}
+
+#[test]
+fn pt20_convert_scales_default_font_size_to_play_res_y() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (res_x, res_y, expected_fs) in [(1920, 1080, 78), (1280, 720, 52), (852, 480, 35)] {
+        let input = dir.path().join(format!("in_{res_y}.ass"));
+        let out = dir.path().join(format!("out_{res_y}.ass"));
+        let ass = format!(
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: {res_x}\nPlayResY: {res_y}\n\
+            [V4+ Styles]\n\
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: Default,Arial,35,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+            [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,سلام.\n"
+        );
+        fs::write(&input, ass)?;
+        let res = cli(
+            dir.path(),
+            &[
+                "convert",
+                input.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+            ],
+        )?;
+        assert!(
+            res.status.success(),
+            "{}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        let report: Value = serde_json::from_slice(&res.stdout)?;
+        assert_eq!(report["font_size"], expected_fs, "PlayResY={res_y}");
+        let body = fs::read_to_string(&out)?;
+        assert!(
+            body.contains(&format!("Style: Default RTL,B Koodak,{expected_fs},")),
+            "expected scaled Default RTL font size {expected_fs} in:\n{body}"
+        );
+    }
+    // Explicit --font-size overrides scaling.
+    let explicit_out = dir.path().join("explicit.ass");
+    let res = cli(
+        dir.path(),
+        &[
+            "convert",
+            dir.path().join("in_480.ass").to_str().unwrap(),
+            "--out",
+            explicit_out.to_str().unwrap(),
+            "--font-size",
+            "60",
+        ],
+    )?;
+    assert!(res.status.success());
+    let report: Value = serde_json::from_slice(&res.stdout)?;
+    assert_eq!(report["font_size"], 60);
+    Ok(())
+}
+
+#[test]
+fn pt15_pt16_convert_repair_styles_and_main_variants_get_rtl_guard() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("fansub.ass");
+    let out = dir.path().join("repaired.ass");
+    let ass = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,Arial,78,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:03.00,main,,0,0,0,,سلام خوبی؟\n",
+        "Dialogue: 0,0:00:04.00,0:00:06.00,Main - Top,,0,0,0,,بالای صفحه.\n",
+        "Dialogue: 0,0:00:07.00,0:00:09.00,Flashback - Italics,,0,0,0,,خاطره قدیمی.\n",
+    );
+    fs::write(&input, ass)?;
+    let res = cli(
+        dir.path(),
+        &[
+            "convert",
+            input.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--repair-styles",
+        ],
+    )?;
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let report: Value = serde_json::from_slice(&res.stdout)?;
+    let repaired = report["repaired_styles"]
+        .as_array()
+        .expect("repaired_styles");
+    assert_eq!(repaired.len(), 3, "{report}");
+    let body = fs::read_to_string(&out)?;
+    assert!(body.contains("Style: main RTL,"), "{body}");
+    assert!(body.contains("Style: Main - Top RTL,"), "{body}");
+    assert!(body.contains("Style: Flashback - Italics RTL,"), "{body}");
+    assert_eq!(body.matches("{\\fe-1}").count(), 3, "{body}");
+    Ok(())
+}

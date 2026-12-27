@@ -82,7 +82,7 @@ fn abbreviated_layout_keeps_generated_options_and_other_styles() -> Result<()> {
             &["--bold", "--margin-l", "27", "--margin-v", "5"],
         )?;
         for (field, expected) in [
-            ("fontsize", "110"),
+            ("fontsize", "78"),
             ("fontname", "B Koodak"),
             ("bold", "-1"),
             ("outline", "2"),
@@ -224,7 +224,7 @@ fn reviewed_workspace_adds_complete_srt_style_then_merges_a_compatible_ass_donor
     let edition = parse(&fs::read_to_string(file)?, "ass").map_err(|e| anyhow!(e))?;
     for (field, value) in [
         ("fontname", "B Koodak"),
-        ("fontsize", "110"),
+        ("fontsize", "78"),
         ("bold", "0"),
         ("outline", "2"),
         ("shadow", "2"),

@@ -160,24 +160,30 @@ fn local_shifts<T: Copy + Into<f64>>(
         .filter(|&states| states <= 32_000_000)
         .ok_or_else(|| SyncError::Subtitle("too many cue and offset combinations".into()))?;
     let mut traceback = vec![0_u32; states];
-    // Favor global.shift slightly at cue 1 against weak hangover without blocking true 50/50 mid-episode cuts.
-    let mut previous: Vec<f64> = offsets
-        .iter()
-        .map(|&shift| {
-            if shift == global.shift {
-                0.0
-            } else {
-                -0.5_f64.min(penalty)
-            }
-        })
-        .collect();
-    let mut current = vec![0.0_f64; n];
     let is_sign = |index: usize| {
         sign_flags
             .and_then(|flags| flags.get(index))
             .copied()
             .unwrap_or(false)
     };
+    // PT-14: Scale step-0 departure bias with episode size so weak BGM bleed cannot
+    // drag an entire 350-cue episode off global.shift without blocking real 50/50 cuts.
+    let dialogue_groups = groups
+        .iter()
+        .filter(|g| order[g.first..g.end].iter().any(|&i| !is_sign(i)))
+        .count();
+    let start_bias = 0.5_f64.max(0.04 * dialogue_groups as f64).min(penalty);
+    let mut previous: Vec<f64> = offsets
+        .iter()
+        .map(|&shift| {
+            if shift == global.shift {
+                0.0
+            } else {
+                -start_bias
+            }
+        })
+        .collect();
+    let mut current = vec![0.0_f64; n];
     let better = |i: usize, j: usize, scores: &[f64]| {
         scores[i] > scores[j] + 1e-9
             || ((scores[i] - scores[j]).abs() <= 1e-9

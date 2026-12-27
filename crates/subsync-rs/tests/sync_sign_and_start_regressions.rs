@@ -333,3 +333,95 @@ fn pt08_synthetic_v36_tone_keeps_exact_reference_timing() {
         );
     }
 }
+
+#[test]
+fn pt14_heavy_bgm_bleed_cannot_drag_whole_episode_off_global_shift() {
+    // 200 cues with global peak at +160 ms, plus slight weak BGM bleed early that
+    // could only yield tiny per-cue correlation gain if step-0 bias were flat 0.5.
+    let mut srt = String::new();
+    let mut spans = Vec::new();
+    for i in 0..200_u64 {
+        let speech_s = 5_000 + i * 5_000;
+        let speech_e = speech_s + 2_000;
+        spans.push((speech_s, speech_e));
+        // Add tiny 30 ms pre-bleed before speech so shifting -200 ms touches weak frames.
+        let sub_s = speech_s - 160;
+        let sub_e = speech_e - 160;
+        srt.push_str(&format!(
+            "{}\n{:02}:{:02}:{:02},{:03} --> {:02}:{:02}:{:02},{:03}\nLine {i}\n\n",
+            i + 1,
+            sub_s / 3_600_000,
+            (sub_s / 60_000) % 60,
+            (sub_s / 1_000) % 60,
+            sub_s % 1_000,
+            sub_e / 3_600_000,
+            (sub_e / 60_000) % 60,
+            (sub_e / 1_000) % 60,
+            sub_e % 1_000,
+        ));
+    }
+    let mut doc = SubtitleDocument::parse(&srt, None).expect("parse srt");
+    let mut vad = build_vad(1_010_000, &spans);
+    for i in 0..200_u64 {
+        let b_start = (5_000 + i * 5_000 - 200) / 10;
+        for f in b_start..(b_start + 20) {
+            vad.probability[f as usize] = 0.51;
+            vad.activity[f as usize] = 1;
+        }
+    }
+    let config = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 2_000,
+        max_split_offset_ms: 1_000,
+        snap_ms: 0,
+        end_adjust_ms: 0,
+        ..SyncConfig::default()
+    };
+    let report = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync");
+    assert!(
+        report.split_segments[0]
+            .shift_ms
+            .abs_diff(report.global_offset_ms)
+            <= 20,
+        "step-0 bias failed to anchor body to global_offset_ms={}: {:?}",
+        report.global_offset_ms,
+        report.split_segments.first()
+    );
+}
+
+#[test]
+fn pt21_quiet_isolated_cue_never_jumps_onto_distant_non_onset_noise() {
+    // 8 clear cues aligned at 0 ms, plus 1 quiet whispered cue near a weak background hum
+    // 600 ms away (no sharp speech onset).
+    let mut srt = String::new();
+    let mut spans = Vec::new();
+    for i in 0..8_u64 {
+        let s = 5_000 + i * 6_000;
+        spans.push((s, s + 2_000));
+        srt.push_str(&format!(
+            "{}\n00:00:{:02},000 --> 00:00:{:02},000\nTalk {i}\n\n",
+            i + 1,
+            s / 1_000,
+            (s + 2_000) / 1_000
+        ));
+    }
+    // Whispered cue at 54_000..55_000, with continuous flat noise spanning 52_500..54_500 (no onset).
+    spans.push((52_500, 54_500));
+    srt.push_str("9\n00:00:54,000 --> 00:00:55,000\n...\n\n");
+    let mut doc = SubtitleDocument::parse(&srt, None).expect("parse srt");
+    let vad = build_vad(60_000, &spans);
+    let config = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 1_000,
+        max_split_offset_ms: 1_000,
+        snap_ms: 0,
+        end_adjust_ms: 0,
+        ..SyncConfig::default()
+    };
+    let _ = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync");
+    assert!(
+        doc.cues[8].start_ms.abs_diff(54_000) <= 200,
+        "quiet cue jumped too far: {}",
+        doc.cues[8].start_ms
+    );
+}

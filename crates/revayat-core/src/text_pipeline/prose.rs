@@ -294,17 +294,25 @@ pub(super) fn watermark_prepared(
     let credit = pattern!(
         FancyRegex,
         format!(
-            r"\A(?:زیرنویس از|ترجمه و تنظیم|تنظیم و ترجمه|مترجم *:|تقدیم به نگاه|sync(?:ed)? and corrected by|subtitles by|captioned by|encoded by|downloaded from|support us and become vip|advertise your product)(?![{WORD}])"
+            r"\A(?:زیرنویس از|ترجمه و تنظیم|تنظیم و ترجمه|ترجمه از|کاری از تیم ترجمه ی?|کاری از تیم|تیم ترجمه ی?|مترجم(?:ان)? *:?|ترجمان *:?|تقدیم به نگاه|sync(?:ed)? and corrected by|subtitles by|captioned by|encoded by|downloaded from|support us and become vip|advertise your product)(?![{WORD}])"
         )
     );
     let credit = word_pattern(credit, runtime_word_class)?;
     let site = pattern!(
         FancyRegex,
         format!(
-            r"\A(?:addic7ed|opensubtitles|subscene|yify|yts|shine021|farsisubtitle|worldsubtitle|subf2m|کانال تلگرام|ساب ?تایتل|فارس ?ساب|موویکو|دیجی ?موویز|زارفیل|سافت ?ساب)(?![{WORD}])(?:\.[a-z]{{2,}}(?:/{AD_PATH}*)?)?\z"
+            r"\A(?:addic7ed|opensubtitles|subscene|yify|yts|shine021|farsisubtitle|worldsubtitle|subf2m|کانال تلگرام|ساب ?تایتل|فارس ?ساب|موویکو|دیجی ?موویز|زارفیل|سافت ?ساب|دنیای انیمه|انیم ?ورلد|animworld)(?![{WORD}])(?:\.[a-z]{{2,}}(?:/{AD_PATH}*)?)?\z"
         )
     );
     let site = word_pattern(site, runtime_word_class)?;
+    let persian_promo_phrase = pattern!(
+        Regex,
+        r"\A(?:.*دنیای انیمه.*تقدیم می ?کند|کاری از تیم ترجمه ?ی? (?:\S+ ){0,4}\S+|ترجمه از (?:\S+ ){0,4}\S+)\z"
+    );
+    let handle_team = pattern!(
+        Regex,
+        r"\A(?:[a-z0-9_]*\d[a-z0-9_]* *& *[a-z0-9_]+|[a-z0-9_]+ *& *[a-z0-9_]*\d[a-z0-9_]*)(?: *& *[a-z0-9_]+)*\z"
+    );
     let attribution = pattern!(Regex, r"\A[\p{L}\p{N}_@]+(?:[.'’+-][\p{L}\p{N}_@]+)*\.?\z");
     let attribution = match runtime_word_class {
         Some(word) => Cow::Owned(
@@ -331,7 +339,7 @@ pub(super) fn watermark_prepared(
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
-        let line = line.trim_matches(|c| " .!«»[]():-•".contains(c));
+        let line = line.trim_matches(|c| " .!«»\"'[]():-•".contains(c));
         if line.is_empty() {
             continue;
         }
@@ -339,13 +347,16 @@ pub(super) fn watermark_prepared(
             && (!line.starts_with("deluxe media") || line == "deluxe media")
         {
             0
-        } else if credit_line(line, &credit, &attribution)? {
+        } else if (matches!(line, "ترجمان" | "مترجمان" | "مترجم"))
+            || credit_line(line, &credit, &attribution)?
+            || persian_promo_phrase.is_match(line)
+        {
             1
         } else if site.is_match(line).map_err(regex_error)?
             || matches!(line, "اپلیکیشن" | "وب سایت" | "وبسایت")
         {
             2
-        } else if handle.is_match(line) {
+        } else if handle.is_match(line) || handle_team.is_match(line) {
             3
         } else if link.is_match(line) {
             4
@@ -376,5 +387,35 @@ mod tests {
         let actual =
             normalize(&source, None).expect("long literal prefix must not exhaust regex budget");
         assert_eq!(actual, format!("{prefix}می‌روم کتاب‌ها خانه‌ام همچنین"));
+    }
+
+    #[test]
+    fn pt18_persian_fansub_watermarks_detected_without_touching_dialogue() {
+        for credit in [
+            r"{\c&H0000FF&\3c&HFFFFFF&\fnArial\fs28}:{\fn}ترجمان{\fnArial\fs28}",
+            "مترجمان",
+            "\"دنیای انیمه با افتخار تقدیم می‌کند\"",
+            "\"کاری از تیم ترجمه‌ی دنیای انیمه\"",
+            "30n & Aminpar30",
+            "Aminpar30 & Wjm30",
+            "Aminpar30 & eziore",
+            "@AWSub\\N@AWForum",
+        ] {
+            let reason = watermark(credit, "ass").expect("watermark check");
+            assert!(!reason.is_empty(), "expected watermark for {credit:?}");
+        }
+        for dialogue in [
+            "او مترجم پادشاه است.",
+            "ما تیم خوبی هستیم.",
+            "سرت رو تقدیم پادشاهی می‌کنم.",
+            "Tom & Jerry",
+            "ترجمان واقعی یک هنر است.",
+        ] {
+            let reason = watermark(dialogue, "ass").expect("dialogue check");
+            assert!(
+                reason.is_empty(),
+                "false positive watermark {reason:?} for {dialogue:?}"
+            );
+        }
     }
 }

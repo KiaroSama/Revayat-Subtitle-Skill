@@ -14,7 +14,7 @@ use std::collections::HashSet;
 pub const ASS_FIELDS: &str =
     "Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text";
 pub const STYLE_FIELDS: &str = "Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding";
-pub const DEFAULT_STYLE: &str = "Default,B Koodak,110,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1";
+pub const DEFAULT_STYLE: &str = "Default,B Koodak,78,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1";
 
 pub use super::timing::{effective_times, timecode, timestamp};
 
@@ -176,7 +176,9 @@ pub fn serialize(doc: &Document, cues: &[Cue], remove_fonts: bool) -> Result<Str
     let mut out = Vec::new();
     for (section, lines) in &doc.sections {
         let key = ass_key(section);
-        if key == "[aegisub project garbage]" || (remove_fonts && key == "[fonts]") {
+        if key == "[aegisub project garbage]"
+            || (remove_fonts && matches!(key.as_str(), "[fonts]" | "[graphics]"))
+        {
             continue;
         }
         out.push(section.clone());
@@ -308,8 +310,81 @@ pub(crate) fn is_persian_dialogue_style(style: &str, generated_style: &str) -> b
             | "italics_top"
             | "flashback"
             | "flashback_italics"
+            | "flashback - top"
+            | "flashback - italics"
+            | "flashback_italics_top"
+            | "main"
+            | "main - top"
+            | "main - italics"
+            | "main_italics_top"
             | "narration"
+            | "top"
     ) || low.starts_with("default ")
+}
+
+/// Parse PlayResY from `[Script Info]`, defaulting to 1080 when missing or invalid.
+pub fn play_res_y(doc: &Document) -> i64 {
+    doc.sections
+        .iter()
+        .find(|(name, _)| ass_key(name) == "[script info]")
+        .and_then(|(_, lines)| {
+            lines.iter().find_map(|line| {
+                let trimmed = ass_line_start(line).trim();
+                let (key, val) = trimmed.split_once(':')?;
+                ass_key(key.trim())
+                    .eq("playresy")
+                    .then(|| val.trim().parse::<i64>().ok())?
+                    .filter(|&v| v > 0)
+            })
+        })
+        .unwrap_or(1080)
+}
+
+/// Scale a 1080p baseline ASS font size proportionally to script PlayResY.
+pub fn scaled_default_font_size(base_1080: i64, play_res_y: i64) -> i64 {
+    let clamped_y = play_res_y.clamp(240, 4320) as f64;
+    ((base_1080 as f64) * clamped_y / 1080.0).round().max(14.0) as i64
+}
+
+/// Add fallback Style rows for any ASS style referenced by cues but missing from `[V4+ Styles]`.
+pub fn repair_undefined_styles(doc: &mut Document, fallback_style: &str) -> Vec<String> {
+    if doc.kind != "ass" {
+        return Vec::new();
+    }
+    let Some(base_row) = doc
+        .styles
+        .get(fallback_style)
+        .or_else(|| doc.styles.get("Default"))
+        .or_else(|| doc.styles.values().next())
+        .cloned()
+    else {
+        return Vec::new();
+    };
+    let name_idx = doc.style_fields.iter().position(|f| f == "name");
+    let align_idx = doc.style_fields.iter().position(|f| f == "alignment");
+    let mut repaired = Vec::new();
+    for cue in &doc.cues {
+        let Ok(refs) = style_references(cue) else {
+            continue;
+        };
+        for name in refs {
+            if doc.styles.contains_key(&name) {
+                continue;
+            }
+            let mut row = base_row.clone();
+            if let Some(i) = name_idx {
+                row[i] = name.clone();
+            }
+            if let Some(i) = align_idx
+                && name.to_ascii_lowercase().contains("top")
+            {
+                row[i] = "8".into();
+            }
+            doc.styles.insert(name.clone(), row);
+            repaired.push(name);
+        }
+    }
+    repaired
 }
 
 pub(crate) fn use_rtl_dialogue_style(

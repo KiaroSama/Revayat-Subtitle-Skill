@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.9.2] - 2026-12-28
+
+- **Default embedded font stripping (`revayat-core`, `revayat-cli`, `PT-17`):** strip both `[Fonts]` and `[Graphics]` sections by default during `convert` to prevent bloated subtitle files, adding opt-in `--keep-embedded-fonts` and reporting `embedded_fonts_removed` in JSON output. Updated `skills/revayat-subtitle/SKILL.md` to match.
+- **Persian fansub watermark detection (`revayat-core`, `PT-18`):** detect and strip Persian fansub credits including `ترجمان`, `مترجمان`, `مترجم`, `تیم ترجمه`, `کاری از تیم ترجمه`, `دنیای انیمه`, `با افتخار تقدیم می‌کند`, and digit-bearing handle teams (`30n & Aminpar30`, `Aminpar30 & eziore`), while preserving Translator Notes (`TR`) and real story dialogue.
+- **Resolution-scaled default font size (`revayat-core`, `revayat-cli`, `PT-20`):** lower `DEFAULT_STYLE` from `110` to `78` at `PlayResY=1080` and scale automatically to each script's `PlayResY` (`52` at `720p`, `35` at `480p`, `26` at `360p`) when `--font-size` is omitted. Updated visual QA rules to require multi-frame `-copyts` renders covering single-line and wide 2-line dialogue for every distinct `PlayResY`.
+- **Expanded dialogue styles & style repair (`revayat-core`, `revayat-cli`, `PT-15`, `PT-16`):** extend `is_persian_dialogue_style` to `Main*`, `Flashback - *`, `main`, and `top`; add `--repair-styles` to clone fallback `Style:` rows (alignment `8` for `*top*`) when fansub scripts reference undefined styles.
+- **Heavy-BGM & quiet-whisper sync hardening (`subsync-rs`, `PT-14`, `PT-21`):** scale step-0 departure bias in `local_shifts` with dialogue group count (capped at `penalty`) so weak BGM bleed cannot drag an entire episode off `global.shift`; require `cand_onset >= 0.25` unconditionally when jumping `>200 ms` in `align_cue.rs` and cap quiet-cue refinement radius at `900 ms`.
+- **Context-aware register rules (`PT-19`):** explicitly instruct reviewers and agents to preserve intentional literary, prophetic, book-reading, narration, broadcast, royal, mentor, and deadpan-AI register instead of blindly colloquializing every formal line.
+
 ## [3.9.1] - 2026-12-27
 
 - **Onset-aware global plateau tie-breaking (`subsync-rs`, `PT-08`):** break near-peak FFT box-overlap plateaus (`score(c) >= peak - 0.025`, within ±600 ms) using cue-start speech onset contrast (`post[0..200ms] - pre[-150..0ms]`), switching only when onset contrast improves by more than `0.04`. Keeps sharp synthetic peaks byte-identical to `v3.6.0`.

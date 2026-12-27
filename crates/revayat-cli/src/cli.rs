@@ -199,8 +199,8 @@ pub struct ConvertArgs {
     pub out: PathBuf,
     #[arg(long, default_value = "B Koodak")]
     pub font: String,
-    #[arg(long, default_value_t = 110, allow_negative_numbers = true)]
-    pub font_size: i64,
+    #[arg(long, allow_negative_numbers = true)]
+    pub font_size: Option<i64>,
     #[arg(long, default_value_t = 2.0, allow_negative_numbers = true)]
     pub outline: f64,
     #[arg(long, default_value_t = 2.0, allow_negative_numbers = true)]
@@ -219,6 +219,10 @@ pub struct ConvertArgs {
     pub max_chars: i64,
     #[arg(long)]
     pub keep_watermarks: bool,
+    #[arg(long)]
+    pub keep_embedded_fonts: bool,
+    #[arg(long)]
+    pub repair_styles: bool,
     #[arg(long)]
     pub no_zwnj: bool,
     #[arg(long, default_value = "rtl", value_parser = ["rtl", "ltr"])]

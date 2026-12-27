@@ -17,6 +17,9 @@ Close the source and read the Persian aloud in scene order. Everyday dialogue sh
 | Friends talking at home | A direct, familiar line without written-language phrasing. |
 | A student addressing a teacher | Natural spoken Persian with the source's degree of respect. |
 | An announcement read aloud | A formal voice if the announcement is formal in the source. |
+| Book reading, prophecy, narration, royal court, mentor, deadpan AI | **Intentional formal or literary Persian.** Never blindly colloquialize these cues. |
+
+Before rewriting any formal line into spoken Persian, check the speaker's role and scene context. Only rewrite abrupt, translator-caused written forms in casual dialogue; preserve deliberate literary, prophetic, book-reading, broadcast, mentor, royal, or AI register.
 
 These examples assume ordinary dialogue. Keep formal language when it carries meaning, such as a courtly form of address.
 

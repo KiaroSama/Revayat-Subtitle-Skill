@@ -148,7 +148,14 @@ fn convert_preserves_json_and_refuses_to_replace_output() -> Result<()> {
     assert_code(&output, 0);
     assert_eq!(
         serde_json::from_slice::<Value>(&output.stdout)?,
-        json!({"output":"converted clip.ass", "cues":1, "watermarks_removed":0})
+        json!({
+            "output": "converted clip.ass",
+            "cues": 1,
+            "font_size": 78,
+            "embedded_fonts_removed": false,
+            "repaired_styles": [],
+            "watermarks_removed": 0
+        })
     );
     let path = scratch.path().join("converted clip.ass");
     let original = fs::read(&path)?;
@@ -234,7 +241,7 @@ fn ass_style_defaults_preserve_source_bold_and_accept_overrides() -> Result<()> 
     };
     assert_code(&convert("convert", "input.srt", "plain.ass", &[])?, 0);
     let plain = style("plain.ass")?;
-    assert_eq!(plain[0..2], ["B Koodak", "110"]);
+    assert_eq!(plain[0..2], ["B Koodak", "78"]);
     assert_eq!(plain[6], "0");
     assert_eq!(plain[15..21], ["2", "2", "2", "10", "10", "10"]);
     let flags = [

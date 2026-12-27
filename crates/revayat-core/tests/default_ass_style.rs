@@ -5,7 +5,7 @@ use revayat_core::subtitle_formats::{
 };
 use serde_json::json;
 
-const STYLE: &str = "Default,B Koodak,110,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1";
+const STYLE: &str = "Default,B Koodak,78,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1";
 
 #[test]
 fn default_style_and_source_bold() -> Result<(), String> {
@@ -39,7 +39,7 @@ fn custom_margins_must_be_nonnegative() {
         build_ass_style_with_margins(
             "Default".into(),
             None,
-            110,
+            78,
             None,
             None,
             None,

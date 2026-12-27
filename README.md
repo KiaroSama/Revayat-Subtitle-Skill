@@ -26,7 +26,7 @@
 
 Revayat Subtitle is a skill for translating and reviewing subtitles, with tools to convert ASS and SRT, check rendered frames, and align cues to dialogue audio. Persian is the default translation language. The final ZIP contains the reviewed episode subtitles; the series glossary is delivered separately.
 
-Version `3.9.1` ships one Rust executable, `revayat-subtitle`, with built-in sync. The project uses Rust `1.101.0`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
+Version `3.9.2` ships one Rust executable, `revayat-subtitle`, with built-in sync. The project uses Rust `1.101.0`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
 
 ## Install
 
@@ -95,7 +95,7 @@ revayat-subtitle sync --wav "Episode 01 dialogue.wav" --in "original.ass" --out 
 
 ## Subtitle formats
 
-The default Persian ASS style uses `B Koodak` at size `110` on a 1920×1080 canvas, with outline and shadow `2` and left, right, and vertical margins of `10`. New styles are non-bold unless the source ASS Default style is bold or you set `--bold`; use `--no-bold` to override a bold source. Generated Persian text uses logical order without hidden direction controls. Conversion preserves speaker dashes, repairs intra-word `RLM` to ZWNJ, and moves reversed leading punctuation to the logical end. The converter preserves supported ASS styling and effects, normalizes Persian letters and ZWNJ, and wraps at phrase boundaries without splitting tags. It logs unmistakable credit removals and keeps ambiguous dialogue. Use `--keep-watermarks` to retain credits.
+The default Persian ASS style uses `B Koodak` at size `78` on a 1920×1080 canvas, scaled automatically to each script's `PlayResY` (`52` at 720p, `35` at 480p), with outline and shadow `2` and left, right, and vertical margins of `10`. Pass `--font-size` to override and `--repair-styles` to add fallback rows for undefined fansub styles. Embedded `[Fonts]` and `[Graphics]` sections are stripped by default (pass `--keep-embedded-fonts` to keep them). New styles are non-bold unless the source ASS Default style is bold or you set `--bold`; use `--no-bold` to override a bold source. Generated Persian text uses logical order without hidden direction controls. Conversion preserves speaker dashes, repairs intra-word `RLM` to ZWNJ, and moves reversed leading punctuation to the logical end. The converter preserves supported ASS styling and effects, normalizes Persian letters and ZWNJ, and wraps at phrase boundaries without splitting tags. It logs unmistakable credit removals (including Persian fansub credits like `ترجمان`, `مترجمان`, and `دنیای انیمه`) and keeps ambiguous dialogue and Translator Notes. Use `--keep-watermarks` to retain credits.
 
 ```text
 revayat-subtitle convert "episode.srt" --out "episode.ass"
