@@ -11,6 +11,7 @@ pub mod document;
 mod markup;
 mod model;
 mod srt;
+mod style_calibration;
 #[cfg(test)]
 mod tests;
 mod timing;
@@ -173,8 +174,12 @@ pub fn build_ass_style_with_margins(
             .ok_or_else(|| format!("TypeError: must be real number, not {}", pytype(v)))
     };
     let font_size = fontsize as f64;
-    let outline = outline.as_ref().map_or(Ok(2.0), number)?;
-    let shadow = shadow.as_ref().map_or(Ok(2.0), number)?;
+    let outline = outline
+        .as_ref()
+        .map_or(Ok(document::DEFAULT_OUTLINE_SHADOW_1080), number)?;
+    let shadow = shadow
+        .as_ref()
+        .map_or(Ok(document::DEFAULT_OUTLINE_SHADOW_1080), number)?;
     if font_size <= 0.0 || [outline, shadow].iter().any(|n| !n.is_finite() || *n < 0.0) {
         return Err(invalid(
             "ASS font size must be positive and outline/shadow must be nonnegative finite numbers",
@@ -337,6 +342,7 @@ pub fn srt_document_to_ass(
         strip_watermarks,
         wrap_lines,
         max_chars,
+        ..Options::default()
     };
     let (doc, removed) =
         conversion::srt_document_to_ass(&doc, x.unwrap_or(1920), y.unwrap_or(1080), &options)?;
@@ -360,6 +366,7 @@ pub fn ass_document_to_ass(
         strip_watermarks,
         wrap_lines,
         max_chars,
+        ..Options::default()
     };
     let (doc, removed) = conversion::ass_document_to_ass(&doc(&value, "kind")?, &options)?;
     Ok(json!({"$tuple":[doc_value(doc),removed]}))
@@ -397,6 +404,7 @@ pub fn build_translator_ass(
         strip_watermarks,
         wrap_lines,
         max_chars,
+        ..Options::default()
     };
     let (doc, counts) =
         conversion::build_translator_ass(&primary, &parsed, include_comments, &options)?;

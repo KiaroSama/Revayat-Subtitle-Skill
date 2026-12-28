@@ -263,7 +263,11 @@ pub fn donor(
     let mut candidate = base.clone();
     if donor.kind == "srt" {
         if !candidate.styles.contains_key("Default") {
-            let template = ass_template(None, "", 1920, 1080)?;
+            let calibrated = crate::subtitle_formats::document::calibrated_default_style(
+                crate::subtitle_formats::document::play_res_y(&candidate),
+                crate::subtitle_formats::document::scaled_border_and_shadow(&candidate),
+            );
+            let template = ass_template(Some(&calibrated), "", 1920, 1080)?;
             let default = template
                 .styles
                 .get("Default")

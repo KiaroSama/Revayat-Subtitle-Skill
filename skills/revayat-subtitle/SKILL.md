@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.9.2"
+  version: "3.9.3"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -213,11 +213,23 @@ It removes verified fansub watermarks, unused styles and hidden comments, enforc
 Persian ZWNJ (نیم‌فاصله) without touching override tags, balances long display lines
 with explicit `\N` breaks (up to 42 visible characters per line), and removes hidden direction controls from display text.
 Output defaults to ASS
-using bundled `B Koodak` (`assets/fonts/BKOODB.TTF`) at size `78` for `PlayResY=1080`,
-scaled automatically to each script's `PlayResY` (`52` at `720p`, `35` at `480p`), with outline and
-shadow `2` and margins `10,10,10`. Pass `--font-size` to override and `--repair-styles` when a fansub references undefined styles. Always verify single-line and wide 2-line dialogue frames with `-copyts` rendered PNGs for every distinct `PlayResY` in the batch (about 6–8% frame height per line, never filling the screen or clipping edges). The Default style is non-bold unless the source
-Default style is bold or the user overrides it (such as a reference style from
-already-fixed episodes). **Never** emit hidden bidi controls (`U+200E`, `U+200F`,
+using bundled `B Koodak` (`assets/fonts/BKOODB.TTF`) calibrated proportionally to
+each script's `PlayResY` and `ScaledBorderAndShadow` from the rendered `480p`
+reference (`50`/`1`/`1`/`5` at `480p`, `75`/`1.5`/`1.5`/`8` at `720p`,
+`112`/`2.25`/`2.25`/`10` at `1080p`; when `ScaledBorderAndShadow: no`, outline
+and shadow stay unscaled at `2.25`). Default `MarginV` stays within `5..=10`
+based on `PlayResY`. Default `Bold` is always OFF (`0`); pass `--bold` to opt
+in. Flashback dialogue styles (`Flashback`, `Flashback_Italics`, and `* RTL`
+variants) default to sky-blue outline `&H00FF7758` (`#5877FF`) with
+`BackColour=&H00000000` (override with `--flashback-outline-colour`). All
+referenced Persian dialogue styles are normalized consistently while preserving
+`Italic=-1`, `Alignment=8` on `*_top`, custom encodings, and non-dialogue
+sign/title styles. Pass `--font-size`, `--outline`, `--shadow`, or `--margin-v`
+to override, `--repair-styles` when a fansub references undefined styles, and
+`--prune-unused-styles` to drop unreferenced style rows. Always verify
+single-line and wide 2-line dialogue frames (plus Flashback) with `-copyts`
+rendered PNGs for every distinct `PlayResY` in the batch (measuring pixel
+height, stroke weight, bottom margin, and zero edge clipping). **Never** emit hidden bidi controls (`U+200E`, `U+200F`,
 `U+202A`–`U+202E`, `U+2066`–`U+2069`) into `.ass` or `.srt` files; converted
 Persian/RTL ASS dialogue emits per-dialogue `{\fe-1}` alongside `Encoding=-1` so
 Subtitle Edit 4.0.16 style/MarginV edits preserve whole-text RTL ordering and

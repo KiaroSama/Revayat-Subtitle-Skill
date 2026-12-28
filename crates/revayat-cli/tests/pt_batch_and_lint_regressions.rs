@@ -311,16 +311,22 @@ fn pt17_convert_strips_embedded_fonts_by_default_and_honors_keep_flag() -> Resul
 }
 
 #[test]
-fn pt20_convert_scales_default_font_size_to_play_res_y() -> Result<()> {
+fn pt20_convert_scales_default_style_to_play_res_y_and_sbs() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    for (res_x, res_y, expected_fs) in [(1920, 1080, 78), (1280, 720, 52), (852, 480, 35)] {
-        let input = dir.path().join(format!("in_{res_y}.ass"));
-        let out = dir.path().join(format!("out_{res_y}.ass"));
+    for (res_x, res_y, sbs, expected_fs, expected_ol, expected_mv) in [
+        (1920, 1080, "yes", 112, 2.25, 10),
+        (1280, 720, "yes", 75, 1.5, 8),
+        (852, 480, "yes", 50, 1.0, 5),
+        (640, 360, "yes", 37, 0.75, 5),
+        (852, 480, "no", 50, 2.25, 5),
+    ] {
+        let input = dir.path().join(format!("in_{res_y}_{sbs}.ass"));
+        let out = dir.path().join(format!("out_{res_y}_{sbs}.ass"));
         let ass = format!(
-            "[Script Info]\nScriptType: v4.00+\nPlayResX: {res_x}\nPlayResY: {res_y}\n\
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: {res_x}\nPlayResY: {res_y}\nScaledBorderAndShadow: {sbs}\n\
             [V4+ Styles]\n\
             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-            Style: Default,Arial,35,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+            Style: Default,Arial,35,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
             [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
             Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,سلام.\n"
         );
@@ -340,7 +346,17 @@ fn pt20_convert_scales_default_font_size_to_play_res_y() -> Result<()> {
             String::from_utf8_lossy(&res.stderr)
         );
         let report: Value = serde_json::from_slice(&res.stdout)?;
-        assert_eq!(report["font_size"], expected_fs, "PlayResY={res_y}");
+        assert_eq!(
+            report["font_size"], expected_fs,
+            "PlayResY={res_y} sbs={sbs}"
+        );
+        assert_eq!(report["outline"], expected_ol, "PlayResY={res_y} sbs={sbs}");
+        assert_eq!(report["shadow"], expected_ol, "PlayResY={res_y} sbs={sbs}");
+        assert_eq!(
+            report["margin_v"], expected_mv,
+            "PlayResY={res_y} sbs={sbs}"
+        );
+        assert_eq!(report["bold"], false, "PlayResY={res_y} sbs={sbs}");
         let body = fs::read_to_string(&out)?;
         assert!(
             body.contains(&format!("Style: Default RTL,B Koodak,{expected_fs},")),
@@ -353,7 +369,7 @@ fn pt20_convert_scales_default_font_size_to_play_res_y() -> Result<()> {
         dir.path(),
         &[
             "convert",
-            dir.path().join("in_480.ass").to_str().unwrap(),
+            dir.path().join("in_480_yes.ass").to_str().unwrap(),
             "--out",
             explicit_out.to_str().unwrap(),
             "--font-size",
@@ -407,5 +423,104 @@ fn pt15_pt16_convert_repair_styles_and_main_variants_get_rtl_guard() -> Result<(
     assert!(body.contains("Style: Main - Top RTL,"), "{body}");
     assert!(body.contains("Style: Flashback - Italics RTL,"), "{body}");
     assert_eq!(body.matches("{\\fe-1}").count(), 3, "{body}");
+    Ok(())
+}
+
+#[test]
+fn pt22_convert_calibrates_all_dialogue_styles_flashback_blue_and_prunes_unused() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("episode_480.ass");
+    let out1 = dir.path().join("out1.ass");
+    let out2 = dir.path().join("out2.ass");
+    let ass = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 852\nPlayResY: 480\nScaledBorderAndShadow: yes\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Title3,A Afsaneh,47,&H00A0400F,&H008581E1,&H00FFFFFF,&H0017366F,-1,0,0,0,100,100,0,0,1,0,0,8,27,27,27,1\n",
+        "Style: Main top,Arial,35,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,1,1,8,3,3,27,1\n",
+        "Style: Default RTL,Estedad ExtraBold,35,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,2,2,10,10,31,1\n",
+        "Style: Italics RTL,Arial,35,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,-1,0,0,100,100,0,0,1,0.5,0.5,2,27,27,31,1\n",
+        "Style: Default_top RTL,Arial,35,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,1,1,8,3,3,27,1\n",
+        "Style: Flashback RTL,Arial,35,&H00FFFFFF,&H000000FF,&H00400000,&H00400000,-1,0,0,0,100,100,0,0,1,1,1,2,3,3,27,1\n",
+        "Style: Flashback_Italics RTL,Arial,35,&H00FFFFFF,&H000000FF,&H00000000,&H00400000,-1,-1,0,0,100,100,0,0,1,1,1,2,13,13,27,1\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Title3,,0,0,0,,عنوان قسمت\n",
+        "Dialogue: 0,0:00:02.00,0:00:03.00,Default RTL,,0,0,0,,سلام خوبی؟\n",
+        "Dialogue: 0,0:00:03.00,0:00:04.00,Italics RTL,,0,0,0,,فکر می‌کنم.\n",
+        "Dialogue: 0,0:00:04.00,0:00:05.00,Default_top RTL,,0,0,0,,بالای تصویر.\n",
+        "Dialogue: 0,0:00:05.00,0:00:06.00,Flashback RTL,,0,0,0,,خاطره اول.\n",
+        "Dialogue: 0,0:00:06.00,0:00:07.00,Flashback_Italics RTL,,0,0,0,,خاطره دوم.\n",
+    );
+    fs::write(&input, ass)?;
+    let res = cli(
+        dir.path(),
+        &[
+            "convert",
+            input.to_str().unwrap(),
+            "--out",
+            out1.to_str().unwrap(),
+            "--prune-unused-styles",
+        ],
+    )?;
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let report: Value = serde_json::from_slice(&res.stdout)?;
+    assert_eq!(report["font_size"], 50);
+    assert_eq!(report["outline"], 1.0);
+    assert_eq!(report["shadow"], 1.0);
+    assert_eq!(report["margin_v"], 5);
+    assert_eq!(report["bold"], false);
+    let pruned = report["pruned_styles"].as_array().expect("pruned_styles");
+    assert!(pruned.iter().any(|v| v == "Main top"), "{pruned:?}");
+    assert!(pruned.iter().any(|v| v == "Default"), "{pruned:?}");
+
+    let body1 = fs::read_to_string(&out1)?;
+    assert!(!body1.contains("RTL RTL"), "{body1}");
+    assert!(
+        body1.contains("Style: Title3,A Afsaneh,47,&H00A0400F,&H008581E1,&H00FFFFFF,&H0017366F,-1,0,0,0,100,100,0,0,1,0,0,8,27,27,27,1"),
+        "{body1}"
+    );
+    assert!(
+        body1.contains("Style: Default RTL,B Koodak,50,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,1,1,2,10,10,5,-1"),
+        "{body1}"
+    );
+    assert!(
+        body1.contains("Style: Italics RTL,B Koodak,50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,-1,0,0,100,100,0,0,1,1,1,2,10,10,5,-1"),
+        "{body1}"
+    );
+    assert!(
+        body1.contains("Style: Default_top RTL,B Koodak,50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,1,8,10,10,5,-1"),
+        "{body1}"
+    );
+    assert!(
+        body1.contains("Style: Flashback RTL,B Koodak,50,&H00FFFFFF,&H000000FF,&H00FF7758,&H00000000,0,0,0,0,100,100,0,0,1,1,1,2,10,10,5,-1"),
+        "{body1}"
+    );
+    assert!(
+        body1.contains("Style: Flashback_Italics RTL,B Koodak,50,&H00FFFFFF,&H000000FF,&H00FF7758,&H00000000,0,-1,0,0,100,100,0,0,1,1,1,2,10,10,5,-1"),
+        "{body1}"
+    );
+    assert_eq!(body1.matches("{\\fe-1}").count(), 5, "{body1}");
+
+    // Re-running on the normalized output must be byte-identical.
+    let res2 = cli(
+        dir.path(),
+        &[
+            "convert",
+            out1.to_str().unwrap(),
+            "--out",
+            out2.to_str().unwrap(),
+            "--prune-unused-styles",
+        ],
+    )?;
+    assert!(
+        res2.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res2.stderr)
+    );
+    assert_eq!(fs::read_to_string(&out2)?, body1);
     Ok(())
 }

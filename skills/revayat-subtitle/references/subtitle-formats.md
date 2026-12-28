@@ -200,12 +200,21 @@ not permission to redistribute them. See [persian-typography.md](persian-typogra
 ## Default ASS output, watermarks and Translator Mode
 
 Output defaults to ASS (`v4.00+`, `PlayResX: 1920`, `PlayResY: 1080`,
-`ScaledBorderAndShadow: yes`) with `B Koodak` at size `110`, `Outline=2`,
-`Shadow=2`, and `MarginL=10`, `MarginR=10`, `MarginV=10`. The Default style is
-non-bold unless the ASS source Default is bold or the user sets `--bold`.
-Use `--no-bold` to override a bold source. Both `convert` and `translator-ass`
-accept `--font`, `--font-size`, `--outline`, `--shadow`, `--margin-l`, `--margin-r`,
-and `--margin-v` for custom styles.
+`ScaledBorderAndShadow: yes`) with `B Koodak` calibrated proportionally to each
+script's `PlayResY` and `ScaledBorderAndShadow` from the rendered `480p`
+reference (`50`, `Outline=1`, `Shadow=1`, `MarginV=5` at `480p`; `75`, `1.5`,
+`1.5`, `8` at `720p`; `112`, `2.25`, `2.25`, `10` at `1080p`; unscaled `2.25`
+outline/shadow when `ScaledBorderAndShadow: no`). `MarginL` and `MarginR`
+default to `10`, and `MarginV` stays in `5..=10`. `Bold` defaults to `0` (OFF)
+and is never auto-inherited from source ASS styles; pass `--bold` to opt in.
+Flashback dialogue styles default to sky-blue outline `&H00FF7758` (`#5877FF`)
+with `BackColour=&H00000000` (override via `--flashback-outline-colour`).
+All referenced Persian dialogue styles are normalized consistently while
+preserving `Italic=-1`, `Alignment=8` on `*_top`, custom encodings, and
+non-dialogue sign/title styles. Both `convert` and `translator-ass` accept
+`--font`, `--font-size`, `--outline`, `--shadow`, `--margin-l`, `--margin-r`,
+`--margin-v`, `--flashback-outline-colour`, `--repair-styles`, and
+`--prune-unused-styles`.
 Preserve inline italics, bold, underline, strikeout, alignment, color, and positioning overrides. Pass `--output-format srt`
 only when SRT is explicitly required.
 

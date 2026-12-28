@@ -151,9 +151,14 @@ fn convert_preserves_json_and_refuses_to_replace_output() -> Result<()> {
         json!({
             "output": "converted clip.ass",
             "cues": 1,
-            "font_size": 78,
+            "font_size": 112,
+            "outline": 2.25,
+            "shadow": 2.25,
+            "margin_v": 10,
+            "bold": false,
             "embedded_fonts_removed": false,
             "repaired_styles": [],
+            "pruned_styles": [],
             "watermarks_removed": 0
         })
     );
@@ -217,7 +222,7 @@ fn fix_can_normalize_utf8_in_place() -> Result<()> {
 }
 
 #[test]
-fn ass_style_defaults_preserve_source_bold_and_accept_overrides() -> Result<()> {
+fn ass_style_defaults_disable_bold_and_accept_overrides() -> Result<()> {
     let scratch = tempfile::tempdir()?;
     fs::write(
         scratch.path().join("input.srt"),
@@ -241,9 +246,9 @@ fn ass_style_defaults_preserve_source_bold_and_accept_overrides() -> Result<()> 
     };
     assert_code(&convert("convert", "input.srt", "plain.ass", &[])?, 0);
     let plain = style("plain.ass")?;
-    assert_eq!(plain[0..2], ["B Koodak", "78"]);
+    assert_eq!(plain[0..2], ["B Koodak", "112"]);
     assert_eq!(plain[6], "0");
-    assert_eq!(plain[15..21], ["2", "2", "2", "10", "10", "10"]);
+    assert_eq!(plain[15..21], ["2.25", "2.25", "2", "10", "10", "10"]);
     let flags = [
         "--font-size",
         "90",
@@ -268,7 +273,8 @@ fn ass_style_defaults_preserve_source_bold_and_accept_overrides() -> Result<()> 
     assert_eq!(bold[6], "-1");
     assert_eq!(bold[15..21], ["3.5", "1", "2", "21", "22", "23"]);
     for (source, override_flags, expected, out) in [
-        ("bold.ass", &[][..], "-1", "preserved.ass"),
+        ("bold.ass", &[][..], "0", "default-plain.ass"),
+        ("bold.ass", &["--bold"][..], "-1", "forced-bold.ass"),
         ("plain.ass", &[][..], "0", "still-plain.ass"),
         ("bold.ass", &["--no-bold"][..], "0", "forced-plain.ass"),
     ] {
@@ -283,6 +289,7 @@ fn ass_style_defaults_preserve_source_bold_and_accept_overrides() -> Result<()> 
         ["--margin-r", "-1"],
         ["--margin-v", "-1"],
         ["--bold", "--no-bold"],
+        ["--flashback-outline-colour", "not-a-color"],
     ] {
         let output = convert("convert", "input.srt", "invalid.ass", &flags)?;
         assert!(!output.status.success(), "{flags:?}");

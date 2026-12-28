@@ -59,9 +59,12 @@ fn bold_comes_from_the_exact_default_declaration() -> Result<()> {
                 r"Dialogue {\rdefault}reset",
             );
             let output = convert(command, &input, &[])?;
-            assert_eq!(cell(&output, "Default", "bold"), bold);
+            assert_eq!(cell(&output, "Default", "bold"), "0");
             assert_eq!(cell(&output, "default", "bold"), other);
             assert!(output.cues[0].text.contains(r"{\rdefault}"));
+            let forced = convert(command, &input, &["--bold"])?;
+            assert_eq!(cell(&forced, "Default", "bold"), "-1");
+            assert_eq!(cell(&forced, "default", "bold"), other);
         }
     }
     Ok(())
@@ -82,11 +85,11 @@ fn abbreviated_layout_keeps_generated_options_and_other_styles() -> Result<()> {
             &["--bold", "--margin-l", "27", "--margin-v", "5"],
         )?;
         for (field, expected) in [
-            ("fontsize", "78"),
+            ("fontsize", "112"),
             ("fontname", "B Koodak"),
             ("bold", "-1"),
-            ("outline", "2"),
-            ("shadow", "2"),
+            ("outline", "2.25"),
+            ("shadow", "2.25"),
             ("marginl", "27"),
             ("marginr", "10"),
             ("marginv", "5"),
@@ -113,23 +116,23 @@ fn abbreviated_layout_keeps_generated_options_and_other_styles() -> Result<()> {
 }
 
 #[test]
-fn numeric_source_bold_obeys_renderer_integer_semantics_and_explicit_override() -> Result<()> {
-    for (source_bold, inherited) in [
-        ("0.5", "0"),
-        ("-0.5", "0"),
-        ("4294967296", "0"),
-        ("4294967297", "-1"),
-        ("&HFFFFFFFF", "-1"),
-        ("0x1", "-1"),
-        ("&H0x1", "-1"),
-        ("&H-0x1", "-1"),
-        ("0x0XFF", "-1"),
-        ("\t &H +0xFF", "-1"),
-        ("\u{a0}&H1", "0"),
-        ("&H-0x100000000", "0"),
-        ("&h0", "0"),
-        ("&H1&", "-1"),
-        ("0X100000000", "0"),
+fn numeric_source_bold_defaults_off_and_accepts_explicit_override() -> Result<()> {
+    for source_bold in [
+        "0.5",
+        "-0.5",
+        "4294967296",
+        "4294967297",
+        "&HFFFFFFFF",
+        "0x1",
+        "&H0x1",
+        "&H-0x1",
+        "0x0XFF",
+        "\t &H +0xFF",
+        "\u{a0}&H1",
+        "&H-0x100000000",
+        "&h0",
+        "&H1&",
+        "0X100000000",
     ] {
         let input = source(
             "Name,Bold",
@@ -138,7 +141,9 @@ fn numeric_source_bold_obeys_renderer_integer_semantics_and_explicit_override() 
             "Text",
         );
         let output = convert("convert", &input, &[])?;
-        assert_eq!(cell(&output, "Default", "bold"), inherited);
+        assert_eq!(cell(&output, "Default", "bold"), "0");
+        let output = convert("translator-ass", &input, &["--bold"])?;
+        assert_eq!(cell(&output, "Default", "bold"), "-1");
         let output = convert("translator-ass", &input, &["--no-bold"])?;
         assert_eq!(cell(&output, "Default", "bold"), "0");
     }
@@ -224,10 +229,10 @@ fn reviewed_workspace_adds_complete_srt_style_then_merges_a_compatible_ass_donor
     let edition = parse(&fs::read_to_string(file)?, "ass").map_err(|e| anyhow!(e))?;
     for (field, value) in [
         ("fontname", "B Koodak"),
-        ("fontsize", "78"),
+        ("fontsize", "112"),
         ("bold", "0"),
-        ("outline", "2"),
-        ("shadow", "2"),
+        ("outline", "2.25"),
+        ("shadow", "2.25"),
         ("marginl", "10"),
         ("marginr", "10"),
         ("marginv", "10"),

@@ -195,33 +195,49 @@ fn convert(args: ConvertArgs, translator_mode: bool, donor_budget: u64) -> Resul
         args.out.to_str().is_some(),
         "Output path is not valid UTF-8"
     );
-    ensure!(
-        args.outline.is_finite() && args.shadow.is_finite(),
-        "Outline and shadow must be finite numbers"
-    );
     let (mut primary, _) = load_subtitle(&args.input, TEXT_LIMIT)?;
     let repaired_styles = if args.repair_styles {
         document::repair_undefined_styles(&mut primary, "Default")
     } else {
         Vec::new()
     };
-    let font_size = args
-        .font_size
-        .unwrap_or_else(|| document::scaled_default_font_size(78, document::play_res_y(&primary)));
-    let bold = args.bold || (!args.no_bold && document::source_default_style_is_bold(&primary));
+    let play_res_y = document::play_res_y(&primary);
+    let sbs = document::scaled_border_and_shadow(&primary);
+    let font_size = args.font_size.unwrap_or_else(|| {
+        document::scaled_default_font_size(document::DEFAULT_FONT_SIZE_1080, play_res_y)
+    });
+    let outline_shadow_default = document::scaled_default_outline_shadow(play_res_y, sbs);
+    let outline = args.outline.unwrap_or(outline_shadow_default);
+    let shadow = args.shadow.unwrap_or(outline_shadow_default);
+    let margin_v = args
+        .margin_v
+        .unwrap_or_else(|| document::scaled_default_margin_v(play_res_y));
+    ensure!(
+        outline.is_finite() && shadow.is_finite(),
+        "Outline and shadow must be finite numbers"
+    );
+    let flashback_outline_colour = args
+        .flashback_outline_colour
+        .as_deref()
+        .unwrap_or(document::DEFAULT_FLASHBACK_OUTLINE_COLOUR);
+    ensure!(
+        document::is_valid_ass_colour(flashback_outline_colour),
+        "ASS flashback outline colour requires &HAABBGGRR"
+    );
+    let bold = args.bold;
     let style = subtitle_formats::build_ass_style_with_margins(
         "Default".into(),
         Some(json!(args.font)),
         font_size,
-        Some(json!(args.outline)),
-        Some(json!(args.shadow)),
+        Some(json!(outline)),
+        Some(json!(shadow)),
         None,
         None,
         json!(if bold { -1 } else { 0 }),
         2,
         args.margin_l,
         args.margin_r,
-        args.margin_v,
+        margin_v,
     )
     .map_err(core_error)?;
     let options = Options {
@@ -230,15 +246,22 @@ fn convert(args: ConvertArgs, translator_mode: bool, donor_budget: u64) -> Resul
         fix_zwnj: !args.no_zwnj,
         strip_watermarks: !args.keep_watermarks,
         max_chars: args.max_chars,
+        flashback_outline_colour,
+        prune_unused_styles: false,
         ..Options::default()
     };
-    let (doc, stats) = if translator_mode {
+    let (mut doc, stats) = if translator_mode {
         let donors = load_donors(&args.donor, donor_budget)?;
         subtitle_formats::translator_ass(&primary, &donors, args.source_comments, &options)
             .map_err(core_error)?
     } else {
         let (doc, removed) = subtitle_formats::convert(&primary, &options).map_err(core_error)?;
         (doc, json!({"watermarks_removed": removed.len()}))
+    };
+    let pruned_styles = if args.prune_unused_styles {
+        document::prune_unused_styles(&mut doc)
+    } else {
+        Vec::new()
     };
     let has_embedded = doc
         .sections
@@ -259,8 +282,13 @@ fn convert(args: ConvertArgs, translator_mode: bool, donor_budget: u64) -> Resul
         "output": args.out,
         "cues": doc.cues.len(),
         "font_size": font_size,
+        "outline": outline,
+        "shadow": shadow,
+        "margin_v": margin_v,
+        "bold": bold,
         "embedded_fonts_removed": remove_fonts && has_embedded,
         "repaired_styles": repaired_styles,
+        "pruned_styles": pruned_styles,
     });
     if let (Some(report), Value::Object(stats)) = (report.as_object_mut(), stats) {
         report.extend(stats);

@@ -14,7 +14,18 @@ use std::collections::HashSet;
 pub const ASS_FIELDS: &str =
     "Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text";
 pub const STYLE_FIELDS: &str = "Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding";
-pub const DEFAULT_STYLE: &str = "Default,B Koodak,78,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1";
+pub const DEFAULT_STYLE: &str = "Default,B Koodak,112,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2.25,2.25,2,10,10,10,1";
+
+pub use super::style_calibration::{
+    DEFAULT_FLASHBACK_BACK_COLOUR, DEFAULT_FLASHBACK_OUTLINE_COLOUR, DEFAULT_FONT_SIZE_1080,
+    DEFAULT_MARGIN_L_R, DEFAULT_OUTLINE_SHADOW_1080, calibrated_default_style,
+    has_rtl_style_suffix, is_flashback_style, is_valid_ass_colour, prune_unused_styles,
+    scaled_border_and_shadow, scaled_default_font_size, scaled_default_margin_v,
+    scaled_default_outline_shadow, strip_rtl_style_suffix,
+};
+pub(crate) use super::style_calibration::{
+    is_persian_dialogue_style, normalize_persian_dialogue_styles,
+};
 
 pub use super::timing::{effective_times, timecode, timestamp};
 
@@ -295,33 +306,6 @@ pub(crate) fn ass_bidi_context(doc: &Document, cue: &Cue) -> crate::markup::bidi
     )
 }
 
-pub(crate) fn is_persian_dialogue_style(style: &str, generated_style: &str) -> bool {
-    if style == generated_style {
-        return true;
-    }
-    let low = style.trim().trim_start_matches('*').to_ascii_lowercase();
-    matches!(
-        low.as_str(),
-        "default"
-            | "default_top"
-            | "default-overlapchat"
-            | "defaultitaly"
-            | "italics"
-            | "italics_top"
-            | "flashback"
-            | "flashback_italics"
-            | "flashback - top"
-            | "flashback - italics"
-            | "flashback_italics_top"
-            | "main"
-            | "main - top"
-            | "main - italics"
-            | "main_italics_top"
-            | "narration"
-            | "top"
-    ) || low.starts_with("default ")
-}
-
 /// Parse PlayResY from `[Script Info]`, defaulting to 1080 when missing or invalid.
 pub fn play_res_y(doc: &Document) -> i64 {
     doc.sections
@@ -338,12 +322,6 @@ pub fn play_res_y(doc: &Document) -> i64 {
             })
         })
         .unwrap_or(1080)
-}
-
-/// Scale a 1080p baseline ASS font size proportionally to script PlayResY.
-pub fn scaled_default_font_size(base_1080: i64, play_res_y: i64) -> i64 {
-    let clamped_y = play_res_y.clamp(240, 4320) as f64;
-    ((base_1080 as f64) * clamped_y / 1080.0).round().max(14.0) as i64
 }
 
 /// Add fallback Style rows for any ASS style referenced by cues but missing from `[V4+ Styles]`.
@@ -419,10 +397,12 @@ pub(crate) fn use_rtl_dialogue_style(
     let Some(row) = doc.styles.get(style) else {
         return Ok(());
     };
-    if row
-        .get(encoding)
-        .is_none_or(|value| header_integer(value) != 1)
-    {
+    let already_rtl = has_rtl_style_suffix(style);
+    let enc_value = row.get(encoding).map(|value| header_integer(value));
+    if !already_rtl && enc_value != Some(1) {
+        return Ok(());
+    }
+    if already_rtl && !matches!(enc_value, Some(-1 | 1)) {
         return Ok(());
     }
     let prose = project(&cue.text, "ass", &mut ass_bidi_context(doc, cue))?;
@@ -452,6 +432,10 @@ pub(crate) fn use_rtl_dialogue_style(
             )
         })
     {
+        return Ok(());
+    }
+    if already_rtl {
+        ensure_fe_minus_one(&mut cue.text);
         return Ok(());
     }
     if let Some(selected) = selected_style {

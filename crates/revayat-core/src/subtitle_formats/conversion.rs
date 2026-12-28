@@ -15,6 +15,8 @@ pub struct Options<'a> {
     pub strip_watermarks: bool,
     pub wrap_lines: bool,
     pub max_chars: i64,
+    pub flashback_outline_colour: &'a str,
+    pub prune_unused_styles: bool,
 }
 impl Default for Options<'_> {
     fn default() -> Self {
@@ -26,6 +28,8 @@ impl Default for Options<'_> {
             strip_watermarks: true,
             wrap_lines: true,
             max_chars: 42,
+            flashback_outline_colour: document::DEFAULT_FLASHBACK_OUTLINE_COLOUR,
+            prune_unused_styles: false,
         }
     }
 }
@@ -159,7 +163,21 @@ pub fn ass_document_to_ass(
     if doc.kind != "ass" {
         return Err(invalid("ASS document conversion requires ASS input"));
     }
-    let template = document::ass_template(options.style, options.title, 1920, 1080)?;
+    if !document::is_valid_ass_colour(options.flashback_outline_colour) {
+        return Err(invalid("ASS flashback outline colour requires &HAABBGGRR"));
+    }
+    let calibrated = options.style.is_none().then(|| {
+        document::calibrated_default_style(
+            document::play_res_y(doc),
+            document::scaled_border_and_shadow(doc),
+        )
+    });
+    let template = document::ass_template(
+        options.style.or(calibrated.as_deref()),
+        options.title,
+        1920,
+        1080,
+    )?;
     let (style, template_row) = template
         .styles
         .first()
@@ -177,15 +195,6 @@ pub fn ass_document_to_ass(
         && let Some(value) = doc.styles.get(style).and_then(|row| row.get(inherited))
     {
         row[index].clone_from(value);
-    }
-    if options.style.is_none()
-        && document::source_default_style_is_bold(doc)
-        && let Some(index) = template
-            .style_fields
-            .iter()
-            .position(|field| field == "bold")
-    {
-        row[index] = "-1".into();
     }
     let mut result = doc.clone();
     result.cues.clear();
@@ -213,7 +222,19 @@ pub fn ass_document_to_ass(
             );
         }
     }
-    process(doc, result, style, options)
+    let (mut result, removed) = process(doc, result, style, options)?;
+    document::normalize_persian_dialogue_styles(
+        &mut result,
+        style,
+        &template.style_fields,
+        &row,
+        options.direction,
+        options.flashback_outline_colour,
+    );
+    if options.prune_unused_styles {
+        let _ = document::prune_unused_styles(&mut result);
+    }
+    Ok((result, removed))
 }
 fn reference(label: &str, body: &str) -> String {
     let mut comment = format!("{label}: {body}")

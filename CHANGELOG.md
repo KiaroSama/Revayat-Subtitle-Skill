@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.9.3] - 2026-12-28
+
+- **Pixel-calibrated ASS style engine (`revayat-core`, `revayat-cli`, `style_calibration.rs`):** calibrate `Fontsize`, `Outline`, `Shadow`, and `MarginV` dynamically from each script's `PlayResY` and `ScaledBorderAndShadow` against rendered `1920x1080` frames of the `852x480` reference (`50`/`1`/`1`/`5` at `480p`, `75`/`1.5`/`1.5`/`8` at `720p`, `112`/`2.25`/`2.25`/`10` at `1080p`; unscaled `2.25` outline/shadow when `ScaledBorderAndShadow: no`). Clamp default `MarginV` strictly to `5..=10`.
+- **Default Bold OFF (`revayat-core`, `revayat-cli`):** stop auto-inheriting `Bold=-1` from source ASS `Default` styles during conversion. Bold now defaults to `0` across all dialogue styles and requires explicit `--bold` opt-in.
+- **Flashback blue outline & multi-style normalization:** standardize Flashback dialogue styles (`Flashback`, `Flashback_Italics`, and `* RTL` variants) on sky-blue `OutlineColour=&H00FF7758` (`#5877FF`) with `BackColour=&H00000000` (overridable via `--flashback-outline-colour`). Normalize all cue-referenced Persian dialogue styles consistently while preserving `Italic=-1`, `Alignment=8` on `*_top`, custom encodings, and non-dialogue sign/title styles.
+- **Double-`RTL` guard, Subtitle Edit healing & unused-style pruning:** avoid appending ` RTL` twice when re-converting already-RTL ASS files, heal Subtitle Edit's `Encoding=1 -> -1` only on referenced `* RTL` dialogue styles, and add `--prune-unused-styles` (respecting inline `\r<style>` overrides).
+
 ## [3.9.2] - 2026-12-28
 
 - **Default embedded font stripping (`revayat-core`, `revayat-cli`, `PT-17`):** strip both `[Fonts]` and `[Graphics]` sections by default during `convert` to prevent bloated subtitle files, adding opt-in `--keep-embedded-fonts` and reporting `embedded_fonts_removed` in JSON output. Updated `skills/revayat-subtitle/SKILL.md` to match.

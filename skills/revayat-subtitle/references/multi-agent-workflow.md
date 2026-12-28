@@ -72,8 +72,15 @@ Plan ASS dialogue, signs, opening (OP), and ending (ED) styles and positions
 against the scene. Preserve usable canvas, relative placement and styles from an
 inherited ASS base. Use B Koodak (assets/fonts/BKOODB.TTF), the only bundled
 subtitle font, for default Persian ASS on a 1920x1080 canvas. Keep
-ScaledBorderAndShadow: yes, Fontsize=110, Outline=2, Shadow=2, and margins 10,10,10. Use Bold=0 unless the source ASS Default style is bold or the user overrides it. Check legibility on bright
-and dark frames. Keep approved embedded fonts. Preserve intentional bold and
+ScaledBorderAndShadow: yes` with `B Koodak` calibrated from the rendered
+`480p` reference (`50`/`1`/`1`/`5` at `480p`, `75`/`1.5`/`1.5`/`8` at `720p`,
+`112`/`2.25`/`2.25`/`10` at `1080p`; `MarginV` in `5..=10`, `MarginL=MarginR=10`,
+unscaled `2.25` outline/shadow when `ScaledBorderAndShadow: no`). Keep `Bold=0`
+by default unless the user explicitly opts in with `--bold`, and use sky-blue
+outline `&H00FF7758` (`#5877FF`) with `BackColour=&H00000000` on Flashback
+dialogue styles. Normalize referenced Persian dialogue styles consistently,
+check legibility on bright and dark frames via `-copyts` renders, and strip
+embedded fonts unless requested. Preserve intentional bold and
 italic spans with complete ASS overrides or balanced SRT tags. Flag any effect
 the output format cannot retain.
 

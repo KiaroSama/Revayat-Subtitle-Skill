@@ -201,16 +201,20 @@ pub struct ConvertArgs {
     pub font: String,
     #[arg(long, allow_negative_numbers = true)]
     pub font_size: Option<i64>,
-    #[arg(long, default_value_t = 2.0, allow_negative_numbers = true)]
-    pub outline: f64,
-    #[arg(long, default_value_t = 2.0, allow_negative_numbers = true)]
-    pub shadow: f64,
+    #[arg(long, allow_negative_numbers = true)]
+    pub outline: Option<f64>,
+    #[arg(long, allow_negative_numbers = true)]
+    pub shadow: Option<f64>,
     #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
     pub margin_l: i64,
     #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
     pub margin_r: i64,
-    #[arg(long, default_value_t = 10, allow_negative_numbers = true)]
-    pub margin_v: i64,
+    #[arg(long, allow_negative_numbers = true)]
+    pub margin_v: Option<i64>,
+    #[arg(long)]
+    pub flashback_outline_colour: Option<String>,
+    #[arg(long)]
+    pub prune_unused_styles: bool,
     #[arg(long, conflicts_with = "no_bold")]
     pub bold: bool,
     #[arg(long)]

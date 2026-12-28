@@ -259,7 +259,7 @@ fn style_builder_roundtrips_decimal_precision_and_preserves_color_bytes() -> Res
         21,
     )?;
     assert!(default.starts_with("Opening,B Koodak,30,"));
-    assert!(default.ends_with(",1,2,2,2,10,10,21,1"));
+    assert!(default.ends_with(",1,2.25,2.25,2,10,10,21,1"));
     Ok(())
 }
 

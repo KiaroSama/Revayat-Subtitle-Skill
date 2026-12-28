@@ -78,10 +78,28 @@ emphasis the target format or player cannot retain; never strip it silently.
 
 ## ASS styles and fonts
 
+Default Persian dialogue uses bundled `B Koodak` (`assets/fonts/BKOODB.TTF`),
+calibrated from the rendered `852x480` reference so `480p`, `720p`, and `1080p`
+scripts produce matching pixels on `1920x1080` video:
+
+| Script `PlayResY` | `Fontsize` | `Outline` / `Shadow` (`SBS: yes`) | `MarginV` | `Bold` | Flashback `OutlineColour` |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `480` | `50` | `1` | `5` | `0` | `&H00FF7758` (`#5877FF`) |
+| `720` | `75` | `1.5` | `8` | `0` | `&H00FF7758` (`#5877FF`) |
+| `1080` | `112` | `2.25` | `10` | `0` | `&H00FF7758` (`#5877FF`) |
+
+When `ScaledBorderAndShadow: no`, outline and shadow stay unscaled at `2.25`.
+`MarginV` is always clamped to `5..=10`. Flashback dialogue styles use
+`OutlineColour=&H00FF7758` and `BackColour=&H00000000`. All referenced Persian
+dialogue styles share these calibrated values while preserving `Italic=-1`,
+`Alignment=8` on `*_top`, custom encodings, and non-dialogue sign/title styles.
+Embedded `[Fonts]` and `[Graphics]` sections are stripped by default unless
+`--keep-embedded-fonts` is passed.
+
 Preserve positioning, animation, shadows and drawing data. Translate the readable
 text around those controls. If a Persian glyph is missing or its fallback is
 wrong, select a suitable font for that readable text and record `structure_note`.
-Leave a decorative symbol font alone. Embedded fonts are retained by default.
+Leave a decorative symbol font alone.
 
 Inherited nonzero `\fsp` tracking can break Arabic joining and visual order even
 with a suitable font and complex shaping. When the image demonstrates this, test
