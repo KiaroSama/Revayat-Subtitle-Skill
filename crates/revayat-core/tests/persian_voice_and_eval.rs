@@ -532,7 +532,10 @@ fn subtitle_safe_punct_options_and_spoken_mi_words() -> Result<(), String> {
     ] {
         assert_eq!(fixed(sample, "persian")?, expected, "{sample}");
     }
-    assert_eq!(fixed("ساعت ۱۲:۳۰ و 12:30 نسبت 16:9", "keep")?, "ساعت ۱۲:۳۰ و 12:30 نسبت 16:9");
+    assert_eq!(
+        fixed("ساعت ۱۲:۳۰ و 12:30 نسبت 16:9", "keep")?,
+        "ساعت ۱۲:۳۰ و 12:30 نسبت 16:9"
+    );
 
     // Reversed RTL punctuation patterns auto-repair idempotently in normal prose mode.
     for (input, expected) in [
