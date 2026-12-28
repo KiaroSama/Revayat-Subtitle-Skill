@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.9.4"
+  version: "3.9.5"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -233,8 +233,17 @@ height, stroke weight, bottom margin, and zero edge clipping). When running
 `revayat-subtitle lint` on `.ass` or `.srt` files, anime kashida and ASCII
 `...` are kept by default (`--strip-kashida` / `--unicode-ellipsis` opt in),
 ASS typeset/sign cues keep their exact layout and inline color-tag joiners,
-stray spaces after `\N` are trimmed, and balanced cross-`\N` quotes convert to
-`«...»`. **Never** emit hidden bidi controls (`U+200E`, `U+200F`,
+stray spaces after `\N` are trimmed, balanced cross-`\N` quotes convert to
+`«...»`, reversed-RTL dialogue punctuation (`«!متن»`, leading `:`, leading `!`
+with trailing `؟`, mid-line `؟ !کلمه` across `\N`, stray single `.کلمه`, and
+missing spaces after `:` before digits like `زن:۱۲`) is repaired automatically
+at the whole-cue level, and malformed guillemets emit `unbalanced_guillemets`
+suggestions without false positives on valid two-cue quotes. **Never** insert
+ZWNJ (`نیم‌فاصله`) into conversational spoken glued Persian verbs (`میشه`,
+`میده`, `میگه`, `میدم`, `میگی`, `میخواد`, `میتونه`, `میکنه`, `میره`,
+`میوفته`, `میندازه`, `نمیومد`, etc.); subtitle mode suppresses `maybe_glued_mi`
+for them while keeping warnings for formal literary glued verbs (`میرود`,
+`میشود`). **Never** emit hidden bidi controls (`U+200E`, `U+200F`,
 `U+202A`–`U+202E`, `U+2066`–`U+2069`) into `.ass` or `.srt` files; converted
 Persian/RTL ASS dialogue emits per-dialogue `{\fe-1}` alongside `Encoding=-1` so
 Subtitle Edit 4.0.16 style/MarginV edits preserve whole-text RTL ordering and

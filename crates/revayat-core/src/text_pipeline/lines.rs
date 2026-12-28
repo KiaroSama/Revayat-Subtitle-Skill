@@ -31,7 +31,7 @@ fn repair_leading_punctuation(
 ) {
     let start = parts[first].trim_start_matches(|c| py_space(c) || BIDI.contains(c));
     let prefix = [
-        "...", "?!", "!?", "؟!", "!؟", "!!", "؟؟", ".", "،", "؛", "!", "؟", "?", "…",
+        "...", "?!", "!?", "؟!", "!؟", "!!", "؟؟", ".", "،", "؛", ":", "!", "؟", "?", "…",
     ]
     .into_iter()
     .find(|prefix| {
@@ -44,10 +44,27 @@ fn repair_leading_punctuation(
         return;
     }
     let tail = parts[last].trim_end_matches(|c| py_space(c) || BIDI.contains(c));
+    let offset = parts[first].len() - start.len();
+    if prefix == "!" && tail.ends_with('؟') {
+        let end = tail.len() - if first == last { prefix.len() } else { 0 };
+        parts[first].drain(offset..offset + prefix.len());
+        parts[last].insert(end, '!');
+        return;
+    }
+    if prefix == "؟" && tail.ends_with('!') {
+        let bang_len = '!'.len_utf8();
+        let end = tail.len() - bang_len - if first == last { prefix.len() } else { 0 };
+        parts[first].drain(offset..offset + prefix.len());
+        parts[last].insert(end, '؟');
+        return;
+    }
+    if prefix == "." && tail.ends_with(['.', '؟', '!']) {
+        parts[first].drain(offset..offset + prefix.len());
+        return;
+    }
     if tail.ends_with(|c| WRAP_PUNCT.contains(c)) {
         return;
     }
-    let offset = parts[first].len() - start.len();
     let end = tail.len() - if first == last { prefix.len() } else { 0 };
     parts[first].drain(offset..offset + prefix.len());
     parts[last].insert_str(end, prefix);
@@ -200,6 +217,11 @@ pub(super) fn editor_safe(
             body.drain(begin..end);
         }
         if direction == "rtl" {
+            for (j, (_, show)) in line.iter().enumerate() {
+                if *show {
+                    crate::persian_lint::rtl_punct::repair_guillemet_leading_punct(&mut parts[j]);
+                }
+            }
             let mut indices = line.iter().enumerate().filter_map(|(j, (_, show))| {
                 (*show && !parts[j].trim_matches(py_space).is_empty()).then_some(j)
             });

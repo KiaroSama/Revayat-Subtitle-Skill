@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.9.5] - 2026-12-28
+
+- **Whole-cue reversed-RTL punctuation repair (`revayat-core`, `revayat-cli`, `PT-24`):**
+  - Add `persian_lint::rtl_punct` to repair LTR-editor remnants on Persian dialogue at the whole-cue level across `\N` breaks while keeping ASS signs/typeset cues, ellipses (`...`), times (`12:30`, `۱۲:۳۰`), ratios (`16:9`), and URLs untouched: balanced guillemet leading `!`/`؟` (`«!متن»` -> `«متن!»`), cue-start leading `:`, segment-start leading `!` (moving to `؟!` on questions), mid-line `؟ !کلمه` spanning `\N`, stray single `.کلمه`, and missing spaces after `:` following a Persian letter (`زن:۱۲` -> `زن: ۱۲`).
+  - Add `NormalizeOptions::repair_reversed_punct` so `lint_media.rs` runs reversed-punctuation repair once across the entire cue instead of prematurely per segment.
+  - Extend `text_pipeline::lines::repair_leading_punctuation` to match for `convert`/`build` (`:`, `!`+`؟`, `؟`+`!`, duplicate stray `.`, balanced guillemets).
+- **Guillemet balance audit (`revayat-core`, `revayat-cli`):** emit `unbalanced_guillemets` suggestions for malformed or unmatched `«`/`»` on Persian dialogue cues with consecutive-cue lookahead so valid two-cue quotations do not false-positive.
+- **Spoken glued Persian verb preservation (`revayat-core`, `revayat-cli`):** add `SuggestionOptions { style, subtitle_spoken }` so `.ass`/`.srt` subtitle mode suppresses `maybe_glued_mi` for spoken glued verbs (`میشه`, `میده`, `میگه`, `میدم`, `میگی`, `میخواد`, `میتونه`, `میکنه`, `میره`, `میوفته`, `میندازه`, `نمیومد`, etc.) and documents never inserting ZWNJ into them, while formal plain-text mode still flags formal glued verbs (`میرود`, `میشود`, `میدهد`, `میگوید`, `میکند`).
+
 ## [3.9.4] - 2026-12-28
 
 - **Subtitle-safe Persian `lint` (`revayat-core`, `revayat-cli`):**

@@ -32,6 +32,9 @@ Follow [voice by output language](target-voice.md) for translation and correctio
 and handle mixed sources cue by cue.
 
 Default to natural spoken Persian for dialogue. Match the speaker's cadence and
+keep conversational glued Persian verbs glued (no ZWNJ in `میشه`, `میده`,
+`میگه`, `میدم`, `میگی`, `میخواد`, `میتونه`, `میکنه`, `میره`, `میوفته`,
+`میندازه`, `نمیومد`).
 level of respect toward the addressee. Use formal or literary Persian when the
 speaker, relationship or medium calls for it, such as in a ceremony, written
 notice or poem. Use [the Persian review guide](persian-review.md) while drafting

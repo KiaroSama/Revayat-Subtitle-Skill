@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+pub mod rtl_punct;
 mod style;
 
 const PL: &str = "ء-يٮ-ەۺ-ۼۿ";
@@ -213,6 +214,7 @@ pub struct NormalizeOptions<'a> {
     pub keep_kashida: bool,
     pub keep_ellipsis: bool,
     pub preserve_layout: bool,
+    pub repair_reversed_punct: bool,
 }
 
 impl<'a> NormalizeOptions<'a> {
@@ -222,8 +224,15 @@ impl<'a> NormalizeOptions<'a> {
             keep_kashida: false,
             keep_ellipsis: false,
             preserve_layout: false,
+            repair_reversed_punct: true,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SuggestionOptions {
+    pub style: bool,
+    pub subtitle_spoken: bool,
 }
 
 pub fn normalize(text: Value, digits: String) -> Result<Value, String> {
@@ -340,6 +349,12 @@ pub fn normalize_str_with_options(
                 )?,
             );
         }
+        if pl && !options.preserve_layout && options.repair_reversed_punct {
+            bump(
+                "reversed_rtl_punct",
+                rtl_punct::repair_single_line_reversed_punct(&mut line),
+            );
+        }
         if pl && !options.preserve_layout {
             sub!(
                 line,
@@ -441,6 +456,14 @@ pub fn normalize_str_with_options(
                     "space_after_punct"
                 );
             }
+            if line.contains(':') {
+                sub!(
+                    line,
+                    &format!(r"(?<=[{PL}]):(?=[{PL}۰-۹0-9])"),
+                    ": ",
+                    "space_after_punct"
+                );
+            }
             if line.contains("  ") || line.contains('\t') {
                 sub!(line, r"(?<=\S)[ \t]{2,}(?=\S)", " ", "collapsed_spaces");
             }
@@ -499,6 +522,19 @@ pub fn suggestions(text: Value, style: bool) -> Result<Value, String> {
 }
 
 pub fn suggestions_str(text: &str, style: bool) -> Result<Vec<Value>, String> {
+    suggestions_str_with_options(
+        text,
+        SuggestionOptions {
+            style,
+            subtitle_spoken: false,
+        },
+    )
+}
+
+pub fn suggestions_str_with_options(
+    text: &str,
+    options: SuggestionOptions,
+) -> Result<Vec<Value>, String> {
     let (masked, _) = mask(text)?;
     let mut out = Vec::new();
     let tar = regex!(&format!(r"(?<=[{PLD}])[ \t]+تر(?![{PL}])"));
@@ -516,6 +552,9 @@ pub fn suggestions_str(text: &str, style: bool) -> Result<Vec<Value>, String> {
         let word = found.as_str();
         let stem = word.strip_prefix('ن').unwrap_or(word);
         let stripped = stem.trim_end_matches('ی');
+        if options.subtitle_spoken && rtl_punct::is_spoken_glued_mi_verb(stem) {
+            continue;
+        }
         if !MI_WORDS
             .split_whitespace()
             .any(|word| word == stem || word == stripped)
@@ -534,7 +573,7 @@ pub fn suggestions_str(text: &str, style: bool) -> Result<Vec<Value>, String> {
             "context": context_at(&masked, start, start + mark.len(), 12, 12).replace('\n', " ")
         }));
     }
-    if style {
+    if options.style {
         out.extend(self::style::suggestions(&masked)?);
     }
     Ok(out)

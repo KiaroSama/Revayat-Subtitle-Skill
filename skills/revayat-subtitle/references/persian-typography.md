@@ -48,6 +48,17 @@ dialogue dashes.
 
 Identify exactly which name or phrase each quote encloses before repairing
 reversed, unmatched or duplicated quotes. `«نام»` and `«جمله»` suit Persian prose;
+balanced `«!متن»` is repaired to `«متن!»` during `convert` and subtitle `lint`,
+and malformed or unbalanced guillemets trigger `unbalanced_guillemets`. Whole-cue
+subtitle `lint` also repairs LTR-editor remnants on Persian dialogue (leading `:`,
+leading `!` moving to `؟!`, mid-line `؟ !کلمه` spanning `\N`, stray single
+`.کلمه`, and missing space in `زن:۱۲`) while leaving times (`۱۲:۳۰`, `12:30`),
+ellipses (`...`), and positioned ASS signs untouched.
+
+Keep conversational spoken glued Persian verbs without ZWNJ (`میشه`, `میده`,
+`میگه`, `میدم`, `میگی`, `میخواد`, `میتونه`, `میکنه`, `میره`, `میوفته`,
+`میندازه`, `نمیومد`, etc.). Insert ZWNJ only for separated `می ` / `نمی `,
+plural `‌ها`, superlatives `‌ترین`, and formal prose.
 ASCII quotes can remain in code, literal citations or English. Do not replace
 inch marks or quotes in style syntax. Check parentheses and brackets with bidi
 mirroring in mind.

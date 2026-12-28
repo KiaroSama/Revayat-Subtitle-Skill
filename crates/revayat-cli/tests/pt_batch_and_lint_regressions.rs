@@ -570,16 +570,16 @@ fn pt23_lint_protects_ass_typeset_quotes_ellipsis_kashida_and_trims_post_break_s
         "must convert balanced cross-\\N quotes without stray space:\n{fixed}"
     );
     assert!(
-        fixed.contains("!پس اون غرور کجاست؟ «!کسی که میاد»"),
-        "must preserve leading ! and «!:\n{fixed}"
+        fixed.contains("پس اون غرور کجاست؟! «کسی که میاد!»"),
+        "must repair reversed leading ! and «! in dialogue:\n{fixed}"
     );
     assert!(
         fixed.contains("تایتان‌ها،\\Nآماده مبارزه می‌شن."),
         "must trim both pre- and post-\\N spaces:\n{fixed}"
     );
     assert!(
-        fixed.contains("چه‌جوری ...دقیقاً بزنم، .وایکانت"),
-        "must preserve space before ... and .word:\n{fixed}"
+        fixed.contains("چه‌جوری ...دقیقاً بزنم، وایکانت"),
+        "must preserve space before ... while removing stray single .word:\n{fixed}"
     );
 
     // Must be fully clean & idempotent (only `میده` suggestion remains on dialogue, not Title3).

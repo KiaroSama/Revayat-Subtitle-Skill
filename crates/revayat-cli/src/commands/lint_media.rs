@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use revayat_core::{
-    persian_lint::{self, NormalizeOptions, NormalizedText},
+    persian_lint::{self, NormalizeOptions, NormalizedText, SuggestionOptions, rtl_punct},
     subtitle_formats::document,
 };
 use serde_json::Value;
@@ -39,6 +39,8 @@ impl<'a> MediaLintOptions<'a> {
             keep_kashida,
             keep_ellipsis,
             preserve_layout,
+            // Subtitle cues run whole-cue reversed-punctuation repair across `\N` breaks.
+            repair_reversed_punct: kind == Kind::Plain && !preserve_layout,
         }
     }
 }
@@ -106,8 +108,13 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
         Kind::Plain => persian_lint::suggestions_str(text, style),
         Kind::Ass => {
             let mut out = Vec::new();
+            let mut cue_proses = Vec::new();
             let mut events = false;
             let mut columns = AssColumns::default();
+            let opts = SuggestionOptions {
+                style,
+                subtitle_spoken: true,
+            };
             for line in split_lines(text) {
                 let body = line.trim_end_matches(['\r', '\n']);
                 let trimmed = body.trim();
@@ -130,6 +137,7 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
                             continue;
                         }
                         let segs = prose_segments(prose, true);
+                        let mut cue_text = String::new();
                         for (idx, seg) in segs.iter().enumerate() {
                             if let Segment::Prose(p) = seg {
                                 let part = if has_inline_continuation(&segs[idx + 1..]) {
@@ -138,20 +146,39 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
                                     p
                                 };
                                 if !part.trim().is_empty() {
-                                    out.extend(persian_lint::suggestions_str(part, style)?);
+                                    out.extend(persian_lint::suggestions_str_with_options(
+                                        part, opts,
+                                    )?);
+                                    if !cue_text.is_empty() {
+                                        cue_text.push(' ');
+                                    }
+                                    cue_text.push_str(part.trim());
                                 }
                             }
+                        }
+                        if !cue_text.is_empty() {
+                            cue_proses.push(cue_text);
                         }
                     }
                 }
             }
+            collect_guillemet_suggestions(&cue_proses, &mut out);
             Ok(out)
         }
         Kind::Srt => {
             let mut out = Vec::new();
+            let mut cue_proses = Vec::new();
+            let mut current_cue = String::new();
+            let opts = SuggestionOptions {
+                style,
+                subtitle_spoken: true,
+            };
             for line in split_lines(text) {
                 let body = line.trim_end_matches(['\r', '\n']);
                 if is_srt_metadata(body) {
+                    if body.trim().is_empty() && !current_cue.is_empty() {
+                        cue_proses.push(std::mem::take(&mut current_cue));
+                    }
                     continue;
                 }
                 let segs = prose_segments(body, false);
@@ -163,13 +190,35 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
                             p
                         };
                         if !part.trim().is_empty() {
-                            out.extend(persian_lint::suggestions_str(part, style)?);
+                            out.extend(persian_lint::suggestions_str_with_options(part, opts)?);
+                            if !current_cue.is_empty() {
+                                current_cue.push(' ');
+                            }
+                            current_cue.push_str(part.trim());
                         }
                     }
                 }
             }
+            if !current_cue.is_empty() {
+                cue_proses.push(current_cue);
+            }
+            collect_guillemet_suggestions(&cue_proses, &mut out);
             Ok(out)
         }
+    }
+}
+
+fn collect_guillemet_suggestions(cue_proses: &[String], out: &mut Vec<Value>) {
+    let mut open_from_prev = false;
+    for (idx, cue) in cue_proses.iter().enumerate() {
+        let next_closes = cue_proses
+            .get(idx + 1)
+            .is_some_and(|next| rtl_punct::cue_starts_as_closing_quote(next));
+        let (finding, carry) = rtl_punct::check_cue_guillemets(cue, open_from_prev, next_closes);
+        if let Some(item) = finding {
+            out.push(item);
+        }
+        open_from_prev = carry;
     }
 }
 
@@ -358,11 +407,23 @@ fn lint_segments(
     let segs = prose_segments(input, ass_escapes);
     let mut pieces = Vec::with_capacity(segs.len());
     let mut is_prose = Vec::with_capacity(segs.len());
+    let mut starts_line = Vec::with_capacity(segs.len());
+    let mut at_line_start = true;
     for (idx, seg) in segs.iter().enumerate() {
         match seg {
-            Segment::Raw(raw) | Segment::LineBreak(raw) => {
+            Segment::LineBreak(raw) => {
                 pieces.push((*raw).to_owned());
                 is_prose.push(false);
+                starts_line.push(false);
+                at_line_start = true;
+            }
+            Segment::Raw(raw) => {
+                pieces.push((*raw).to_owned());
+                is_prose.push(false);
+                starts_line.push(false);
+                if *raw == r"\h" {
+                    at_line_start = false;
+                }
             }
             Segment::Prose(p) => {
                 let mut current = *p;
@@ -424,11 +485,20 @@ fn lint_segments(
                 }
                 pieces.push(rendered);
                 is_prose.push(true);
+                starts_line.push(at_line_start);
+                if !core.trim().is_empty() {
+                    at_line_start = false;
+                }
             }
         }
     }
     if !options.preserve_layout {
         pair_cross_break_quotes(&mut pieces, &is_prose, stats);
+        let punct_fixes =
+            rtl_punct::repair_cue_reversed_punct(&mut pieces, &is_prose, &starts_line);
+        if punct_fixes > 0 {
+            *stats.entry("reversed_rtl_punct".into()).or_default() += punct_fixes;
+        }
     }
     for piece in pieces {
         out.push_str(&piece);

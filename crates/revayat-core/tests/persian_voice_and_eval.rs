@@ -516,19 +516,42 @@ fn scorer_trims_outer_unicode_space_but_requires_exact_spoken_wording() -> Resul
 
 #[test]
 fn subtitle_safe_punct_options_and_spoken_mi_words() -> Result<(), String> {
-    use persian_lint::{NormalizeOptions, normalize_str_with_options, suggestions_str};
+    use persian_lint::{
+        NormalizeOptions, SuggestionOptions, normalize_str_with_options, suggestions_str,
+        suggestions_str_with_options,
+    };
 
-    // Leading ellipsis, leading .word / !word, and closing quotes after ؟/! stay intact.
-    for sample in [
-        "چه‌جوری ...دقیقاً",
-        "الآن ...تا این حد",
-        "بزنم، .وایکانت",
-        "نیوفتی؟ !کی دلش",
-        "لذت می‌بری؟\"",
-        "!پس اون غرور",
-        "«!کسی که ملت",
+    // Leading ellipsis, closing quotes after ؟/!, times, ratios, and URLs stay intact (no stray space after :).
+    for (sample, expected) in [
+        ("چه‌جوری ...دقیقاً", "چه‌جوری ...دقیقاً"),
+        ("الآن ...تا این حد", "الآن ...تا این حد"),
+        ("لذت می‌بری؟\"", "لذت می‌بری؟\""),
+        ("ساعت ۱۲:۳۰ و 12:30", "ساعت ۱۲:۳۰ و ۱۲:۳۰"),
+        ("نسبت 16:9", "نسبت ۱۶:۹"),
+        ("https://example.com", "https://example.com"),
     ] {
-        assert_eq!(fixed(sample, "persian")?, sample, "{sample}");
+        assert_eq!(fixed(sample, "persian")?, expected, "{sample}");
+    }
+    assert_eq!(fixed("ساعت ۱۲:۳۰ و 12:30 نسبت 16:9", "keep")?, "ساعت ۱۲:۳۰ و 12:30 نسبت 16:9");
+
+    // Reversed RTL punctuation patterns auto-repair idempotently in normal prose mode.
+    for (input, expected) in [
+        ("بزنم، .وایکانت", "بزنم، وایکانت"),
+        ("نیوفتی؟ !کی دلش", "نیوفتی؟ کی دلش"),
+        ("!پس اون غرور", "پس اون غرور!"),
+        ("«!کسی که ملت»", "«کسی که ملت!»"),
+        (
+            ":ای ملت. کَدخدا اینطور فرمودن",
+            "ای ملت. کَدخدا اینطور فرمودن:",
+        ),
+        ("زن:۱۲ امتیاز!", "زن: ۱۲ امتیاز!"),
+    ] {
+        assert_eq!(fixed(input, "persian")?, expected, "{input}");
+        assert_eq!(
+            fixed(expected, "persian")?,
+            expected,
+            "idempotent: {expected}"
+        );
     }
 
     let opts = NormalizeOptions {
@@ -536,6 +559,7 @@ fn subtitle_safe_punct_options_and_spoken_mi_words() -> Result<(), String> {
         keep_kashida: true,
         keep_ellipsis: true,
         preserve_layout: false,
+        repair_reversed_punct: true,
     };
     let out = normalize_str_with_options("گوه‌تـــــوش! صبر کن... 500", &opts)?;
     assert_eq!(out.text, "گوه‌تـــــوش! صبر کن... ۵۰۰");
@@ -547,11 +571,12 @@ fn subtitle_safe_punct_options_and_spoken_mi_words() -> Result<(), String> {
         keep_kashida: true,
         keep_ellipsis: true,
         preserve_layout: true,
+        repair_reversed_punct: false,
     };
     let layout_out = normalize_str_with_options("اين     كه , مي روم", &layout_opts)?;
     assert_eq!(layout_out.text, "این     که ، می‌روم");
 
-    // Spoken Persian nouns and می+آ contractions must not trigger maybe_glued_mi.
+    // Spoken Persian nouns and می+آ contractions must not trigger maybe_glued_mi in any mode.
     for clean in [
         "توی میدون جنگ",
         "اون در میونه.",
@@ -567,12 +592,41 @@ fn subtitle_safe_punct_options_and_spoken_mi_words() -> Result<(), String> {
             .collect();
         assert!(mi_hints.is_empty(), "{clean}: {mi_hints:?}");
     }
-    // Genuine glued verbs still trigger maybe_glued_mi.
+    // Formal plain mode still flags glued verbs including spoken ones.
     for glued in ["او میرود.", "اینطوری میشود.", "خوب میشه."] {
         let hints = suggestions_str(glued, false)?;
         assert!(
             hints.iter().any(|h| h["type"] == "maybe_glued_mi"),
             "{glued}: {hints:?}"
+        );
+    }
+    // Subtitle spoken mode suppresses spoken glued verbs while still flagging formal glued verbs.
+    let sub_opts = SuggestionOptions {
+        style: false,
+        subtitle_spoken: true,
+    };
+    for spoken in [
+        "خوب میشه.",
+        "چی میگی؟",
+        "الان میدم.",
+        "نمیومد.",
+        "میوفته.",
+        "نمیوفتاد.",
+        "میخواد بره.",
+        "میتونه کمک کنه.",
+    ] {
+        let hints = suggestions_str_with_options(spoken, sub_opts)?;
+        assert!(
+            !hints.iter().any(|h| h["type"] == "maybe_glued_mi"),
+            "spoken must stay clean: {spoken} -> {hints:?}"
+        );
+    }
+    for formal in ["او میرود.", "اینطوری میشود.", "او میدهد.", "او میگوید."]
+    {
+        let hints = suggestions_str_with_options(formal, sub_opts)?;
+        assert!(
+            hints.iter().any(|h| h["type"] == "maybe_glued_mi"),
+            "formal must still flag: {formal} -> {hints:?}"
         );
     }
     Ok(())
