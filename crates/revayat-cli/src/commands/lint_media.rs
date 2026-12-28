@@ -1,7 +1,10 @@
 //! Media-aware Persian lint: only inspect and rewrite readable prose outside ASS/SRT syntax.
 
 use anyhow::Result;
-use revayat_core::persian_lint::{self, NormalizedText};
+use revayat_core::{
+    persian_lint::{self, NormalizeOptions, NormalizedText},
+    subtitle_formats::document,
+};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
@@ -10,6 +13,51 @@ enum Kind {
     Plain,
     Ass,
     Srt,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MediaLintOptions<'a> {
+    pub digits: &'a str,
+    pub strip_kashida: bool,
+    pub keep_kashida: bool,
+    pub unicode_ellipsis: bool,
+    pub keep_ellipsis: bool,
+}
+
+impl<'a> MediaLintOptions<'a> {
+    fn resolve(self, kind: Kind, preserve_layout: bool) -> NormalizeOptions<'a> {
+        let (keep_kashida, keep_ellipsis) = if preserve_layout {
+            (true, true)
+        } else {
+            match kind {
+                Kind::Plain => (self.keep_kashida, self.keep_ellipsis),
+                Kind::Ass | Kind::Srt => (!self.strip_kashida, !self.unicode_ellipsis),
+            }
+        };
+        NormalizeOptions {
+            digits: self.digits,
+            keep_kashida,
+            keep_ellipsis,
+            preserve_layout,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct AssColumns {
+    count: usize,
+    style_col: Option<usize>,
+    text_col: usize,
+}
+
+impl Default for AssColumns {
+    fn default() -> Self {
+        Self {
+            count: 10,
+            style_col: Some(3),
+            text_col: 9,
+        }
+    }
 }
 
 fn detect(path: &Path, text: &str) -> Kind {
@@ -39,11 +87,17 @@ fn detect(path: &Path, text: &str) -> Kind {
     }
 }
 
-pub(super) fn normalize(path: &Path, text: &str, digits: &str) -> Result<NormalizedText, String> {
+pub(super) fn normalize(
+    path: &Path,
+    text: &str,
+    options: &MediaLintOptions<'_>,
+) -> Result<NormalizedText, String> {
     match detect(path, text) {
-        Kind::Plain => persian_lint::normalize_str(text, digits),
-        Kind::Ass => transform_ass(text, digits),
-        Kind::Srt => transform_srt(text, digits),
+        Kind::Plain => {
+            persian_lint::normalize_str_with_options(text, &options.resolve(Kind::Plain, false))
+        }
+        Kind::Ass => transform_ass(text, *options),
+        Kind::Srt => transform_srt(text, *options),
     }
 }
 
@@ -53,13 +107,13 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
         Kind::Ass => {
             let mut out = Vec::new();
             let mut events = false;
-            let mut columns = (10usize, 9usize);
+            let mut columns = AssColumns::default();
             for line in split_lines(text) {
                 let body = line.trim_end_matches(['\r', '\n']);
                 let trimmed = body.trim();
                 if trimmed.starts_with('[') && trimmed.ends_with(']') {
                     events = trimmed.eq_ignore_ascii_case("[Events]");
-                    columns = (10, 9);
+                    columns = AssColumns::default();
                     continue;
                 }
                 if !events {
@@ -67,14 +121,14 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
                 }
                 if let Some((prefix, data)) = body.split_once(':') {
                     if prefix.trim().eq_ignore_ascii_case("Format") {
-                        let names: Vec<_> = data.split(',').map(str::trim).collect();
-                        if let Some(ti) = names.iter().position(|n| n.eq_ignore_ascii_case("Text"))
-                        {
-                            columns = (names.len(), ti);
-                        }
+                        columns = parse_ass_format(data, columns);
                     } else if prefix.trim().eq_ignore_ascii_case("Dialogue")
                         && let Some((_, prose, _)) = split_ass_text(data, columns)
                     {
+                        let style_name = ass_style_field(data, columns);
+                        if ass_is_typeset_or_sign(style_name, prose) {
+                            continue;
+                        }
                         let segs = prose_segments(prose, true);
                         for (idx, seg) in segs.iter().enumerate() {
                             if let Segment::Prose(p) = seg {
@@ -119,11 +173,47 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
     }
 }
 
-fn transform_ass(text: &str, digits: &str) -> Result<NormalizedText, String> {
+fn parse_ass_format(data: &str, fallback: AssColumns) -> AssColumns {
+    let names: Vec<_> = data.split(',').map(str::trim).collect();
+    let Some(text_col) = names.iter().position(|n| n.eq_ignore_ascii_case("Text")) else {
+        return fallback;
+    };
+    let style_col = names
+        .iter()
+        .position(|n| n.eq_ignore_ascii_case("Style"))
+        .filter(|&i| i < text_col);
+    AssColumns {
+        count: names.len(),
+        style_col,
+        text_col,
+    }
+}
+
+fn ass_style_field(data: &str, columns: AssColumns) -> Option<&str> {
+    let style_col = columns.style_col?;
+    data.split(',').nth(style_col).map(str::trim)
+}
+
+fn ass_is_typeset_or_sign(style_name: Option<&str>, prose: &str) -> bool {
+    if style_name.is_some_and(|s| !document::is_persian_dialogue_style(s, "Default")) {
+        return true;
+    }
+    let Ok(commands) = document::ass_commands(prose) else {
+        return false;
+    };
+    commands.iter().any(|(tag, arg)| {
+        matches!(
+            tag.as_str(),
+            "pos" | "move" | "org" | "clip" | "iclip" | "fad" | "fade" | "t" | "q"
+        ) || (tag == "p" && arg.trim() != "0")
+    })
+}
+
+fn transform_ass(text: &str, options: MediaLintOptions<'_>) -> Result<NormalizedText, String> {
     let mut out = String::with_capacity(text.len());
     let mut stats: BTreeMap<String, usize> = BTreeMap::new();
     let mut events = false;
-    let mut columns = (10usize, 9usize);
+    let mut columns = AssColumns::default();
     for line in split_lines(text) {
         let nl_len = line.len() - line.trim_end_matches(['\r', '\n']).len();
         let body = &line[..line.len() - nl_len];
@@ -131,26 +221,26 @@ fn transform_ass(text: &str, digits: &str) -> Result<NormalizedText, String> {
         let trimmed = body.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             events = trimmed.eq_ignore_ascii_case("[Events]");
-            columns = (10, 9);
+            columns = AssColumns::default();
             out.push_str(line);
             continue;
         }
         if events && let Some((prefix, data)) = body.split_once(':') {
             if prefix.trim().eq_ignore_ascii_case("Format") {
-                let names: Vec<_> = data.split(',').map(str::trim).collect();
-                if let Some(ti) = names.iter().position(|n| n.eq_ignore_ascii_case("Text")) {
-                    columns = (names.len(), ti);
-                }
+                columns = parse_ass_format(data, columns);
                 out.push_str(line);
                 continue;
             }
             if prefix.trim().eq_ignore_ascii_case("Dialogue")
                 && let Some((head, prose, tail)) = split_ass_text(data, columns)
             {
+                let style_name = ass_style_field(data, columns);
+                let preserve_layout = ass_is_typeset_or_sign(style_name, prose);
+                let norm_opts = options.resolve(Kind::Ass, preserve_layout);
                 out.push_str(prefix);
                 out.push(':');
                 out.push_str(head);
-                lint_segments(prose, true, digits, &mut out, &mut stats)?;
+                lint_segments(prose, true, &norm_opts, &mut out, &mut stats)?;
                 out.push_str(tail);
                 out.push_str(nl);
                 continue;
@@ -161,9 +251,10 @@ fn transform_ass(text: &str, digits: &str) -> Result<NormalizedText, String> {
     Ok(NormalizedText { text: out, stats })
 }
 
-fn transform_srt(text: &str, digits: &str) -> Result<NormalizedText, String> {
+fn transform_srt(text: &str, options: MediaLintOptions<'_>) -> Result<NormalizedText, String> {
     let mut out = String::with_capacity(text.len());
     let mut stats: BTreeMap<String, usize> = BTreeMap::new();
+    let norm_opts = options.resolve(Kind::Srt, false);
     for line in split_lines(text) {
         let nl_len = line.len() - line.trim_end_matches(['\r', '\n']).len();
         let body = &line[..line.len() - nl_len];
@@ -171,7 +262,7 @@ fn transform_srt(text: &str, digits: &str) -> Result<NormalizedText, String> {
         if is_srt_metadata(body) {
             out.push_str(line);
         } else {
-            lint_segments(body, false, digits, &mut out, &mut stats)?;
+            lint_segments(body, false, &norm_opts, &mut out, &mut stats)?;
             out.push_str(nl);
         }
     }
@@ -190,42 +281,157 @@ fn has_inline_continuation(rest: &[Segment<'_>]) -> bool {
     false
 }
 
+fn is_persian_letter(ch: char) -> bool {
+    matches!(ch, 'ء'..='ي' | 'ٮ'..='ە' | 'ۺ'..='ۼ' | 'ۿ')
+}
+
+fn is_raw_override(seg: Option<&Segment<'_>>) -> bool {
+    matches!(seg, Some(Segment::Raw(raw)) if raw.starts_with('{'))
+}
+
+fn pair_cross_break_quotes(
+    pieces: &mut [String],
+    is_prose: &[bool],
+    stats: &mut BTreeMap<String, usize>,
+) {
+    // Only pair quotes that remain unmatched after per-segment normalization.
+    let mut straight_positions = Vec::new();
+    let mut open_curly = Vec::new();
+    let mut close_curly = Vec::new();
+    for (idx, piece) in pieces.iter().enumerate() {
+        if !is_prose[idx] {
+            continue;
+        }
+        for (byte_pos, ch) in piece.char_indices() {
+            match ch {
+                '"' => straight_positions.push((idx, byte_pos)),
+                '“' => open_curly.push((idx, byte_pos)),
+                '”' => close_curly.push((idx, byte_pos)),
+                _ => {}
+            }
+        }
+    }
+    let pair = if straight_positions.len() == 2 && straight_positions[0].0 < straight_positions[1].0
+    {
+        Some((straight_positions[0], straight_positions[1]))
+    } else if open_curly.len() == 1 && close_curly.len() == 1 && open_curly[0].0 < close_curly[0].0
+    {
+        Some((open_curly[0], close_curly[0]))
+    } else {
+        None
+    };
+    let Some(((s1, p1), (s2, p2))) = pair else {
+        return;
+    };
+    let mut inner = String::new();
+    for (idx, piece) in pieces.iter().enumerate().take(s2 + 1).skip(s1) {
+        if !is_prose[idx] {
+            continue;
+        }
+        let start = if idx == s1 {
+            p1 + piece[p1..].chars().next().map_or(0, char::len_utf8)
+        } else {
+            0
+        };
+        let end = if idx == s2 { p2 } else { piece.len() };
+        inner.push_str(&piece[start..end]);
+    }
+    let fa = inner.chars().filter(|&c| is_persian_letter(c)).count();
+    let en = inner.bytes().filter(u8::is_ascii_alphabetic).count();
+    if fa <= en {
+        return;
+    }
+    let open_len = pieces[s1][p1..].chars().next().map_or(1, char::len_utf8);
+    pieces[s1].replace_range(p1..p1 + open_len, "«");
+    let close_len = pieces[s2][p2..].chars().next().map_or(1, char::len_utf8);
+    pieces[s2].replace_range(p2..p2 + close_len, "»");
+    *stats.entry("quotes_to_guillemets".into()).or_default() += 1;
+}
+
 fn lint_segments(
     input: &str,
     ass_escapes: bool,
-    digits: &str,
+    options: &NormalizeOptions<'_>,
     out: &mut String,
     stats: &mut BTreeMap<String, usize>,
 ) -> Result<(), String> {
     let segs = prose_segments(input, ass_escapes);
+    let mut pieces = Vec::with_capacity(segs.len());
+    let mut is_prose = Vec::with_capacity(segs.len());
     for (idx, seg) in segs.iter().enumerate() {
         match seg {
-            Segment::Raw(raw) | Segment::LineBreak(raw) => out.push_str(raw),
+            Segment::Raw(raw) | Segment::LineBreak(raw) => {
+                pieces.push((*raw).to_owned());
+                is_prose.push(false);
+            }
             Segment::Prose(p) => {
-                // PT-09: Keep word spaces immediately before inline ASS/SRT formatting tags.
-                let (core, trailing) = if has_inline_continuation(&segs[idx + 1..]) {
-                    let end = p.trim_end_matches([' ', '\t']).len();
-                    (&p[..end], &p[end..])
-                } else {
-                    (*p, "")
-                };
-                if core.trim().is_empty() {
-                    out.push_str(core);
-                } else {
-                    let norm = persian_lint::normalize_str(core, digits)?;
-                    for (k, v) in norm.stats {
-                        *stats.entry(k).or_default() += v;
+                let mut current = *p;
+                let after_break = idx > 0 && matches!(segs[idx - 1], Segment::LineBreak(_));
+                if !options.preserve_layout && after_break {
+                    let trimmed = current.trim_start_matches([' ', '\t']);
+                    if trimmed.len() != current.len() {
+                        *stats.entry("leading_space_after_break".into()).or_default() += 1;
+                        current = trimmed;
                     }
-                    out.push_str(&norm.text);
+                }
+                // PT-09: Keep word spaces immediately before inline ASS/SRT formatting tags.
+                let (core, trailing) =
+                    if !options.preserve_layout && has_inline_continuation(&segs[idx + 1..]) {
+                        let end = current.trim_end_matches([' ', '\t']).len();
+                        (&current[..end], &current[end..])
+                    } else {
+                        (current, "")
+                    };
+                let mut rendered = String::new();
+                if core.trim().is_empty() {
+                    rendered.push_str(core);
+                } else {
+                    // Protect inline ASS color-tag ligature joiners (`ـ`) even when stripping kashida.
+                    let lead_k = if ass_escapes
+                        && !options.keep_kashida
+                        && idx > 0
+                        && is_raw_override(segs.get(idx - 1))
+                    {
+                        let t = core.trim_start_matches('ـ');
+                        (&core[..core.len() - t.len()], t)
+                    } else {
+                        ("", core)
+                    };
+                    let (mid, trail_k) = if ass_escapes
+                        && !options.keep_kashida
+                        && is_raw_override(segs.get(idx + 1))
+                    {
+                        let t = lead_k.1.trim_end_matches('ـ');
+                        (t, &lead_k.1[t.len()..])
+                    } else {
+                        (lead_k.1, "")
+                    };
+                    rendered.push_str(lead_k.0);
+                    if !mid.is_empty() {
+                        let norm = persian_lint::normalize_str_with_options(mid, options)?;
+                        for (k, v) in norm.stats {
+                            *stats.entry(k).or_default() += v;
+                        }
+                        rendered.push_str(&norm.text);
+                    }
+                    rendered.push_str(trail_k);
                 }
                 if !trailing.is_empty() {
-                    out.push(' ');
+                    rendered.push(' ');
                     if trailing.len() > 1 || trailing.contains('\t') {
                         *stats.entry("collapsed_spaces".into()).or_default() += 1;
                     }
                 }
+                pieces.push(rendered);
+                is_prose.push(true);
             }
         }
+    }
+    if !options.preserve_layout {
+        pair_cross_break_quotes(&mut pieces, &is_prose, stats);
+    }
+    for piece in pieces {
+        out.push_str(&piece);
     }
     Ok(())
 }
@@ -249,17 +455,17 @@ fn split_lines(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn split_ass_text(data: &str, (count, text_col): (usize, usize)) -> Option<(&str, &str, &str)> {
-    if text_col >= count {
+fn split_ass_text(data: &str, columns: AssColumns) -> Option<(&str, &str, &str)> {
+    if columns.text_col >= columns.count {
         return None;
     }
     let mut start = 0;
-    for _ in 0..text_col {
+    for _ in 0..columns.text_col {
         let rel = data[start..].find(',')?;
         start += rel + 1;
     }
     let mut end = data.len();
-    for _ in text_col + 1..count {
+    for _ in columns.text_col + 1..columns.count {
         let rel = data[start..end].rfind(',')?;
         end = start + rel;
     }

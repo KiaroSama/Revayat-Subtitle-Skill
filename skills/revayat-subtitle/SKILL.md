@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.9.3"
+  version: "3.9.4"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -229,7 +229,12 @@ to override, `--repair-styles` when a fansub references undefined styles, and
 `--prune-unused-styles` to drop unreferenced style rows. Always verify
 single-line and wide 2-line dialogue frames (plus Flashback) with `-copyts`
 rendered PNGs for every distinct `PlayResY` in the batch (measuring pixel
-height, stroke weight, bottom margin, and zero edge clipping). **Never** emit hidden bidi controls (`U+200E`, `U+200F`,
+height, stroke weight, bottom margin, and zero edge clipping). When running
+`revayat-subtitle lint` on `.ass` or `.srt` files, anime kashida and ASCII
+`...` are kept by default (`--strip-kashida` / `--unicode-ellipsis` opt in),
+ASS typeset/sign cues keep their exact layout and inline color-tag joiners,
+stray spaces after `\N` are trimmed, and balanced cross-`\N` quotes convert to
+`«...»`. **Never** emit hidden bidi controls (`U+200E`, `U+200F`,
 `U+202A`–`U+202E`, `U+2066`–`U+2069`) into `.ass` or `.srt` files; converted
 Persian/RTL ASS dialogue emits per-dialogue `{\fe-1}` alongside `Encoding=-1` so
 Subtitle Edit 4.0.16 style/MarginV edits preserve whole-text RTL ordering and

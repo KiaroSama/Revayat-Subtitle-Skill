@@ -513,3 +513,67 @@ fn scorer_trims_outer_unicode_space_but_requires_exact_spoken_wording() -> Resul
     assert_eq!(result["linguistic_quality_certified"], false);
     Ok(())
 }
+
+#[test]
+fn subtitle_safe_punct_options_and_spoken_mi_words() -> Result<(), String> {
+    use persian_lint::{NormalizeOptions, normalize_str_with_options, suggestions_str};
+
+    // Leading ellipsis, leading .word / !word, and closing quotes after ؟/! stay intact.
+    for sample in [
+        "چه‌جوری ...دقیقاً",
+        "الآن ...تا این حد",
+        "بزنم، .وایکانت",
+        "نیوفتی؟ !کی دلش",
+        "لذت می‌بری؟\"",
+        "!پس اون غرور",
+        "«!کسی که ملت",
+    ] {
+        assert_eq!(fixed(sample, "persian")?, sample, "{sample}");
+    }
+
+    let opts = NormalizeOptions {
+        digits: "persian",
+        keep_kashida: true,
+        keep_ellipsis: true,
+        preserve_layout: false,
+    };
+    let out = normalize_str_with_options("گوه‌تـــــوش! صبر کن... 500", &opts)?;
+    assert_eq!(out.text, "گوه‌تـــــوش! صبر کن... ۵۰۰");
+    assert!(!out.stats.contains_key("kashida_removed"));
+    assert!(!out.stats.contains_key("ellipsis"));
+
+    let layout_opts = NormalizeOptions {
+        digits: "persian",
+        keep_kashida: true,
+        keep_ellipsis: true,
+        preserve_layout: true,
+    };
+    let layout_out = normalize_str_with_options("اين     كه , مي روم", &layout_opts)?;
+    assert_eq!(layout_out.text, "این     که ، می‌روم");
+
+    // Spoken Persian nouns and می+آ contractions must not trigger maybe_glued_mi.
+    for clean in [
+        "توی میدون جنگ",
+        "اون در میونه.",
+        "ازش خوشم میاد.",
+        "اصلاً یادم نمیاد.",
+        "الان میارم.",
+        "یه‌چیز جدید میاره.",
+    ] {
+        let hints = suggestions_str(clean, false)?;
+        let mi_hints: Vec<_> = hints
+            .into_iter()
+            .filter(|h| h["type"] == "maybe_glued_mi")
+            .collect();
+        assert!(mi_hints.is_empty(), "{clean}: {mi_hints:?}");
+    }
+    // Genuine glued verbs still trigger maybe_glued_mi.
+    for glued in ["او میرود.", "اینطوری میشود.", "خوب میشه."] {
+        let hints = suggestions_str(glued, false)?;
+        assert!(
+            hints.iter().any(|h| h["type"] == "maybe_glued_mi"),
+            "{glued}: {hints:?}"
+        );
+    }
+    Ok(())
+}

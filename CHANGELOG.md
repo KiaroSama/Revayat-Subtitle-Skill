@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.9.4] - 2026-12-28
+
+- **Subtitle-safe Persian `lint` (`revayat-core`, `revayat-cli`):**
+  - Protect ASS typeset/sign cues (non-dialogue styles or `\pos`/`\move`/`\org`/`\clip`/`\iclip`/`\fad`/`\fade`/`\t`/`\q`/`\p1..9` tags) with `preserve_layout`, `keep_kashida`, and `keep_ellipsis` so deliberate multi-space placeholders and visual-order signs are never corrupted while safe orthography still runs; skip suggestions on typeset/sign cues.
+  - Keep expressive anime kashida and ASCII `...` by default on `.ass` and `.srt` files (adding `--strip-kashida` / `--unicode-ellipsis` opt-ins, and `--keep-kashida` / `--keep-ellipsis` for plain text); protect tag-adjacent `ـ` ligature joiners even when `--strip-kashida` is passed.
+  - Fix `space_before_punct` so it preserves spaces before `...`, `.word`, and `!word`, and fix `space_after_punct` so it never inserts stray spaces before closing quotes (`؟"`) or after leading `!` (`!پس`, `«!کسی`).
+  - Trim stray leading spaces after `\N`/`\n` (`leading_space_after_break`) and convert balanced cross-`\N` quotes on Persian dialogue cues to `«...»`.
+  - Expand `MI_WORDS` with spoken Persian nouns (`میدون`, `میون`, `میونه`) and `می+آ` contractions (`میاد`, `نمیاد`, `میارم`, `میاره`, `میارن`) to suppress false-positive `maybe_glued_mi` hints.
+
 ## [3.9.3] - 2026-12-28
 
 - **Pixel-calibrated ASS style engine (`revayat-core`, `revayat-cli`, `style_calibration.rs`):** calibrate `Fontsize`, `Outline`, `Shadow`, and `MarginV` dynamically from each script's `PlayResY` and `ScaledBorderAndShadow` against rendered `1920x1080` frames of the `852x480` reference (`50`/`1`/`1`/`5` at `480p`, `75`/`1.5`/`1.5`/`8` at `720p`, `112`/`2.25`/`2.25`/`10` at `1080p`; unscaled `2.25` outline/shadow when `ScaledBorderAndShadow: no`). Clamp default `MarginV` strictly to `5..=10`.

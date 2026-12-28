@@ -16,15 +16,13 @@ pub const ASS_FIELDS: &str =
 pub const STYLE_FIELDS: &str = "Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding";
 pub const DEFAULT_STYLE: &str = "Default,B Koodak,112,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2.25,2.25,2,10,10,10,1";
 
+pub(crate) use super::style_calibration::normalize_persian_dialogue_styles;
 pub use super::style_calibration::{
     DEFAULT_FLASHBACK_BACK_COLOUR, DEFAULT_FLASHBACK_OUTLINE_COLOUR, DEFAULT_FONT_SIZE_1080,
     DEFAULT_MARGIN_L_R, DEFAULT_OUTLINE_SHADOW_1080, calibrated_default_style,
-    has_rtl_style_suffix, is_flashback_style, is_valid_ass_colour, prune_unused_styles,
-    scaled_border_and_shadow, scaled_default_font_size, scaled_default_margin_v,
-    scaled_default_outline_shadow, strip_rtl_style_suffix,
-};
-pub(crate) use super::style_calibration::{
-    is_persian_dialogue_style, normalize_persian_dialogue_styles,
+    has_rtl_style_suffix, is_flashback_style, is_persian_dialogue_style, is_valid_ass_colour,
+    prune_unused_styles, scaled_border_and_shadow, scaled_default_font_size,
+    scaled_default_margin_v, scaled_default_outline_shadow, strip_rtl_style_suffix,
 };
 
 pub use super::timing::{effective_times, timecode, timestamp};

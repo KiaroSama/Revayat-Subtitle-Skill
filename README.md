@@ -26,7 +26,7 @@
 
 Revayat Subtitle is a skill for translating and reviewing subtitles, with tools to convert ASS and SRT, check rendered frames, and align cues to dialogue audio. Persian is the default translation language. The final ZIP contains the reviewed episode subtitles; the series glossary is delivered separately.
 
-Version `3.9.3` ships one Rust executable, `revayat-subtitle`, with built-in sync. The project uses Rust `1.101.0`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
+Version `3.9.4` ships one Rust executable, `revayat-subtitle`, with built-in sync. The project uses Rust `1.101.0`, edition `2024`, and ships no Python, PowerShell, or Bash scripts. Releases and CI target 64-bit Windows and Linux only, on x64 and arm64.
 
 ## Install
 
@@ -102,7 +102,7 @@ revayat-subtitle convert "episode.srt" --out "episode.ass"
 revayat-subtitle translator-ass "base.ass" --donor "donor.srt" --source-comments --out "worksheet.ass"
 ```
 
-Translator Mode keeps the primary release's overlap groups, fills uncovered timing slots from a donor release, and can store source text as non-display comments. For SRT delivery, choose `--output-format srt` at import so review and build use the same format. See [format and typography details](skills/revayat-subtitle/references/subtitle-formats.md) and the [font notice](skills/revayat-subtitle/assets/fonts/NOTICE.txt).
+Translator Mode keeps the primary release's overlap groups, fills uncovered timing slots from a donor release, and can store source text as non-display comments. For SRT delivery, choose `--output-format srt` at import so review and build use the same format. On `.ass` and `.srt` files, `lint` keeps anime kashida and ASCII `...` by default (pass `--strip-kashida` or `--unicode-ellipsis` to convert them; plain text keeps `--keep-kashida` and `--keep-ellipsis` opt-ins), protects spacing and inline tag joiners on ASS typeset/sign cues, trims leading spaces after `\N`, and converts balanced cross-`\N` quotes to `«...»`. See [format and typography details](skills/revayat-subtitle/references/subtitle-formats.md) and the [font notice](skills/revayat-subtitle/assets/fonts/NOTICE.txt).
 
 Simple Persian dialogue uses a separate `Default RTL` style with `Encoding=-1` for [automatic direction in libass](https://github.com/libass/libass/wiki/Libass%27-ASS-Extensions#encoding-1). VSFilter rejects this extension. Check the target player, especially with custom styles. SRT direction depends on the player.
 

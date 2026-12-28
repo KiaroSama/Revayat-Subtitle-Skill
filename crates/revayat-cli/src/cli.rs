@@ -251,6 +251,14 @@ pub struct LintArgs {
     pub style: bool,
     #[arg(long, default_value = "persian", value_parser = ["persian", "latin", "keep"])]
     pub digits: String,
+    #[arg(long, conflicts_with = "keep_kashida")]
+    pub strip_kashida: bool,
+    #[arg(long)]
+    pub keep_kashida: bool,
+    #[arg(long, conflicts_with = "keep_ellipsis")]
+    pub unicode_ellipsis: bool,
+    #[arg(long)]
+    pub keep_ellipsis: bool,
     pub files: Vec<PathBuf>,
 }
 

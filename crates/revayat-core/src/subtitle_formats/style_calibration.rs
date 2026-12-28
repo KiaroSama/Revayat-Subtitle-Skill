@@ -141,7 +141,7 @@ pub fn is_valid_ass_colour(value: &str) -> bool {
         .is_some_and(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-pub(crate) fn is_persian_dialogue_style(style: &str, generated_style: &str) -> bool {
+pub fn is_persian_dialogue_style(style: &str, generated_style: &str) -> bool {
     if style == generated_style {
         return true;
     }

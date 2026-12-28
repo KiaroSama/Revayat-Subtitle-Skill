@@ -207,12 +207,39 @@ pub struct NormalizedText {
     pub stats: BTreeMap<String, usize>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NormalizeOptions<'a> {
+    pub digits: &'a str,
+    pub keep_kashida: bool,
+    pub keep_ellipsis: bool,
+    pub preserve_layout: bool,
+}
+
+impl<'a> NormalizeOptions<'a> {
+    pub fn plain(digits: &'a str) -> Self {
+        Self {
+            digits,
+            keep_kashida: false,
+            keep_ellipsis: false,
+            preserve_layout: false,
+        }
+    }
+}
+
 pub fn normalize(text: Value, digits: String) -> Result<Value, String> {
     let result = normalize_str(regex_text(&text)?, &digits)?;
     Ok(json!({"$tuple": [result.text, result.stats]}))
 }
 
 pub fn normalize_str(text: &str, digits: &str) -> Result<NormalizedText, String> {
+    normalize_str_with_options(text, &NormalizeOptions::plain(digits))
+}
+
+pub fn normalize_str_with_options(
+    text: &str,
+    options: &NormalizeOptions<'_>,
+) -> Result<NormalizedText, String> {
+    let digits = options.digits;
     let (mut masked, spans) = mask(text)?;
     let mut stats = BTreeMap::new();
     let mut bump = |name: &str, count: usize| {
@@ -241,7 +268,7 @@ pub fn normalize_str(text: &str, digits: &str) -> Result<NormalizedText, String>
             _ => None,
         }),
     );
-    if masked.contains('ـ') {
+    if !options.keep_kashida && masked.contains('ـ') {
         sub!(
             masked,
             r"(?m)(?:(?<=\s)|^)ـ+(?=\s|$)",
@@ -313,23 +340,23 @@ pub fn normalize_str(text: &str, digits: &str) -> Result<NormalizedText, String>
                 )?,
             );
         }
-        if pl {
+        if pl && !options.preserve_layout {
             sub!(
                 line,
-                r"(?<=\S)[ \t]+([.!:،؛؟»])",
+                r"(?<=\S)[ \t]+((?:\.(?!\.|\p{L}|\p{N}))|(?:!(?!\p{L}|\p{N}))|[:،؛؟»])",
                 "$1",
                 "space_before_punct"
             );
             if line.contains('!') {
                 sub!(
                     line,
-                    r"(!)(?=[^\s»)\]\x00،؛؟!.…])",
+                    r#"(?<=[^\s«(\[{"'“‘\x00])(!)(?=[^\s»)\]}"'”’\x00،؛؟!.…])"#,
                     "$1 ",
                     "space_after_punct"
                 );
             }
         }
-        if line.contains("...") {
+        if !options.keep_ellipsis && line.contains("...") {
             sub!(
                 line,
                 &format!(r"(?<=[{PL}\u{{200c}}])\.{{3,}}"),
@@ -396,28 +423,30 @@ pub fn normalize_str(text: &str, digits: &str) -> Result<NormalizedText, String>
                 )?,
             );
         }
-        sub!(
-            line,
-            &format!(r"(?<=[{AR}])[ \t]+([،؛؟»])"),
-            "$1",
-            "space_before_punct"
-        );
-        if line.contains('«') {
-            sub!(line, r"«[ \t]+", "«", "space_after_openquote");
-        }
-        if line.contains('،') || line.contains('؛') || line.contains('؟') {
+        if !options.preserve_layout {
             sub!(
                 line,
-                r"([،؛؟])(?=[^\s»)\]\x00،؛؟!.…])",
-                "$1 ",
-                "space_after_punct"
+                &format!(r"(?<=[{AR}])[ \t]+([،؛؟»])"),
+                "$1",
+                "space_before_punct"
             );
-        }
-        if line.contains("  ") || line.contains('\t') {
-            sub!(line, r"(?<=\S)[ \t]{2,}(?=\S)", " ", "collapsed_spaces");
-        }
-        if line.ends_with([' ', '\t']) {
-            sub!(line, r"[ \t]+\z", "", "trailing_space");
+            if line.contains('«') {
+                sub!(line, r"«[ \t]+", "«", "space_after_openquote");
+            }
+            if line.contains('،') || line.contains('؛') || line.contains('؟') {
+                sub!(
+                    line,
+                    r#"(?<=[^\s«(\[{"'“‘\x00])([،؛؟])(?=[^\s»)\]}"'”’\x00،؛؟!.…])"#,
+                    "$1 ",
+                    "space_after_punct"
+                );
+            }
+            if line.contains("  ") || line.contains('\t') {
+                sub!(line, r"(?<=\S)[ \t]{2,}(?=\S)", " ", "collapsed_spaces");
+            }
+            if line.ends_with([' ', '\t']) {
+                sub!(line, r"[ \t]+\z", "", "trailing_space");
+            }
         }
         lines.push(line);
     }
@@ -429,12 +458,15 @@ pub fn normalize_str(text: &str, digits: &str) -> Result<NormalizedText, String>
     })
 }
 
-const MI_WORDS: &str = "میز میزان میزبان میان میانه میانگین میانبر میدان میوه میهن
+const MI_WORDS: &str =
+    "میز میزان میزبان میان میانه میانگین میانبر میدان میدون میدونها میون میونه میونی میوه میهن
     میهمان میمون میل میلاد میلادی میلیون میلیارد میله میخ میت
     میثاق میراث میکروب میکرو مینا مینو میش میگو میکده میکس
     میثم میرزا میر میگرن میناکاری میخانه میخک میدانی میلی میکروفون
     میکروسکوپ میکروفر میلیمتر میلی‌متر میانی میدانها میوه‌ها میزها میلها میخها
-    میسر میکائیل میناب میامی میگل میلان میکل میکی میترا میثاق‌نامه";
+    میسر میکائیل میناب میامی میگل میلان میکل میکی میترا میثاق‌نامه
+    میام میای میاد میایم میاید میاین میان میارم میاری میاره میاریم میارید میارین میارن
+    میاوردم میاوردی میاورد میاوردیم میاوردید میاوردین میاوردن";
 
 fn line_matches<'r, 't>(
     pattern: &'r Regex,

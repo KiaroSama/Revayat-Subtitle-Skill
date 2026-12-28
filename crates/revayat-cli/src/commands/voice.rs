@@ -238,8 +238,15 @@ fn lint_with(
             let (text, identity, permissions) = read_text_file(path)?;
             (text, args.in_place.then_some((identity, permissions)))
         };
+        let lint_options = super::lint_media::MediaLintOptions {
+            digits: &args.digits,
+            strip_kashida: args.strip_kashida,
+            keep_kashida: args.keep_kashida,
+            unicode_ellipsis: args.unicode_ellipsis,
+            keep_ellipsis: args.keep_ellipsis,
+        };
         let normalized =
-            super::lint_media::normalize(path, &text, &args.digits).map_err(core_error)?;
+            super::lint_media::normalize(path, &text, &lint_options).map_err(core_error)?;
         let fixed = &normalized.text;
         let stats = &normalized.stats;
         let total = stats.values().sum::<usize>();
@@ -537,6 +544,10 @@ mod tests {
             json: false,
             style: false,
             digits: "persian".into(),
+            strip_kashida: false,
+            keep_kashida: false,
+            unicode_ellipsis: false,
+            keep_ellipsis: false,
             files,
         }
     }

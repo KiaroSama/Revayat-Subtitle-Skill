@@ -524,3 +524,104 @@ fn pt22_convert_calibrates_all_dialogue_styles_flashback_blue_and_prunes_unused(
     assert_eq!(fs::read_to_string(&out2)?, body1);
     Ok(())
 }
+
+#[test]
+fn pt23_lint_protects_ass_typeset_quotes_ellipsis_kashida_and_trims_post_break_space() -> Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("S02E01.ass");
+    let input = concat!(
+        "[Script Info]\nScriptType: v4.00+\n[Events]\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Title3,,0,0,0,,{\\q2\\pos(100,200)}این                         که\\Nهمیشه نجات میده.\n",
+        "Dialogue: 0,0:00:02.00,0:00:03.00,NameChat,,0,0,0,,{\\c&H0500CD&}ـا{\\c&H000000&}ویـ{\\c&H0500CD&}لیـ{\\c&H000000&}......\n",
+        "Dialogue: 0,0:00:03.00,0:00:04.00,Default RTL,,0,0,0,,{\\fe-1}گوه‌تـــــوش! صبر کن... فقط 500هزار دیا.\n",
+        "Dialogue: 0,0:00:04.00,0:00:05.00,Default RTL,,0,0,0,,{\\fe-1}قسمت بعد، \"آیا از زیباییِ\\Nنابودی لذت می‌بری؟\"\n",
+        "Dialogue: 0,0:00:05.00,0:00:06.00,Default RTL,,0,0,0,,{\\fe-1}!پس اون غرور کجاست؟ «!کسی که میاد»\n",
+        "Dialogue: 0,0:00:06.00,0:00:07.00,Default RTL,,0,0,0,,{\\fe-1}تایتان‌ها، \\N آماده مبارزه می‌شن.\n",
+        "Dialogue: 0,0:00:07.00,0:00:08.00,Default RTL,,0,0,0,,{\\fe-1}چه‌جوری ...دقیقاً بزنم، .وایکانت\n",
+    );
+    fs::write(&file, input)?;
+
+    let fix = cli(
+        dir.path(),
+        &["lint", "--fix", "--in-place", file.to_str().unwrap()],
+    )?;
+    assert!(
+        fix.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fix.stderr)
+    );
+    let fixed = fs::read_to_string(&file)?;
+    assert!(
+        fixed.contains("این                         که\\Nهمیشه نجات میده."),
+        "must preserve 25-space \\pos placeholder:\n{fixed}"
+    );
+    assert!(
+        fixed.contains("{\\c&H0500CD&}ـا{\\c&H000000&}ویـ{\\c&H0500CD&}لیـ{\\c&H000000&}......"),
+        "must preserve inline color-tag ligature kashida:\n{fixed}"
+    );
+    assert!(
+        fixed.contains("گوه‌تـــــوش! صبر کن... فقط ۵۰۰هزار دیا."),
+        "must keep anime kashida & ASCII ... while converting Persian digits:\n{fixed}"
+    );
+    assert!(
+        fixed.contains("قسمت بعد، «آیا از زیباییِ\\Nنابودی لذت می‌بری؟»"),
+        "must convert balanced cross-\\N quotes without stray space:\n{fixed}"
+    );
+    assert!(
+        fixed.contains("!پس اون غرور کجاست؟ «!کسی که میاد»"),
+        "must preserve leading ! and «!:\n{fixed}"
+    );
+    assert!(
+        fixed.contains("تایتان‌ها،\\Nآماده مبارزه می‌شن."),
+        "must trim both pre- and post-\\N spaces:\n{fixed}"
+    );
+    assert!(
+        fixed.contains("چه‌جوری ...دقیقاً بزنم، .وایکانت"),
+        "must preserve space before ... and .word:\n{fixed}"
+    );
+
+    // Must be fully clean & idempotent (only `میده` suggestion remains on dialogue, not Title3).
+    let check = cli(
+        dir.path(),
+        &["lint", "--check", "--json", file.to_str().unwrap()],
+    )?;
+    let report: Value = serde_json::from_slice(&check.stdout)?;
+    assert_eq!(report["stats"], serde_json::json!({}), "{report}");
+    assert_eq!(report["changes"], serde_json::json!([]), "{report}");
+    assert_eq!(
+        report["suggestions"],
+        serde_json::json!([]),
+        "must skip typeset Title3 `میده` and suppress `میاد`:\n{report}"
+    );
+
+    // Opt-in --strip-kashida and --unicode-ellipsis still protect boundary `ـ` next to `{...}`.
+    let strip_file = dir.path().join("strip.ass");
+    let strip_in = concat!(
+        "[Script Info]\nScriptType: v4.00+\n[Events]\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default RTL,,0,0,0,,{\\fe-1}گوه‌تـــــوش! صبر کن...\n",
+        "Dialogue: 0,0:00:02.00,0:00:03.00,Default RTL,,0,0,0,,{\\c&H0500CD&}ـا{\\c&H000000&}ویـ{\\c&H0500CD&}لیـ{\\c&H000000&}!\n",
+    );
+    fs::write(&strip_file, strip_in)?;
+    let strip_fix = cli(
+        dir.path(),
+        &[
+            "lint",
+            "--fix",
+            "--in-place",
+            "--strip-kashida",
+            "--unicode-ellipsis",
+            strip_file.to_str().unwrap(),
+        ],
+    )?;
+    assert!(strip_fix.status.success());
+    let stripped = fs::read_to_string(&strip_file)?;
+    assert!(stripped.contains("گوه‌توش! صبر کن…"), "{stripped}");
+    assert!(
+        stripped.contains("{\\c&H0500CD&}ـا{\\c&H000000&}ویـ{\\c&H0500CD&}لیـ{\\c&H000000&}!"),
+        "{stripped}"
+    );
+    Ok(())
+}
