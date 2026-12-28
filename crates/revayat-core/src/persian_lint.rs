@@ -350,7 +350,7 @@ pub fn normalize_str_with_options(
             if line.contains('!') {
                 sub!(
                     line,
-                    r#"(?<=[^\s«(\[{"'“‘\x00])(!)(?=[^\s»)\]}"'”’\x00،؛؟!.…])"#,
+                    r#"(?<=[^\s«(\[{"'“‘])(!)(?=[^\s»)\]}"'”’\x00،؛؟!.…])"#,
                     "$1 ",
                     "space_after_punct"
                 );
@@ -436,7 +436,7 @@ pub fn normalize_str_with_options(
             if line.contains('،') || line.contains('؛') || line.contains('؟') {
                 sub!(
                     line,
-                    r#"(?<=[^\s«(\[{"'“‘\x00])([،؛؟])(?=[^\s»)\]}"'”’\x00،؛؟!.…])"#,
+                    r#"(?<=[^\s«(\[{"'“‘])([،؛؟])(?=[^\s»)\]}"'”’\x00،؛؟!.…])"#,
                     "$1 ",
                     "space_after_punct"
                 );
