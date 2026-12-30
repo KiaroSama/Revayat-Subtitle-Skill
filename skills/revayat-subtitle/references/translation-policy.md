@@ -34,7 +34,9 @@ and handle mixed sources cue by cue.
 Default to natural spoken Persian for dialogue. Match the speaker's cadence and
 keep conversational glued Persian verbs glued (no ZWNJ in `میشه`, `میده`,
 `میگه`, `میدم`, `میگی`, `میخواد`, `میتونه`, `میکنه`, `میره`, `میوفته`,
-`میندازه`, `نمیومد`).
+`میندازه`, `نمیومد`). Enforce one consistent season-wide character-name
+glossary across every episode and sign, and audit ellipses (`...`) and
+punctuation dialogue-by-dialogue with `PREV -> CURR -> NEXT` story continuity.
 level of respect toward the addressee. Use formal or literary Persian when the
 speaker, relationship or medium calls for it, such as in a ceremony, written
 notice or poem. Use [the Persian review guide](persian-review.md) while drafting

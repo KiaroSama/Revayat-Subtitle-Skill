@@ -607,3 +607,39 @@ pub(crate) fn generated_style(style_line: Option<&str>) -> Result<(String, Vec<S
 pub fn ass_commands(text: &str) -> Result<Vec<(String, String)>, String> {
     markup::ass_commands(text)
 }
+
+/// True when an ASS cue is a non-dialogue sign or uses positioning, animation, or drawing tags
+/// that must remain verbatim (no wrapping, punctuation shifting, or bidi stripping) in `convert`.
+/// Intentionally excludes `\q` so dialogue cues carrying `{\q2}` still clean nested bidi controls.
+pub fn is_ass_typeset_or_sign_for_convert(
+    style_name: Option<&str>,
+    text: &str,
+    default_style: &str,
+) -> bool {
+    if style_name.is_some_and(|s| !is_persian_dialogue_style(s, default_style)) {
+        return true;
+    }
+    let Ok(commands) = ass_commands(text) else {
+        return false;
+    };
+    commands.iter().any(|(tag, arg)| {
+        matches!(
+            tag.as_str(),
+            "pos" | "move" | "org" | "clip" | "iclip" | "fad" | "fade" | "t"
+        ) || (tag == "p" && arg.trim() != "0")
+    })
+}
+
+/// True when the effective ASS wrap mode override in `text` is `\q2` (no automatic wrapping).
+pub fn has_ass_no_wrap_override(text: &str) -> bool {
+    let Ok(commands) = ass_commands(text) else {
+        return false;
+    };
+    let mut no_wrap = false;
+    for (tag, arg) in commands {
+        if tag == "q" {
+            no_wrap = arg.trim() == "2";
+        }
+    }
+    no_wrap
+}

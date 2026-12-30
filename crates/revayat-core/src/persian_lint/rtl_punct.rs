@@ -282,6 +282,33 @@ pub fn repair_cue_reversed_punct(
         }
     }
 
+    // Rule F: cue-start or line-start interrupted-speech cutoff dash (`__`, `_`, `--`, `—`, `–`)
+    // glued directly before a Persian letter (never touches spaced speaker dashes or mid-line dashes).
+    for idx in 0..len {
+        if !is_prose[idx] || !starts_line.get(idx).copied().unwrap_or(false) {
+            continue;
+        }
+        let leading_ws = pieces[idx].len() - pieces[idx].trim_start_matches(is_ascii_ws).len();
+        let after_ws = &pieces[idx][leading_ws..];
+        let dash = ["__", "--", "_", "—", "–"].into_iter().find(|d| {
+            after_ws
+                .strip_prefix(d)
+                .is_some_and(|rest| rest.chars().next().is_some_and(is_persian_letter))
+        });
+        if let Some(d) = dash
+            && let Some(last) = last_nonempty_prose_index(pieces, is_prose)
+        {
+            let trimmed_end = pieces[last].trim_end_matches(is_ascii_ws);
+            if !trimmed_end.ends_with(is_terminal_punct)
+                && !trimmed_end.ends_with(['_', '—', '–', '-'])
+            {
+                pieces[idx].drain(leading_ws..leading_ws + d.len());
+                insert_end_mark_on_last_prose(pieces, last, d);
+                fixes += 1;
+            }
+        }
+    }
+
     fixes
 }
 

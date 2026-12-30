@@ -31,7 +31,8 @@ fn repair_leading_punctuation(
 ) {
     let start = parts[first].trim_start_matches(|c| py_space(c) || BIDI.contains(c));
     let prefix = [
-        "...", "?!", "!?", "؟!", "!؟", "!!", "؟؟", ".", "،", "؛", ":", "!", "؟", "?", "…",
+        "...", "?!", "!?", "؟!", "!؟", "!!", "؟؟", "__", "--", "_", "—", "–", ".", "،", "؛", ":",
+        "!", "؟", "?", "…",
     ]
     .into_iter()
     .find(|prefix| {
@@ -40,10 +41,17 @@ fn repair_leading_punctuation(
             .is_some_and(|body| body.chars().next().is_some_and(super::prose::arabic_letter))
     });
     let Some(prefix) = prefix else { return };
-    if !move_ellipses && matches!(prefix, "..." | "…") {
+    let is_cutoff_dash = matches!(prefix, "__" | "--" | "_" | "—" | "–");
+    if !move_ellipses && (matches!(prefix, "..." | "…") || is_cutoff_dash) {
         return;
     }
     let tail = parts[last].trim_end_matches(|c| py_space(c) || BIDI.contains(c));
+    if matches!(prefix, "..." | "…") && (tail.ends_with("...") || tail.ends_with('…')) {
+        return;
+    }
+    if is_cutoff_dash && tail.ends_with(['_', '—', '–', '-']) {
+        return;
+    }
     let offset = parts[first].len() - start.len();
     if prefix == "!" && tail.ends_with('؟') {
         let end = tail.len() - if first == last { prefix.len() } else { 0 };
@@ -172,6 +180,62 @@ fn trailing_speaker_dash(parts: &[String], line: &[Token<'_>]) -> Option<(usize,
     Some((index, dash))
 }
 
+fn repair_ltr_continuation_ellipses(parts: &mut [String], first: usize, last: usize) -> bool {
+    let start = parts[first].trim_start_matches(|c| py_space(c) || BIDI.contains(c));
+    let tail = parts[last].trim_end_matches(|c| py_space(c) || BIDI.contains(c));
+    if start.starts_with("...") || start.starts_with('…') {
+        return false;
+    }
+    let ell = if tail.ends_with("...") {
+        "..."
+    } else if tail.ends_with('…') {
+        "…"
+    } else {
+        return false;
+    };
+    let start_offset = parts[first].len() - start.len();
+    let tail_before_ell = &tail[..tail.len() - ell.len()];
+    // Case 1: `.جمله...`, `!جمله...`, `؟جمله...`, `،جمله...`, `؛جمله...`, `:جمله...` -> `...جمله.`
+    let lead_punct = ["؟!", "!؟", "!!", "؟؟", ".", "!", "؟", "?", "،", "؛", ":"]
+        .into_iter()
+        .find(|prefix| {
+            start
+                .strip_prefix(prefix)
+                .is_some_and(|body| body.chars().next().is_some_and(super::prose::arabic_letter))
+        });
+    if let Some(punct) = lead_punct {
+        let ell_owned = ell.to_owned();
+        if first == last {
+            let body = &tail_before_ell[start_offset + punct.len()..];
+            let rebuilt = format!("{ell_owned}{body}{punct}");
+            let tail_len = tail.len();
+            parts[first].replace_range(start_offset..tail_len, &rebuilt);
+        } else {
+            parts[last].drain(tail_before_ell.len()..tail.len());
+            parts[first].drain(start_offset..start_offset + punct.len());
+            parts[first].insert_str(start_offset, &ell_owned);
+            let insert_at = parts[last].trim_end_matches(py_space).len();
+            parts[last].insert_str(insert_at, punct);
+        }
+        return true;
+    }
+    // Case 2: `جمله؟...` or `جمله!...` -> `...جمله؟` or `...جمله!`
+    if tail_before_ell.ends_with(['؟', '!'])
+        && tail_before_ell.chars().any(super::prose::arabic_letter)
+    {
+        let ell_owned = ell.to_owned();
+        parts[last].drain(tail_before_ell.len()..tail.len());
+        parts[first].insert_str(start_offset, &ell_owned);
+        return true;
+    }
+    false
+}
+
+fn line_has_rtl_marker(line: &Line<'_>) -> bool {
+    line.iter()
+        .any(|(part, show)| *show && part.contains(['\u{202b}', '\u{2067}', '\u{200f}']))
+}
+
 pub(super) fn editor_safe(
     text: String,
     kind: &str,
@@ -183,6 +247,11 @@ pub(super) fn editor_safe(
         return Err("ValueError: Paragraph direction must be ltr or rtl".into());
     }
     let (original_lines, breaks) = lines(&text, kind, context)?;
+    let cue_already_rtl = kind == "ass" && text.contains(r"\fe-1");
+    let line_rtl_authored: Vec<bool> = original_lines
+        .iter()
+        .map(|line| cue_already_rtl || line_has_rtl_marker(line))
+        .collect();
     let mut prepared: Vec<Vec<String>> = original_lines
         .iter()
         .map(|line| {
@@ -227,7 +296,11 @@ pub(super) fn editor_safe(
             });
             if let Some(first) = indices.next() {
                 let last = indices.next_back().unwrap_or(first);
-                repair_leading_punctuation(parts, first, last, false);
+                if line_rtl_authored.get(i).copied().unwrap_or(false) {
+                    repair_leading_punctuation(parts, first, last, false);
+                } else if !repair_ltr_continuation_ellipses(parts, first, last) {
+                    repair_leading_punctuation(parts, first, last, true);
+                }
             }
         }
         if let Some((index, dash)) = speaker_dash {

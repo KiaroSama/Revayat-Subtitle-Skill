@@ -52,8 +52,18 @@ balanced `«!متن»` is repaired to `«متن!»` during `convert` and subtitl
 and malformed or unbalanced guillemets trigger `unbalanced_guillemets`. Whole-cue
 subtitle `lint` also repairs LTR-editor remnants on Persian dialogue (leading `:`,
 leading `!` moving to `؟!`, mid-line `؟ !کلمه` spanning `\N`, stray single
-`.کلمه`, and missing space in `زن:۱۲`) while leaving times (`۱۲:۳۰`, `12:30`),
-ellipses (`...`), and positioned ASS signs untouched.
+`.کلمه`, leading cutoff dashes `__`/`_`/`--`/`—`/`–` glued before Persian
+letters, and missing space in `زن:۱۲`) while leaving spaced speaker dashes,
+mid-sentence dashes, times (`۱۲:۳۰`, `12:30`),
+ellipses (`...`), and positioned ASS signs untouched. During `convert`,
+non-dialogue/positioned ASS signs stay verbatim and `\q2` cues are never
+wrapped; LTR-authored dialogue cues (without `\u{202b}`, `\u{2067}`, `\u{200f}`,
+or `{\fe-1}`) move leading `...`, fix `.جمله...` to `...جمله.`, and fix
+`جمله؟...`/`جمله!...` to `...جمله؟`/`...جمله!` before wrapping, while
+RTL-authored cues and symmetric `...متن...` stay untouched. Because real
+fansubs often mix LTR and RTL authoring inside the same file, always audit
+every ellipsis (`...`), `!`, `؟`, and `.` cue dialogue-by-dialogue with
+`PREV -> CURR -> NEXT` story continuity before final delivery.
 
 Keep conversational spoken glued Persian verbs without ZWNJ (`میشه`, `میده`,
 `میگه`, `میدم`, `میگی`, `میخواد`, `میتونه`, `میکنه`, `میره`, `میوفته`,

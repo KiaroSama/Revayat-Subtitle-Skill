@@ -90,23 +90,32 @@ pub(super) fn refine_group_shifts(
                     }
                     // A late cue may cover most of its own phrase. Recover only that
                     // phrase's onset; coverage alone must not permit a jump to another one.
-                    if already_covered
-                        && !(candidate < base
-                            && containing_segment.is_some_and(|seg| {
-                                first_cue
-                                    .start_ms
-                                    .saturating_add_signed(candidate)
-                                    .saturating_add(config.lead_in_ms)
-                                    .abs_diff(seg.start_ms)
-                                    <= signals.speech.frame_ms
-                            }))
-                    {
+                    let recovers_own_onset = candidate < base
+                        && containing_segment.is_some_and(|seg| {
+                            first_cue
+                                .start_ms
+                                .saturating_add_signed(candidate)
+                                .saturating_add(config.lead_in_ms)
+                                .abs_diff(seg.start_ms)
+                                <= signals.speech.frame_ms
+                        });
+                    if already_covered && !recovers_own_onset {
                         continue;
                     }
                     let (raw, cand_bin, cand_onset) = score(candidate);
                     // PT-21: Never jump a cue >200 ms onto non-onset noise/neighbor speech.
                     if candidate.abs_diff(base) > 200 && cand_onset < 0.25 {
                         continue;
+                    }
+                    // PT-27: Guard single-cue jumps >350 ms that are not recovering this cue's own
+                    // speech-island onset when base already starts inside active speech.
+                    if candidate.abs_diff(base) > 350 && !recovers_own_onset {
+                        if open_voiced >= 0.35 && base_bin >= 0.35 {
+                            continue;
+                        }
+                        if cand_onset < 0.35 || cand_bin < base_bin + 0.22 {
+                            continue;
+                        }
                     }
                     if cand_bin < base_bin + 0.12 {
                         continue;
@@ -307,14 +316,17 @@ pub(super) fn snap_start(
         .saturating_add(lead)
         .saturating_add(unit - 1)
         .saturating_add(MAX_ONSET_LOOKBACK_MS);
-    let allowed = |start, seg_start, recovered_onset| {
-        start >= low
+    let allowed = |start: u64, seg_start, recovered_onset| {
+        if !(start >= low
             && start <= high
             && start >= min_start
             && start <= max_start
             && start <= cue.end_ms - 500
-            && start > 0
-            && snap_candidate_allowed(*cue, seg_start, start, lead, recovered_onset, signals)
+            && start > 0)
+        {
+            return false;
+        }
+        snap_candidate_allowed(*cue, seg_start, start, lead, recovered_onset, signals)
     };
     let candidate = vad.segments[first..]
         .iter()

@@ -425,3 +425,64 @@ fn pt21_quiet_isolated_cue_never_jumps_onto_distant_non_onset_noise() {
         doc.cues[8].start_ms
     );
 }
+
+#[test]
+fn pt27_guards_long_jumps_when_base_covers_speech() {
+    // Part A: 8 aligned cues + cue 9 already covering 40% speech at base; stronger neighbor
+    // speech sits 600 ms later. PT-27 must reject jumping >350 ms away from base.
+    let mut srt = String::new();
+    let mut spans = Vec::new();
+    for i in 0..8_u64 {
+        let s = 5_000 + i * 6_000;
+        spans.push((s, s + 2_000));
+        srt.push_str(&format!(
+            "{}\n00:00:{:02},000 --> 00:00:{:02},000\nTalk {i}\n\n",
+            i + 1,
+            s / 1_000,
+            (s + 2_000) / 1_000
+        ));
+    }
+    spans.push((54_000, 54_450)); // 45% coverage inside 54_000..55_000
+    spans.push((54_600, 55_600)); // neighbor speech 600 ms later
+    srt.push_str("9\n00:00:54,000 --> 00:00:55,000\nCovered cue\n\n");
+    let mut doc = SubtitleDocument::parse(&srt, None).expect("parse srt");
+    let vad = build_vad(60_000, &spans);
+    let config = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 1_000,
+        max_split_offset_ms: 1_000,
+        snap_ms: 0,
+        end_adjust_ms: 0,
+        ..SyncConfig::default()
+    };
+    let _ = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync");
+    assert!(
+        doc.cues[8].start_ms.abs_diff(54_000) <= 350,
+        "covered cue must not jump >350 ms: {}",
+        doc.cues[8].start_ms
+    );
+
+    // Part B: back-to-back joined cues stay within the +80 ms snap_join_limit contract
+    // (validate_reported_timing and sync_onset_search enforce gap + 80).
+    let srt_join = concat!(
+        "1\n00:00:03,000 --> 00:00:05,000\nSpeaker A\n\n",
+        "2\n00:00:05,000 --> 00:00:07,000\nSpeaker B\n\n",
+    );
+    let mut doc_join = SubtitleDocument::parse(srt_join, None).expect("parse join srt");
+    let vad_join = build_vad(12_000, &[(3_050, 4_900), (5_260, 6_800)]);
+    let config_join = SyncConfig {
+        fps_search: false,
+        max_offset_ms: 0,
+        max_split_offset_ms: 0,
+        snap_ms: 350,
+        lead_in_ms: 50,
+        end_adjust_ms: 0,
+        ..SyncConfig::default()
+    };
+    let _ = sync_subtitles_with_vad(&mut doc_join, &vad_join, &config_join).expect("sync join");
+    assert_eq!(
+        doc_join.cues[1].start_ms, 5_000,
+        "joined cue must stay guarded within gap + 80 ms, got {}",
+        doc_join.cues[1].start_ms
+    );
+}

@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.9.6] - 2026-12-30
+
+- **Non-dialogue & positioned ASS sign protection (`revayat-core`, `PT-25`):** add `is_ass_typeset_or_sign_for_convert` and `has_ass_no_wrap_override` in `document.rs` so `conversion.rs` leaves non-dialogue/positioned/animated/drawing ASS signs verbatim (no re-wrapping, punctuation shifting, or bidi stripping) and skips wrapping whenever effective `\q2` is active, while keeping dialogue `{\q2}` bidi cleanup intact.
+- **LTR-vs-RTL ellipsis & continuation repair (`revayat-core`, `PT-26`):** detect RTL-authored lines/cues (`\u{202b}`, `\u{2067}`, `\u{200f}`, `{\fe-1}`) before stripping bidi controls in `text_pipeline::lines::editor_safe`. On LTR-authored cues, move leading `...`, convert `.جمله...` to `...جمله.`, and convert `جمله؟...`/`جمله!...` to `...جمله؟`/`...جمله!` before wrapping while leaving symmetric `...متن...` and RTL-authored cues untouched (idempotent on re-conversion).
+- **Audio sync outlier guard (`subsync-rs`, `PT-27`):** reject single-cue jumps `> 350 ms` that do not recover the cue's own speech-island onset (`!recovers_own_onset`) when the base alignment already starts inside active speech (`open_voiced >= 0.35 && base_bin >= 0.35`) or lacks stronger onset/coverage proof (`cand_onset >= 0.35 && cand_bin >= base_bin + 0.22`). Keep `snap_join_limit` at `previous_end + gap + 80 ms` to preserve `validate_reported_timing` and `sync_onset_search` guarantees; document acoustic verification for backwards-stretched zero-gap fansub cues.
+- **Skills & QA standards:** document mandatory dialogue-by-dialogue story-continuity auditing of ellipses and punctuation, season-wide character glossary enforcement, and real `-copyts` rendered frame QA covering all sign/title styles (`Ep Title`, `Title*`, `BattleChat*`, `NameChat*`, `TR`).
+- **Reversed interrupted-speech cutoff dashes (`revayat-core`, `PT-28`):** move leading cutoff dashes (`__`, `--`, `_`, `—`, `–`) glued directly before a Persian letter to the end of the line/cue in both `text_pipeline::lines::repair_leading_punctuation` (LTR-authored cues) and `persian_lint::rtl_punct::repair_cue_reversed_punct` (Rule F), leaving spaced speaker dashes (`- سلام`, `— سلام`) and mid-line dashes (`دزد__ چیز`, `بهتره—نه`) untouched.
+
 ## [3.9.5] - 2026-12-28
 
 - **Whole-cue reversed-RTL punctuation repair (`revayat-core`, `revayat-cli`, `PT-24`):**

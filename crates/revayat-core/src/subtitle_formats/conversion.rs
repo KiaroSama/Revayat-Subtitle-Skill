@@ -104,27 +104,33 @@ fn process(
             removed.push(json!({"id":source.id,"start_ms":source.start,"end_ms":source.end,"reason":reason,"text":source.text}));
             continue;
         }
-        if options.direction == "rtl" && options.fix_zwnj {
-            cue.text = text::normalize_persian_zwnj(cue.text)?;
-        }
-        let context = document::ass_bidi_context(&result, &cue);
-        cue.text = text::editor_safe_text(cue.text, "ass", options.direction, context)?;
-        if options.wrap_lines {
-            cue.text = text::wrap_subtitle_lines_with_ass_context(
-                cue.text,
-                options.max_chars,
-                2,
-                context,
-            )?;
-        }
-        if options.direction == "rtl" {
-            let cue_style = document::ass_style_name(
-                cue.fields.get("style").map_or(style, String::as_str),
-                true,
-            )
-            .to_owned();
-            let entry = rtl_styles.entry(cue_style).or_insert(None);
-            document::use_rtl_dialogue_style(&mut result, &mut cue, style, entry)?;
+        let cue_style_raw = cue.fields.get("style").map_or(style, String::as_str);
+        let cue_style_clean = document::ass_style_name(cue_style_raw, true);
+        let is_sign_or_typeset = doc.kind == "ass"
+            && document::is_ass_typeset_or_sign_for_convert(
+                Some(cue_style_clean),
+                &cue.text,
+                style,
+            );
+        if !is_sign_or_typeset {
+            if options.direction == "rtl" && options.fix_zwnj {
+                cue.text = text::normalize_persian_zwnj(cue.text)?;
+            }
+            let context = document::ass_bidi_context(&result, &cue);
+            cue.text = text::editor_safe_text(cue.text, "ass", options.direction, context)?;
+            if options.wrap_lines && !document::has_ass_no_wrap_override(&cue.text) {
+                cue.text = text::wrap_subtitle_lines_with_ass_context(
+                    cue.text,
+                    options.max_chars,
+                    2,
+                    context,
+                )?;
+            }
+            if options.direction == "rtl" {
+                let cue_style = cue_style_clean.to_owned();
+                let entry = rtl_styles.entry(cue_style).or_insert(None);
+                document::use_rtl_dialogue_style(&mut result, &mut cue, style, entry)?;
+            }
         }
         result.cues.push(cue);
     }
