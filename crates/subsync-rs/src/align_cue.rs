@@ -590,11 +590,14 @@ pub(super) fn apply_open_gap_linger(
         let split = vad
             .segments
             .partition_point(|seg| seg.start_ms < cue.end_ms);
+        // An island beginning exactly at the cue end belongs to the next
+        // phrase, not to the current cue. Use the same split for ownership
+        // and the next-speech ceiling.
+        let raw_split = vad
+            .raw_segments
+            .partition_point(|r| r.start_ms < cue.end_ms);
         let speech_end = if !vad.raw_segments.is_empty() {
-            let next_raw = vad
-                .raw_segments
-                .partition_point(|r| r.start_ms <= cue.end_ms);
-            next_raw
+            raw_split
                 .checked_sub(1)
                 .map(|idx| &vad.raw_segments[idx])
                 .filter(|r| r.end_ms > cue.start_ms)
@@ -615,11 +618,8 @@ pub(super) fn apply_open_gap_linger(
             continue;
         }
         let next_speech_cap = if !vad.raw_segments.is_empty() {
-            let next_raw = vad
-                .raw_segments
-                .partition_point(|r| r.start_ms <= cue.end_ms);
             vad.raw_segments
-                .get(next_raw)
+                .get(raw_split)
                 .map_or(high, |r| r.start_ms.saturating_sub(MIN_GAP_MS).min(high))
         } else {
             vad.segments.get(split).map_or(high, |seg| {
