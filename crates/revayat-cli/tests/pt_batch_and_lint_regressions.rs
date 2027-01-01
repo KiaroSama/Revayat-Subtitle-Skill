@@ -25,6 +25,12 @@ fn pt03_sync_batch_accepts_release_filenames_with_titles_and_crc() -> Result<()>
     fs::write(videos.join("S01OVA02-Bonus [DEAD1234].mkv"), b"dummy")?;
     fs::write(subs.join("S01E01.ass"), b"[Script Info]\n")?;
     fs::write(subs.join("S01OVA02.srt"), b"1\n")?;
+    fs::write(videos.join("Show S2 - 01 [ABCD0123].mkv"), b"dummy")?;
+    fs::write(subs.join("S02E01.ass"), b"[Script Info]\n")?;
+    // Title fragments containing digits or episode-like prefixes without
+    // a token boundary are still release titles, not compact ranges.
+    fs::write(videos.join("S03E01-E02nd Chapter.mkv"), b"dummy")?;
+    fs::write(subs.join("S03E01-2027 Notes.ass"), b"[Script Info]\n")?;
 
     let output = cli(
         dir.path(),
@@ -47,37 +53,70 @@ fn pt03_sync_batch_accepts_release_filenames_with_titles_and_crc() -> Result<()>
     let parsed: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(parsed["dry_run"], true);
     let pairs = parsed["pairs"].as_array().expect("pairs array");
-    assert_eq!(pairs.len(), 2);
+    assert_eq!(pairs.len(), 4);
     assert_eq!(pairs[0]["episode"], "S01E01");
     assert_eq!(pairs[1]["episode"], "S01OVA02");
+    assert_eq!(pairs[2]["episode"], "S02E01");
+    assert_eq!(pairs[3]["episode"], "S03E01");
+    assert!(!out.exists());
     Ok(())
 }
 
 #[test]
 fn pt03_sync_batch_rejects_ambiguous_multi_episode_filenames() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let videos = dir.path().join("videos");
-    let subs = dir.path().join("subs");
-    let out = dir.path().join("out");
-    fs::create_dir(&videos)?;
-    fs::create_dir(&subs)?;
-    fs::write(videos.join("S01E01-S01E02 Combined.mkv"), b"dummy")?;
-    fs::write(subs.join("S01E01.ass"), b"[Script Info]\n")?;
+    // Both sides must reject a second explicit range endpoint before the
+    // dry-run can silently pair the filename to only its first episode.
+    for (stem, canonical) in [
+        ("S01E01-S01E02 Combined", "S01E01"),
+        ("S01E01-E02 Combined", "S01E01"),
+        ("s01e01 - e02 Combined", "S01E01"),
+        ("S01E01-E123 Combined", "S01E01"),
+        ("S01OVA01-OVA02 Combined", "S01OVA01"),
+        ("S01E01-ova02 Combined", "S01E01"),
+    ] {
+        for ambiguous_video in [true, false] {
+            let dir = tempfile::tempdir()?;
+            let videos = dir.path().join("videos");
+            let subs = dir.path().join("subs");
+            let out = dir.path().join("out");
+            let diagnostics = dir.path().join("diagnostics");
+            fs::create_dir(&videos)?;
+            fs::create_dir(&subs)?;
+            let (video_stem, sub_stem) = if ambiguous_video {
+                (stem, canonical)
+            } else {
+                (canonical, stem)
+            };
+            let video = videos.join(format!("{video_stem}.mkv"));
+            let subtitle = subs.join(format!("{sub_stem}.ass"));
+            fs::write(&video, b"dummy")?;
+            fs::write(&subtitle, b"[Script Info]\n")?;
 
-    let output = cli(
-        dir.path(),
-        &[
-            "sync-batch",
-            "--videos-dir",
-            videos.to_str().unwrap(),
-            "--subtitles-dir",
-            subs.to_str().unwrap(),
-            "--out-dir",
-            out.to_str().unwrap(),
-            "--dry-run",
-        ],
-    )?;
-    assert!(!output.status.success());
+            let output = cli(
+                dir.path(),
+                &[
+                    "sync-batch",
+                    "--videos-dir",
+                    videos.to_str().unwrap(),
+                    "--subtitles-dir",
+                    subs.to_str().unwrap(),
+                    "--out-dir",
+                    out.to_str().unwrap(),
+                    "--diagnostics-dir",
+                    diagnostics.to_str().unwrap(),
+                    "--dry-run",
+                ],
+            )?;
+            assert!(
+                !output.status.success(),
+                "{stem}, ambiguous_video={ambiguous_video}"
+            );
+            assert!(!out.exists());
+            assert!(!diagnostics.exists());
+            assert_eq!(fs::read(&video)?, b"dummy");
+            assert_eq!(fs::read(&subtitle)?, b"[Script Info]\n");
+        }
+    }
     Ok(())
 }
 

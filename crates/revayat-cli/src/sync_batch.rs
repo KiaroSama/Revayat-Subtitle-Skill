@@ -17,6 +17,30 @@ use std::{
 };
 use subsync_rs::same_planned_path;
 
+// An explicit second episode endpoint after a dash is ambiguous even when
+// the release omits its repeated season prefix (S01E01-E02).
+fn has_compact_range_endpoint(mut suffix: &[u8]) -> bool {
+    while matches!(suffix.first(), Some(b' ' | b'\t')) {
+        suffix = &suffix[1..];
+    }
+    let Some(mut rest) = suffix.strip_prefix(b"-") else {
+        return false;
+    };
+    while matches!(rest.first(), Some(b' ' | b'\t')) {
+        rest = &rest[1..];
+    }
+    let digits = if matches!(rest.first(), Some(b'E' | b'e')) {
+        &rest[1..]
+    } else if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case(b"OVA") {
+        &rest[3..]
+    } else {
+        return false;
+    };
+    let len = digits.iter().take_while(|b| b.is_ascii_digit()).count();
+    (len == 2 || (len == 3 && digits[0] != b'0'))
+        && (len == digits.len() || !digits[len].is_ascii_alphanumeric())
+}
+
 fn batch_episode_key(stem: &str) -> Option<String> {
     if episode_identity(stem).is_some() {
         return Some(stem.to_owned());
@@ -71,6 +95,9 @@ fn batch_episode_key(stem: &str) -> Option<String> {
                         if boundary_after
                             && (digits_len == 2 || (digits_len == 3 && rest[0] != b'0'))
                         {
+                            if has_compact_range_endpoint(&rest[digits_len..]) {
+                                return None;
+                            }
                             let number = std::str::from_utf8(&rest[..digits_len]).ok()?;
                             matches.insert(format!("S{season_num:02}{kind}{number}"));
                             i = pos + digits_len;
