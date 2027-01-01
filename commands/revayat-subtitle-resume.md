@@ -18,7 +18,7 @@ is invalid. Continue by reading `project.json`,
 `glossary.json` and the worksheets. Identify the first incomplete source/cue and
 the latest build matching the current edits; report that state before continuing.
 Use the original series identity, season numbering, locked names and font policy.
-Use the saved `project.json.target_language` to select the bundled voice guide.
+Use the saved `project.json.target_language` and the [local voice router](../skills/revayat-subtitle/references/target-voice.md): load all four required companions, apply only relevant rules and log actual checks before resuming an editorial handoff.
 Read the previous activity log and create a new run log beside the translated
 files, identifying the resumed batch and recording subsequent actions as they occur.
 

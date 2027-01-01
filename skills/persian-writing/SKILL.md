@@ -10,12 +10,13 @@ description: >
 metadata:
   version: 2.1.1
   compatibility: >
-    Any agent that reads Markdown skills (Claude, Claude Code, Cursor, Codex,
-    custom harnesses; chat-only AIs via universal/persian-writing-universal.md).
-    Scripts: Python 3.8+ stdlib only. docx/pptx→PDF conversion: LibreOffice +
-    installed fonts. PDF checks: poppler-utils, pypdf, or PyMuPDF (any one).
+    Local Markdown guide for Revayat Subtitle agents. Static prose references
+    and term banks are bundled; use the native Rust CLI for subtitle checks.
+    Upstream universal aggregations, document tools and executable scripts are not bundled.
 license: MIT (bundled fonts under SIL OFL)
 ---
+
+> **Revayat local use:** Apply the prose, translation and localization references to editable Persian spans. Use native `revayat-subtitle lint` and `lookup` for mechanical checks, or read the local TSV term banks. Generic Python/document/font/network-cleanup examples below are background only and not available in this bundle. Never download or run them, or apply their layout/RTL rules to raw ASS/SRT syntax.
 
 # Persian Writing & RTL Documents
 
@@ -38,10 +39,10 @@ read the reference file for your output format before generating anything.
 |---|---|
 | Any Persian prose (always) | `references/writing-style.md` |
 | Mechanical correctness (always) | `references/orthography.md` |
-| Translate English → Persian (ترجمه), or review a translation | `references/translation.md` (+ `scripts/lookup.py`) |
+| Translate English → Persian (ترجمه), or review a translation | `references/translation.md` (+ `revayat-subtitle lookup`) |
 | Translate Persian → English | `references/translation-fa-en.md` |
 | Answer, explain or chat in Persian (no file, no translation) | `references/chat-answers.md` |
-| "What's the Persian for X", idioms, terms, hedges in science/law | `references/lexicon.md` + `scripts/lookup.py` |
+| "What's the Persian for X", idioms, terms, hedges in science/law | `references/lexicon.md` + `revayat-subtitle lookup` |
 | App strings, JSON/PO/XLIFF files, subtitles (.srt) | `references/localization.md` |
 | User names a style: خودمونی / معمولی / رسمی | `references/styles.md` |
 | Spelling (املا): Academy rules, hamza, joined/separate, homophone traps | `references/imla-academy.md` |
@@ -157,7 +158,7 @@ examples), `references/translation-fa-en.md` and `references/chat-answers.md`.
    (عمو/دایی).
 3. **Hedges keep their strength** in science, medicine and law: *suggests* ≠
    «نشان می‌دهد», *associated with* ≠ «باعث», *shall* ≠ «می‌تواند» (`lexicon.md`).
-4. **Terms:** `python3 scripts/lookup.py source.txt` prints only the idiom and
+4. **Terms:** `revayat-subtitle lookup source.txt` prints only the idiom and
    term candidates that occur in the text; use one only where its sense fits.
 5. **Review once with the lenses** (back-translation first, it has the final
    say), then deliver the translation plus two or three sentences on the
@@ -203,42 +204,23 @@ Full rules in `references/orthography.md`. These apply to every deliverable:
    a blockquote). For a chat or Markdown reply, `scripts/rtl_output.py --check`
    finds all three. Full rules: orthography.md §9.
 
-Two scripts enforce this mechanically — use both before delivering Persian text:
+For Revayat subtitles, use the native mechanical check on a UTF-8 scratch export of
+**editable readable cue text**, not raw markup:
 
-```bash
-# 1. FIX: paknevis-style editorial pass (ZWNJ, chars, digits, punctuation, گیومه)
-python3 scripts/persian_cleanup.py --edit --in text.md --out edited.md
-# 2. LINT: report what still needs contextual judgment (dashes, میشود forms,
-#    fake tanvin, register issues) — fix these by hand
-python3 scripts/fa_lint.py --check edited.md
-#    options: --translationese (مورد…قرار، توسط، بر روی، نمودن), --json,
-#    --style khodemooni|mamooli|rasmi (را/رو and verb forms vs a named style)
+```text
+revayat-subtitle lint --check --style edited.txt
 ```
 
-Use `--edit` for prose and Markdown. It skips front matter, code, HTML
-tags, link targets, list markers, table rows, file names and paths, identifiers,
-versions, account handles, placeholders such as `%1$s` and `{0}`, and lines or
-quotations that are entirely English.
-For JSON, PO and templates, extract only translatable values first. Preserve
-keys, escapes, markup and all format arguments. Reparse the result and compare
-the placeholder names, counts and types with the source before delivery.
-Compare the edited draft with the original before delivery. Check numbers,
-units, negation, quoted text and paragraph breaks. Read ambiguous verbs in
-context. Keep «باز کرد» separate in «در را باز کرد». In the sentence
-«به خانه بازگشت» the prefix is part of the verb. Keep the writer’s tone and degree of certainty.
-If a proposed correction changes meaning, flag it separately.
-
-`persian_cleanup.py` is a full toolkit (paknevis + davat merged): aggressive
-cleaning for NLP (`--preset persian`), single functions (`--fn convert_digits`),
-spell-check (`--edit --spellcheck`: fixes a short list of sure misspellings and
-prints other suspect words with a suggestion; decide on each yourself), custom pipelines. Persian «ویرایش» requests → `--edit`
-(conservative, content preserved); «پاکسازی/نرمالایز» → `--preset persian`
-(strips links/mentions/emojis). Details: `references/cleanup/`. Note: `--edit`
-applies the خانهٔ ezafe style; drop `fix_ezafe` from `--steps` to keep خانه‌ی.
+Review proposed spelling, punctuation, ZWNJ and register changes by cue ID before
+editing the worksheet. Do not execute upstream Python cleanup examples or apply
+the upstream aggressive NLP cleaning presets. Preserve URL/code placeholders,
+source markup, protected spans, deliberate slang, numbers, negation, meaning and
+timing. The native checker reports candidate mechanical findings, not editorial
+approval.
 
 ## Fonts
 
-Bundled in `assets/fonts/` (SIL OFL — free for commercial use):
+The upstream distribution bundles the following OFL fonts; they are not shipped by this Revayat companion. Use Revayat's approved subtitle font policy instead:
 
 - **Vazirmatn** — the default for everything: body, UI, documents. 5 weights.
 - **Lalezar** — display font for headlines, covers, posters. One weight; never body.

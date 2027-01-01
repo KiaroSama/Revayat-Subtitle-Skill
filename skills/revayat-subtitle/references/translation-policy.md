@@ -28,8 +28,7 @@ Do not force an English intermediate translation or silently reuse stale decisio
 ## Dialogue in the target language
 
 Persian is the default output. Use another target only when the user requests it.
-Follow [voice by output language](target-voice.md) for translation and correction,
-and handle mixed sources cue by cue.
+Follow [voice by output language](target-voice.md) for translation and correction: load all four local writing companions, log the resolved paths and actual checks, apply only relevant language/content rules, and leave the editorial handoff pending when required material is missing. Handle mixed sources cue by cue.
 
 Default to natural spoken Persian for dialogue. Match the speaker's cadence and
 keep conversational glued Persian verbs glued (no ZWNJ in `میشه`, `میده`,

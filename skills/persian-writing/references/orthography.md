@@ -2,8 +2,8 @@
 
 Correct orthography is what separates a professional Persian document from a
 typed-in-a-hurry one. Readers may not name the rule, but they feel it. All of
-this is enforceable: `scripts/persian_cleanup.py --edit` fixes the mechanical
-layer automatically; `scripts/fa_lint.py --check` reports what needs judgment.
+this is enforceable: the manual Revayat worksheet correction fixes the mechanical
+layer automatically; `revayat-subtitle lint --check --style FILE` (on editable prose only) reports what needs judgment.
 
 When *you* write documentation that must show a wrong form on purpose — as the
 tables below do — suppress the linter on it rather than softening the example:
@@ -190,7 +190,7 @@ or academic text write «است» in full — «این کتاب است»، not �
 formal document that contains «ـه» clitics has a register problem, not just an
 orthography one (see writing-style.md).
 
-`scripts/fa_lint.py --check` flags probable هکسره in both directions. It reports
+`revayat-subtitle lint --check --style FILE` (on editable prose only) flags probable هکسره in both directions. It reports
 rather than auto-fixes, because only context decides which of two identical
 sounds the writer meant — and a wrong "fix" here changes the meaning.
 

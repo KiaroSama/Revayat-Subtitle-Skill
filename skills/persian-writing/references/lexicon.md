@@ -5,8 +5,8 @@ the collocation (the dictionary's first hit is often the machine-Persian tell). 
 run the lookup; it prints only the bank entries that occur in *your* text:
 
 ```bash
-python3 scripts/lookup.py source.txt          # English source
-python3 scripts/lookup.py --reverse fa.txt    # Persian source
+revayat-subtitle lookup source.txt          # English source
+revayat-subtitle lookup --reverse fa.txt    # Persian source
 ```
 
 Its entries are candidates: use one only if its sense fits your sentence. For a single idiom, or

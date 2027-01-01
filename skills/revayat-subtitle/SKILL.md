@@ -162,8 +162,8 @@ only the assigned writer may update the canonical worksheet. Ask before any
 optional [parallel editorial assignments](references/parallel-editorial.md) within
 a stage. Parallel work does not replace the six sequential handoffs.
 
-Read [translation-policy.md](references/translation-policy.md) and load the
-matching voice skill using [target-voice.md](references/target-voice.md). For
+Read [translation-policy.md](references/translation-policy.md) and load
+all four mandatory local writing companions through [target-voice.md](references/target-voice.md), plus the target voice guide. Record the actual loaded paths and relevant checks; missing required material leaves the editorial handoff pending. For
 Persian text, also read [persian-typography.md](references/persian-typography.md).
 Work in bounded batches with adjacent dialogue for context. Fill every worksheet
 row; mark it reviewed only after reading the whole cue, including each physical line.

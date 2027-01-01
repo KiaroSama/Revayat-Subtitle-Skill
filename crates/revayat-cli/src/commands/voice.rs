@@ -404,6 +404,8 @@ fn bundled_data_in_roots<'a>(roots: impl IntoIterator<Item = &'a Path>) -> Optio
                 root.join("skills/persian-writing"),
                 root.join("persian"),
                 root.join("persian-writing"),
+                root.join("voice/native/persian"),
+                root.join("voice/native/persian-writing"),
             ]
         })
         .flat_map(|root| [root.join("scripts/data"), root.join("data")])
@@ -696,6 +698,18 @@ mod tests {
                 "did not expect reserved device match for {safe}"
             );
         }
+    }
+
+    #[test]
+    fn packaged_lookup_finds_custom_destination_voice_bank() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let bin = root.path().join("bin");
+        fs::create_dir_all(&bin)?;
+        let data = root.path().join("voice/native/persian/scripts/data");
+        fs::create_dir_all(&data)?;
+        fs::write(data.join("idioms.tsv"), "test\tآزمون\t\n")?;
+        assert_eq!(bundled_data_in_roots(packaged_roots(Some(&bin))), Some(data));
+        Ok(())
     }
 
     #[test]

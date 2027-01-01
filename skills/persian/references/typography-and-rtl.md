@@ -1,12 +1,12 @@
 # typography-and-rtl.md: Persian text mechanics
 
-The deterministic parts are enforced by `scripts/persian_lint.py` in the skill folder. This file
+The deterministic parts are enforced by `revayat-subtitle lint` on editable UTF-8 text. This file
 explains the rules behind it and, more important, the cases the script leaves to your judgment. If
 you cannot run scripts (no code execution), apply sections 1 to 4 by hand; they are short.
 
-    python3 "${CLAUDE_SKILL_DIR}/scripts/persian_lint.py" --check file.txt                 # report
-    python3 "${CLAUDE_SKILL_DIR}/scripts/persian_lint.py" --fix file.txt --out fixed.txt   # fixed copy
-    python3 "${CLAUDE_SKILL_DIR}/scripts/persian_lint.py" --check --style file.txt         # also flag officialese / AI phrases
+    revayat-subtitle lint --check file.txt                 # report
+    revayat-subtitle lint --fix --in-place scratch.txt   # fixed copy
+    revayat-subtitle lint --check --style file.txt         # also flag officialese / AI phrases
 
 `${CLAUDE_SKILL_DIR}` is the folder that holds SKILL.md. Write the Persian to a UTF-8 file and pass
 the file: piping Persian through `echo` or a shell redirect can corrupt it on Windows. `--check`

@@ -3,8 +3,7 @@
 This optional procedure splits cue assignments within a role in the mandatory
 [six-stage workflow](multi-agent-workflow.md). Use it only when the host supports
 subagents and the user has agreed to parallel work for this batch. Each worker
-follows [voice by output language](target-voice.md). The same fidelity and review
-rules apply to translations and subtitle corrections.
+follows [voice by output language](target-voice.md), loads all four local writing guides, records paths and actual checks, and leaves the handoff pending if required material is missing. The same fidelity and review rules apply to translations and subtitle corrections.
 
 ## Ask before dispatch
 
