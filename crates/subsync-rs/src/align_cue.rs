@@ -721,3 +721,62 @@ mod anchor_search_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod open_gap_linger_tests {
+    use super::{TimingPlan, apply_open_gap_linger};
+    use crate::{
+        SubtitleCue, SubtitleFormat,
+        vad::{TimeSpan, VadResult},
+    };
+
+    #[test]
+    fn open_gap_linger_keeps_exact_end_island_owned_by_the_next_phrase() {
+        let authored = [SubtitleCue {
+            start_ms: 1000,
+            end_ms: 2000,
+        }];
+        for format in [SubtitleFormat::Srt, SubtitleFormat::Ass] {
+            let plan = TimingPlan::new(&authored, format, 1.0);
+            for (next_start, expected_end) in
+                [(Some(2000), 2000), (Some(2300), 2280), (None, 2600)]
+            {
+                let raw_segments = next_start.map_or_else(Vec::new, |start_ms| {
+                    vec![
+                        TimeSpan {
+                            start_ms: 1000,
+                            end_ms: 1900,
+                        },
+                        TimeSpan {
+                            start_ms,
+                            end_ms: 2500,
+                        },
+                    ]
+                });
+                let vad = VadResult {
+                    raw_segments,
+                    onset_anchors_ms: Vec::new(),
+                    voiced_activity: Vec::new(),
+                    frame_ms: 10,
+                    duration_ms: 4000,
+                    probability: Vec::new(),
+                    activity: Vec::new(),
+                    segments: vec![TimeSpan {
+                        start_ms: 1000,
+                        end_ms: 2600,
+                    }],
+                };
+                let mut cues = authored;
+                let changed =
+                    apply_open_gap_linger(&plan, &authored, &mut cues, &vad, 600, 450, None)
+                        .unwrap();
+                assert_eq!(cues[0].start_ms, authored[0].start_ms);
+                assert_eq!(
+                    cues[0].end_ms, expected_end,
+                    "{format:?} next={next_start:?}"
+                );
+                assert_eq!(changed, usize::from(expected_end != authored[0].end_ms));
+            }
+        }
+    }
+}
