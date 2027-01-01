@@ -79,6 +79,16 @@ impl Waveform {
                 .get(first..last)
                 .is_some_and(|frames| frames.iter().filter(|&&v| v == 1).count() >= 4)
         };
+        let speech_islands = if vad.raw_segments.is_empty() {
+            &vad.segments
+        } else {
+            &vad.raw_segments
+        };
+        let next_speech_cap = |offset: u64| {
+            speech_islands
+                .get(speech_islands.partition_point(|span| span.start_ms <= offset))
+                .map_or(u64::MAX, |span| span.start_ms.saturating_sub(20))
+        };
         let mut previous_end = 0;
         for (g, group) in plan.groups.iter().enumerate() {
             check_cancelled()?;
@@ -122,6 +132,9 @@ impl Waveform {
                         && end - cue.end_ms <= config.end_adjust_ms
                         && end <= high
                         && end >= cue.start_ms + 900
+                        // A full waveform trail must not run into a different phrase.
+                        // The open-gap pass can still apply a shorter safe extension.
+                        && end <= next_speech_cap(offset)
                     {
                         aligned[i].end_ms = end;
                     }
@@ -251,6 +264,71 @@ mod tests {
         values[56..64].fill(3500);
         assert_eq!(Waveform(values).edge(500, true), None);
         assert_eq!(Waveform(Vec::new()).edge(0, true), None);
+    }
+
+    #[test]
+    fn waveform_linger_respects_the_next_speech_island() {
+        use crate::vad::TimeSpan;
+
+        let input = [cue(1050, 2100)];
+        let mut levels = vec![0; 400];
+        levels[100..200].fill(2000);
+        levels[220..280].fill(2000);
+        let wave = Waveform(levels);
+        assert_eq!(wave.edge(1850, false), Some(2000));
+        let islands = vec![
+            TimeSpan {
+                start_ms: 1000,
+                end_ms: 2000,
+            },
+            TimeSpan {
+                start_ms: 2200,
+                end_ms: 2800,
+            },
+        ];
+        let config = SyncConfig {
+            snap_ms: 0,
+            ..SyncConfig::default()
+        };
+        let mut vad = crate::vad::extract_speech_activity(&[0; 64000], 16000, 10);
+        vad.voiced_activity = vec![0; 400];
+        vad.voiced_activity[100..200].fill(1);
+        vad.voiced_activity[220..280].fill(1);
+        for raw in [true, false] {
+            // Primary islands can remain distinct even when the padded VAD merges them.
+            vad.raw_segments = if raw { islands.clone() } else { Vec::new() };
+            vad.segments = if raw {
+                vec![TimeSpan {
+                    start_ms: 1000,
+                    end_ms: 2800,
+                }]
+            } else {
+                islands.clone()
+            };
+            for format in [SubtitleFormat::Ass, SubtitleFormat::Srt] {
+                let plan = TimingPlan::new(&input, format, 1.0);
+                let mut result = input;
+                wave.refine(&plan, &input, &mut result, &vad, &config, None)
+                    .unwrap();
+                // A full 450 ms waveform trail would cross the second speech island.
+                assert_eq!(result, input, "{format:?}, raw={raw}");
+
+                // The ordinary open-gap pass can still extend safely to 20 ms
+                // before the next speech onset.
+                let changed = align_cue::apply_open_gap_linger(
+                    &plan,
+                    &input,
+                    &mut result,
+                    &vad,
+                    config.end_adjust_ms,
+                    config.trail_out_ms,
+                    None,
+                )
+                .unwrap();
+                assert_eq!(changed, 1);
+                assert_eq!(result, [cue(1050, 2180)]);
+            }
+        }
     }
 
     #[test]
