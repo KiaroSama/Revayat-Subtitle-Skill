@@ -117,7 +117,9 @@ impl Waveform {
                     && let Some(offset) = self.edge(cue.end_ms.saturating_sub(250), false)
                     && voiced(offset.saturating_sub(180), offset)
                 {
-                    let end = offset + trail;
+                    // Keep waveform adjustments representable in the subtitle format.
+                    // Round down rather than crossing a following cue or the adjustment cap.
+                    let end = (offset + trail) / plan.unit * plan.unit;
                     if end >= cue.end_ms + 30
                         && end - cue.end_ms <= config.end_adjust_ms
                         && end <= high
@@ -193,7 +195,16 @@ mod tests {
     }
 
     fn refine(input: &[SubtitleCue], voiced: bool, config: SyncConfig) -> Vec<SubtitleCue> {
-        let plan = TimingPlan::new(input, SubtitleFormat::Ass, 1.0);
+        refine_for_format(input, voiced, config, SubtitleFormat::Ass)
+    }
+
+    fn refine_for_format(
+        input: &[SubtitleCue],
+        voiced: bool,
+        config: SyncConfig,
+        format: SubtitleFormat,
+    ) -> Vec<SubtitleCue> {
+        let plan = TimingPlan::new(input, format, 1.0);
         let mut result = input.to_vec();
         let mut data = vec![0; 300];
         data[100..200].fill(2000);
@@ -229,6 +240,26 @@ mod tests {
             ..SyncConfig::default()
         };
         assert_eq!(refine(&input, true, config), [cue(910, 2450)]);
+    }
+
+    #[test]
+    fn waveform_trail_out_respects_format_precision() {
+        let input = [cue(1050, 2100)];
+        let config = SyncConfig {
+            trail_out_ms: 455,
+            ..SyncConfig::default()
+        };
+
+        // The synthetic speech ends at 2000 ms. ASS uses centiseconds,
+        // while SRT can preserve the requested millisecond padding.
+        assert_eq!(
+            refine_for_format(&input, true, config.clone(), SubtitleFormat::Ass),
+            [cue(950, 2450)]
+        );
+        assert_eq!(
+            refine_for_format(&input, true, config, SubtitleFormat::Srt),
+            [cue(950, 2455)]
+        );
     }
 
     #[test]
