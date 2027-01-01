@@ -345,6 +345,79 @@ fn translator_slots_are_sorted_with_interleaved_source_comments() -> Check {
         &Options::default(),
     )?;
     assert!(!document::serialize(&without, &without.cues, false)?.contains("Comment:"));
+
+    // An actual weak overlap must not pay for a proximity-only match to a
+    // different cue, even when that cue appears first in the sweep.
+    type Row = (&'static str, i64, i64, &'static str);
+    let cases: &[(&[Row], Option<&str>)] = &[
+        (
+            &[
+                ("earlier", 800, 1000, "قبل"),
+                ("first", 1000, 2000, "اول"),
+                ("second", 2000, 3000, "دوم"),
+                ("third", 3000, 4000, "سوم"),
+                ("fourth", 4000, 5000, "چهارم"),
+                ("next", 5000, 6000, "بعد"),
+            ],
+            None,
+        ),
+        (
+            &[
+                ("earlier", 800, 1000, "قبل"),
+                ("quarter", 1000, 2000, "اول"),
+                ("next", 5000, 6000, "بعد"),
+            ],
+            None,
+        ),
+        (
+            &[
+                ("earlier", 800, 1000, "قبل"),
+                ("strong", 1000, 4000, "اول"),
+                ("next", 5000, 6000, "بعد"),
+            ],
+            Some("strong"),
+        ),
+        (&[("near", 5100, 6100, "بعد")], Some("near")),
+        (&[("quarter", 1000, 2000, "اول")], None),
+    ];
+    let donor = [("Donor".into(), doc(&[("d", 1000, 5000, "Reference text")]))];
+    for &(rows, expected) in cases {
+        let primary = doc(rows);
+        for include_comments in [true, false] {
+            let (edition, stats) =
+                conversion::translator_ass(&primary, &donor, include_comments, &Options::default())?;
+            assert_eq!(
+                stats["placeholder_slots"],
+                if expected.is_none() { 1 } else { 0 },
+            );
+            let target = if let Some(id) = expected {
+                id
+            } else {
+                let slot = edition
+                    .cues
+                    .iter()
+                    .find(|cue| cue.text.is_empty())
+                    .ok_or("missing donor review slot")?;
+                assert_eq!((slot.start, slot.end), (1000, 5000));
+                slot.id.as_str()
+            };
+            if include_comments {
+                for (id, comments) in &edition.source_comments {
+                    assert_eq!(
+                        comments.iter().any(|comment| comment == "Donor: Reference text"),
+                        id.as_str() == target,
+                    );
+                }
+                assert!(
+                    edition.source_comments.get(target).is_some_and(|comments| {
+                        comments.iter().any(|comment| comment == "Donor: Reference text")
+                    })
+                );
+            } else {
+                assert!(edition.source_comments.is_empty());
+            }
+        }
+    }
     Ok(())
 }
 
