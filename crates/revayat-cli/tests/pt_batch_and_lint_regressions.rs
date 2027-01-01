@@ -158,6 +158,37 @@ fn pt04_lint_preserves_srt_indices_timestamps_and_html_tags() -> Result<()> {
 }
 
 #[test]
+fn lint_srt_normalizes_cue_text_with_literal_arrows() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("S01E01.srt");
+    let original = concat!(
+        "1\r\n00:00:01,200 --> 00:00:03,400\r\nيكي --> مي روم\r\n\r\n",
+        "2\r\n00:00:05,000 --> 00:00:06,000\r\nسلام\r\n",
+    );
+    fs::write(&file, original)?;
+    let check = cli(
+        dir.path(),
+        &["lint", "--check", "--json", file.to_str().unwrap()],
+    )?;
+    assert_eq!(check.status.code(), Some(1));
+    let fix = cli(
+        dir.path(),
+        &["lint", "--fix", "--in-place", file.to_str().unwrap()],
+    )?;
+    assert!(
+        fix.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fix.stderr)
+    );
+    let updated = fs::read_to_string(&file)?;
+    assert_eq!(
+        updated,
+        original.replace("يكي --> مي روم", "یکی --> می‌روم")
+    );
+    Ok(())
+}
+
+#[test]
 fn pt09_lint_preserves_word_space_before_inline_ass_tags() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("S02E01.ass");
