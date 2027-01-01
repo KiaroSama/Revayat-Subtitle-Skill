@@ -307,17 +307,24 @@ pub fn build_translator_ass(
                 next_start += 1;
             }
             let mut score = -151;
+            let mut has_positive_overlap = false;
             for &j in active.range(..finish) {
                 let candidate = primary[j];
                 let overlap = (*end).min(candidate.end) - (*start).max(candidate.start);
+                has_positive_overlap |= overlap > 0;
                 if overlap > score && (overlap * 4 > *end - *start || (-150..=0).contains(&overlap))
                 {
                     score = overlap;
                     *best = Some(candidate.id.as_str());
-                    if !include_comments {
+                    if !include_comments && overlap > 0 {
                         break;
                     }
                 }
+            }
+            // A weak actual overlap still needs review; proximity alone must
+            // not attach its donor text to a non-overlapping dialogue cue.
+            if has_positive_overlap && score <= 0 {
+                *best = None;
             }
         }
         for (source, start, end, best) in retained {
