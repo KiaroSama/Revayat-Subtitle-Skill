@@ -668,6 +668,7 @@ fn p077_benchmark_file_sync() -> Result<(), Box<dyn std::error::Error>> {
         fps_search: false,
         snap_ms: 0,
         end_adjust_ms: 150,
+        trail_out_ms: 250,
         ..SyncConfig::default()
     };
     subsync_rs::sync_file_to_wav(&wav, &input, &output, &config)?;

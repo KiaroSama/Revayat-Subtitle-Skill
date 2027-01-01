@@ -563,6 +563,7 @@ fn subtitle_safe_punct_options_and_spoken_mi_words() -> Result<(), String> {
         keep_ellipsis: true,
         preserve_layout: false,
         repair_reversed_punct: true,
+        subtitle_spoken: false,
     };
     let out = normalize_str_with_options("گوه‌تـــــوش! صبر کن... 500", &opts)?;
     assert_eq!(out.text, "گوه‌تـــــوش! صبر کن... ۵۰۰");
@@ -575,6 +576,7 @@ fn subtitle_safe_punct_options_and_spoken_mi_words() -> Result<(), String> {
         keep_ellipsis: true,
         preserve_layout: true,
         repair_reversed_punct: false,
+        subtitle_spoken: false,
     };
     let layout_out = normalize_str_with_options("اين     كه , مي روم", &layout_opts)?;
     assert_eq!(layout_out.text, "این     که ، می‌روم");

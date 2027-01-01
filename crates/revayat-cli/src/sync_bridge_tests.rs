@@ -422,7 +422,7 @@ fn waveform_worker_fields_are_bounded_and_cannot_contain_dialogue() {
         ("bars", serde_json::json!("a".repeat(32))),
         ("bars", serde_json::json!("▁".repeat(33))),
         ("advanced_ms", serde_json::json!(-1)),
-        ("extended_ms", serde_json::json!(251)),
+        ("extended_ms", serde_json::json!(1501)),
         ("dialogue", serde_json::json!("private")),
     ] {
         let mut invalid = wave.clone();

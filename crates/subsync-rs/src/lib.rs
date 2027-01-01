@@ -56,6 +56,7 @@ pub struct SyncConfig {
     pub snap_ms: u64,
     pub lead_in_ms: u64,
     pub end_adjust_ms: u64,
+    pub trail_out_ms: u64,
     pub fps_search: bool,
 }
 
@@ -69,6 +70,7 @@ impl Default for SyncConfig {
             snap_ms: 350,
             lead_in_ms: 50,
             end_adjust_ms: 600,
+            trail_out_ms: 450,
             fps_search: true,
         }
     }
@@ -88,6 +90,11 @@ impl SyncConfig {
         if self.end_adjust_ms > 5_000 {
             return Err(SyncError::Config(
                 "end adjustment must be at most 5000 ms".into(),
+            ));
+        }
+        if self.trail_out_ms > 1_500 {
+            return Err(SyncError::Config(
+                "trail-out linger must be at most 1500 ms".into(),
             ));
         }
         if self.lead_in_ms > 500 {

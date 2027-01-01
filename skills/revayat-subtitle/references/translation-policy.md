@@ -49,8 +49,9 @@ invent a detail. Readable signs, titles, songs and narrative text also count.
 ## Names and forms of address
 
 Use the researched series glossary before the first edit and across all episodes,
-OVAs and sequels. Keep Japanese honorifics such as سان، کون، ساما، چان and
-اونی-چان; do not localize them to آقا or خانم, and do not invent a missing suffix.
+OVAs and sequels. Keep Japanese honorifics hyphenated directly after the name
+(e.g. `ساتو-سان`، `کایل-کون`، `آنجی-ساما`، `آره-چان`، `ماریه-دونو`، `اونی-چان`);
+do not localize them to آقا or خانم, and do not invent a missing suffix.
 See [glossary-and-voice.md](glossary-and-voice.md) for continuity and research.
 
 ## Narrow removal policy

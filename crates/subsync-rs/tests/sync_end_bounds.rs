@@ -143,13 +143,15 @@ fn extension_keeps_joined_chains_neighbors_and_audio_end_bounded() {
 #[test]
 fn end_extension_requires_ongoing_speech_and_preserves_existing_thresholds() {
     for format in [SubtitleFormat::Srt, SubtitleFormat::Ass] {
-        for speech in [(100, 900), (2000, 3100), (2001, 3100), (1000, 2140)] {
+        for speech in [(100, 900), (2000, 3100), (2001, 3100)] {
             check(format, &[(1000, 2000)], speech, 8000, 600, &[2000]);
         }
+        // PT-29: Open-gap cue ending before speech_end + trail_out_ms lingers comfortably.
+        check(format, &[(1000, 2000)], (1000, 2140), 8000, 600, &[2590]);
         let expected = if format == SubtitleFormat::Srt {
-            2391
+            2591
         } else {
-            2390
+            2590
         };
         check(
             format,
@@ -161,5 +163,33 @@ fn end_extension_requires_ongoing_speech_and_preserves_existing_thresholds() {
         );
         check(format, &[(1000, 1400)], (1000, 1300), 8000, 600, &[1900]);
         check(format, &[(1000, 3600)], (1000, 2100), 8000, 600, &[3000]);
+    }
+}
+
+#[test]
+fn pt29_open_gap_post_speech_linger_is_bounded_and_preserves_joined_chains() {
+    for format in [SubtitleFormat::Srt, SubtitleFormat::Ass] {
+        // Open gap right at speech end lingers +450 ms.
+        check(format, &[(1000, 2000)], (1000, 2000), 8000, 600, &[2450]);
+        // Open gap capped by next cue (-20 ms).
+        check(
+            format,
+            &[(1000, 2000), (2300, 3300)],
+            (1000, 2000),
+            8000,
+            600,
+            &[2280, 3300],
+        );
+        // Joined chain (gap 30 ms < 80 ms) is NOT stretched.
+        check(
+            format,
+            &[(1000, 2000), (2030, 3030)],
+            (1000, 2000),
+            8000,
+            600,
+            &[2000, 3030],
+        );
+        // Audio end bounds the linger.
+        check(format, &[(1000, 2000)], (1000, 2000), 2200, 600, &[2200]);
     }
 }

@@ -51,6 +51,8 @@ pub struct SyncArgs {
     pub lead_in_ms: u64,
     #[arg(long, default_value_t = 600)]
     pub end_adjust_ms: u64,
+    #[arg(long, default_value_t = 450)]
+    pub trail_out_ms: u64,
     #[arg(long)]
     pub no_fps_search: bool,
     #[arg(long)]
@@ -101,6 +103,7 @@ pub struct SyncOptions<'a> {
     pub snap_ms: u64,
     pub lead_in_ms: u64,
     pub end_adjust_ms: u64,
+    pub trail_out_ms: u64,
     pub fps_search: bool,
     pub json_report: Option<&'a Path>,
     pub audio_stream: &'a str,
@@ -119,6 +122,7 @@ impl Default for SyncOptions<'_> {
             snap_ms: 350,
             lead_in_ms: 50,
             end_adjust_ms: 600,
+            trail_out_ms: 450,
             fps_search: true,
             json_report: None,
             audio_stream: "a:0",
@@ -153,6 +157,7 @@ pub fn run_sync(args: SyncArgs) -> anyhow::Result<()> {
             snap_ms: args.snap_ms,
             lead_in_ms: args.lead_in_ms,
             end_adjust_ms: args.end_adjust_ms,
+            trail_out_ms: args.trail_out_ms,
             fps_search: !args.no_fps_search,
             json_report: args.json_report.as_deref(),
             audio_stream: &args.audio_stream,
@@ -244,6 +249,7 @@ pub fn sync_subtitle_to_video(
         snap_ms: options.snap_ms,
         lead_in_ms: options.lead_in_ms,
         end_adjust_ms: options.end_adjust_ms,
+        trail_out_ms: options.trail_out_ms,
         fps_search: options.fps_search,
         audio_stream: subsync_rs::validate_audio_stream(options.audio_stream)?,
     };
@@ -534,6 +540,8 @@ fn run_worker(
         options.lead_in_ms.to_string(),
         "--end-adjust-ms".into(),
         options.end_adjust_ms.to_string(),
+        "--trail-out-ms".into(),
+        options.trail_out_ms.to_string(),
     ]);
     if let Some(path) = &diagnostic {
         command.extend(["--diagnostics".into(), path_text(path)?.into()]);

@@ -265,6 +265,14 @@ pub(super) fn editor_safe(
                     } else {
                         std::borrow::Cow::Borrowed(*part)
                     };
+                    let part = if direction == "rtl" {
+                        let (c, _) =
+                            crate::persian_lint::spoken::normalize_clitics_and_indefinite(&part);
+                        let (s, _) = crate::persian_lint::spoken::normalize_subtitle_spoken(&c);
+                        std::borrow::Cow::Owned(s)
+                    } else {
+                        part
+                    };
                     Ok(part.chars().filter(|&c| !BIDI.contains(c)).collect())
                 })
                 .collect::<Result<Vec<_>, String>>()

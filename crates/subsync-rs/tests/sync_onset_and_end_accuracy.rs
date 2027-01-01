@@ -137,5 +137,8 @@ fn rejects_malformed_endpoint_evidence_without_retiming() {
 #[test]
 fn retains_the_existing_silence_trim_budget() {
     let vad = detect(&[(1000, 2000, CONFIRMED)]);
-    assert_eq!(sync(&vad, "01,000", "02,900", 0, 1000).1, 2360);
+    // 2900 - 2110 = 790 ms <= trail_out_ms (450) + 350 = 800 ms, so it stays untrimmed.
+    assert_eq!(sync(&vad, "01,000", "02,900", 0, 1000).1, 2900);
+    // 3100 - 2110 = 990 ms > 800 ms, so it trims down to 2110 + 450 = 2560 ms.
+    assert_eq!(sync(&vad, "01,000", "03,100", 0, 1000).1, 2560);
 }

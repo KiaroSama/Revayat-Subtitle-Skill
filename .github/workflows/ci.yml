@@ -103,9 +103,13 @@ jobs:
           for i in {0..5}; do
             for version in previous current; do
               binary=./previous
-              if [[ $version == current ]]; then binary="$current"; fi
+              extra=()
+              if [[ $version == current ]]; then
+                binary="$current"
+                extra=(--trail-out-ms 250)
+              fi
               start=$(date +%s%N)
-              "$binary" sync --wav speech.wav --in cues.srt --out "$version-$i.srt" --max-offset-sec 1 --max-split-offset-ms 500 --no-fps-search > /dev/null || { echo "::error::Sync invocation failed for $version"; exit 1; }
+              "$binary" sync --wav speech.wav --in cues.srt --out "$version-$i.srt" --max-offset-sec 1 --max-split-offset-ms 500 --no-fps-search "${extra[@]}" > /dev/null || { echo "::error::Sync invocation failed for $version"; exit 1; }
               elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
               if (( i > 0 )); then echo "$elapsed" >> "$version.ms"; fi
             done

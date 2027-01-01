@@ -409,6 +409,8 @@ pub(crate) fn align(
             .max()
             .unwrap_or(previous_end);
     }
+    let pre_end = (waveform.is_none() && config.end_adjust_ms > 0 && config.trail_out_ms > 0)
+        .then(|| aligned.clone());
     let mut cues_end_adjusted = if config.end_adjust_ms > 0 {
         align_cue::refine_ends(
             &plan,
@@ -416,20 +418,49 @@ pub(crate) fn align(
             vad,
             &voiced_union,
             config.end_adjust_ms,
+            config.trail_out_ms,
             sign_flags,
         )?
     } else {
         0
     };
-    let prior = (waveform.is_some() && diagnostics.is_some()).then(|| aligned.clone());
+    let mut prior = None;
+    let mut post_wave = None;
     if let (Some(wave), Some(base)) = (waveform, shifted) {
+        if diagnostics.is_some() {
+            prior = Some(aligned.clone());
+        }
         wave.refine(&plan, &base, &mut aligned, vad, config, sign_flags)?;
+        if diagnostics.is_some() {
+            post_wave = Some(aligned.clone());
+        }
+        if config.end_adjust_ms > 0 && config.trail_out_ms > 0 {
+            align_cue::apply_open_gap_linger(
+                &plan,
+                &base,
+                &mut aligned,
+                vad,
+                config.end_adjust_ms,
+                config.trail_out_ms,
+                sign_flags,
+            )?;
+        }
         cues_snapped = 0;
         cues_end_adjusted = 0;
         for (cue, before) in aligned.iter().zip(base) {
             cues_snapped += usize::from(cue.start_ms != before.start_ms);
             cues_end_adjusted += usize::from(cue.end_ms != before.end_ms);
         }
+    } else if let Some(base) = pre_end {
+        cues_end_adjusted += align_cue::apply_open_gap_linger(
+            &plan,
+            &base,
+            &mut aligned,
+            vad,
+            config.end_adjust_ms,
+            config.trail_out_ms,
+            sign_flags,
+        )?;
     }
     if let Some(trace) = diagnostics {
         trace.split_segments.clone_from(&split_segments);
@@ -446,9 +477,15 @@ pub(crate) fn align(
                             end_before_ms: before.end_ms,
                             start_after_ms: after.start_ms,
                             end_after_ms: after.end_ms,
-                            waveform: waveform
-                                .zip(prior.as_ref())
-                                .map(|(wave, original)| wave.trace(original[cue_index], *after)),
+                            waveform: waveform.zip(prior.as_ref()).zip(post_wave.as_ref()).map(
+                                |((wave, original), refined)| {
+                                    wave.trace_with_bars(
+                                        original[cue_index],
+                                        refined[cue_index],
+                                        *after,
+                                    )
+                                },
+                            ),
                         },
                     ),
             );

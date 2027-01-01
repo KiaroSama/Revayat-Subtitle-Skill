@@ -120,8 +120,9 @@ pub(super) fn global_match(
                 shift = candidate;
             }
         }
-        // PT-08: Break near-peak box-overlap plateaus using cue-start speech onset contrast.
+        // PT-08 / PT-30: Break near-peak box-overlap plateaus using standalone cue-start speech onset contrast.
         // Compute base onset lazily so sharp peaks pay zero extra cue passes.
+        let standalone_cues = standalone_onset_cues(&scaled);
         let plateau_radius = 600_i64 / frame.max(1);
         let lo = (shift - plateau_radius).max(-bound);
         let hi = (shift + plateau_radius).min(bound);
@@ -130,7 +131,7 @@ pub(super) fn global_match(
         let mut best_onset = f64::NEG_INFINITY;
         let mut best_corr = peak;
         for candidate in lo..=hi {
-            if candidate.abs_diff(shift) * (frame as u64) < 60 {
+            if candidate.abs_diff(shift) * (frame as u64) < 40 {
                 continue;
             }
             let corr = score(candidate);
@@ -138,11 +139,23 @@ pub(super) fn global_match(
                 continue;
             }
             let baseline = *base_onset.get_or_insert_with(|| {
-                let value = onset_contrast(&scaled, &weight_prefix, duration_ms, frame_ms, shift);
+                let value = onset_contrast(
+                    &standalone_cues,
+                    &weight_prefix,
+                    duration_ms,
+                    frame_ms,
+                    shift,
+                );
                 best_onset = value;
                 value
             });
-            let onset = onset_contrast(&scaled, &weight_prefix, duration_ms, frame_ms, candidate);
+            let onset = onset_contrast(
+                &standalone_cues,
+                &weight_prefix,
+                duration_ms,
+                frame_ms,
+                candidate,
+            );
             let better = onset > best_onset + 1e-7
                 || ((onset - best_onset).abs() <= 1e-7
                     && (corr > best_corr + 1e-7
@@ -156,7 +169,8 @@ pub(super) fn global_match(
         }
         if let Some(baseline) = base_onset
             && best_shift != shift
-            && best_onset > baseline + 0.08
+            && ((best_corr >= peak - 0.010 && best_onset > baseline + 0.04)
+                || best_onset > baseline + 0.08)
         {
             shift = best_shift;
         }
@@ -227,6 +241,24 @@ fn mean_weight(prefix: &[f64], start_ms: u64, end_ms: u64, frame_ms: u64) -> f64
         0.0
     } else {
         (prefix[b] - prefix[a]) / (b - a) as f64
+    }
+}
+
+fn standalone_onset_cues(cues: &[SubtitleCue]) -> Vec<SubtitleCue> {
+    let mut sorted = cues.to_vec();
+    sorted.sort_unstable_by_key(|cue| (cue.start_ms, cue.end_ms));
+    let mut standalone = Vec::with_capacity(sorted.len());
+    let mut prev_end = 0_u64;
+    for (idx, cue) in sorted.iter().enumerate() {
+        if idx == 0 || cue.start_ms >= prev_end.saturating_add(200) {
+            standalone.push(*cue);
+        }
+        prev_end = prev_end.max(cue.end_ms);
+    }
+    if standalone.len() >= 8 {
+        standalone
+    } else {
+        cues.to_vec()
     }
 }
 

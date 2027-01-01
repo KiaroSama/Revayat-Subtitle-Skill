@@ -400,7 +400,7 @@ fn snap_candidate_allowed(
         && signals.voiced_union.fraction(cue.start_ms, candidate) >= 0.50)
 }
 
-const TRAIL_OUT_MS: u64 = 250;
+const OPEN_NEXT_GAP_MS: u64 = 80;
 const MIN_READABLE_MS: u64 = 900;
 const MIN_GAP_MS: u64 = 20;
 
@@ -420,17 +420,22 @@ pub(super) fn end_bounds(
     }
 }
 
-fn continuation_target(vad: &super::VadResult, end: u64, merged_end: u64) -> Option<u64> {
+fn continuation_target(
+    vad: &super::VadResult,
+    end: u64,
+    merged_end: u64,
+    trail_out_ms: u64,
+) -> Option<u64> {
     let islands = &vad.raw_segments;
     if islands.is_empty() {
-        return Some(merged_end.saturating_add(TRAIL_OUT_MS));
+        return Some(merged_end.saturating_add(trail_out_ms));
     }
     let next = islands.partition_point(|island| island.start_ms <= end);
     let island = islands.get(next.checked_sub(1)?)?;
     if end.saturating_sub(island.start_ms) < 100 || island.end_ms.saturating_sub(end) < 70 {
         return None;
     }
-    let target = island.end_ms.saturating_add(TRAIL_OUT_MS);
+    let target = island.end_ms.saturating_add(trail_out_ms);
     Some(islands.get(next).map_or(target, |next| {
         target.min(next.start_ms.saturating_sub(MIN_GAP_MS))
     }))
@@ -442,6 +447,7 @@ pub(super) fn refine_ends(
     vad: &super::VadResult,
     voiced_union: &Integral<'_, u8>,
     limit: u64,
+    trail_out_ms: u64,
     sign_flags: Option<&[bool]>,
 ) -> Result<usize, SyncError> {
     let is_sign = |index: usize| {
@@ -485,7 +491,8 @@ pub(super) fn refine_ends(
                 if high <= cue.end_ms {
                     continue;
                 }
-                let Some(target) = continuation_target(vad, cue.end_ms, seg.end_ms) else {
+                let Some(target) = continuation_target(vad, cue.end_ms, seg.end_ms, trail_out_ms)
+                else {
                     continue;
                 };
                 if !vad.raw_segments.is_empty() && target < low {
@@ -503,16 +510,18 @@ pub(super) fn refine_ends(
                 }
                 target
             } else if let Some(seg) = last.filter(|seg| {
-                duration > 1500 && seg.end_ms > cue.start_ms && cue.end_ms > seg.end_ms + 600
+                duration > 1500
+                    && seg.end_ms > cue.start_ms
+                    && cue.end_ms > seg.end_ms + trail_out_ms + 350
             }) {
                 let tail_ms = cue.end_ms - seg.end_ms;
                 if low > high.min(cue.end_ms)
                     || voiced_union.fraction(seg.end_ms, cue.end_ms) >= 0.15
-                    || (tail_ms <= 750 && tail_ms.saturating_mul(4) <= duration)
+                    || (tail_ms <= trail_out_ms + 500 && tail_ms.saturating_mul(4) <= duration)
                 {
                     continue;
                 }
-                (seg.end_ms + TRAIL_OUT_MS)
+                (seg.end_ms + trail_out_ms)
                     .max(cue.start_ms + MIN_READABLE_MS)
                     .clamp(low, high.min(cue.end_ms))
             } else {
@@ -520,6 +529,112 @@ pub(super) fn refine_ends(
             };
         let end = target / plan.unit * plan.unit;
         if end != cue.end_ms {
+            cues[i].end_ms = end;
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// PT-29: Open-gap cues untouched by `refine_ends` and waveform refinement linger comfortably
+/// past speech end without overriding exact RMS waveform offsets or stretching joined chains.
+pub(super) fn apply_open_gap_linger(
+    plan: &TimingPlan,
+    base: &[super::SubtitleCue],
+    cues: &mut [super::SubtitleCue],
+    vad: &super::VadResult,
+    limit: u64,
+    trail_out_ms: u64,
+    sign_flags: Option<&[bool]>,
+) -> Result<usize, SyncError> {
+    if trail_out_ms == 0 || limit == 0 {
+        return Ok(0);
+    }
+    let is_sign = |index: usize| {
+        sign_flags
+            .and_then(|flags| flags.get(index))
+            .copied()
+            .unwrap_or(false)
+    };
+    let mut changed = 0;
+    for (g, group) in plan.groups.iter().enumerate() {
+        check_cancelled()?;
+        if group.end - group.first != 1 {
+            continue;
+        }
+        let i = plan.order[group.first];
+        if is_sign(i) || cues[i].end_ms != base[i].end_ms {
+            continue;
+        }
+        let cue = cues[i];
+        let (min_end, max_end) = end_bounds(plan, g, cues, vad.duration_ms);
+        let low = cue
+            .end_ms
+            .saturating_sub(limit)
+            .max(cue.start_ms + 500)
+            .max(min_end)
+            .div_ceil(plan.unit)
+            * plan.unit;
+        let high = cue.end_ms.saturating_add(limit).min(max_end) / plan.unit * plan.unit;
+        if low > high || high <= cue.end_ms {
+            continue;
+        }
+        let open_next = plan.groups.get(g + 1).is_none_or(|next| {
+            next.start_ms >= group.end_ms.saturating_add(OPEN_NEXT_GAP_MS)
+                && cues[plan.order[next.first]].start_ms
+                    >= cue.end_ms.saturating_add(OPEN_NEXT_GAP_MS)
+        });
+        if !open_next {
+            continue;
+        }
+        let split = vad
+            .segments
+            .partition_point(|seg| seg.start_ms < cue.end_ms);
+        let speech_end = if !vad.raw_segments.is_empty() {
+            let next_raw = vad
+                .raw_segments
+                .partition_point(|r| r.start_ms <= cue.end_ms);
+            next_raw
+                .checked_sub(1)
+                .map(|idx| &vad.raw_segments[idx])
+                .filter(|r| r.end_ms > cue.start_ms)
+                .map(|r| r.end_ms)
+        } else {
+            split
+                .checked_sub(1)
+                .map(|idx| &vad.segments[idx])
+                .filter(|seg| seg.end_ms > cue.start_ms)
+                .map(|seg| seg.end_ms)
+        };
+        let Some(speech_end) = speech_end else {
+            continue;
+        };
+        if cue.end_ms >= speech_end.saturating_add(trail_out_ms)
+            || speech_end.saturating_add(140) < cue.end_ms
+        {
+            continue;
+        }
+        let next_speech_cap = if !vad.raw_segments.is_empty() {
+            let next_raw = vad
+                .raw_segments
+                .partition_point(|r| r.start_ms <= cue.end_ms);
+            vad.raw_segments
+                .get(next_raw)
+                .map_or(high, |r| r.start_ms.saturating_sub(MIN_GAP_MS).min(high))
+        } else {
+            vad.segments.get(split).map_or(high, |seg| {
+                seg.start_ms.saturating_sub(MIN_GAP_MS).min(high)
+            })
+        };
+        let desired = speech_end
+            .saturating_add(trail_out_ms)
+            .min(next_speech_cap)
+            .min(high);
+        if desired <= cue.end_ms.saturating_add(40) || desired < low {
+            continue;
+        }
+        let end = desired / plan.unit * plan.unit;
+        if end > cue.end_ms && end >= low && end <= high {
             cues[i].end_ms = end;
             changed += 1;
         }
@@ -558,7 +673,8 @@ mod tests {
             for (next_start, expected) in [(2000, 2000), (2020, 2000), (2040, 2020)] {
                 let mut transformed = [authored[0], cue(next_start, next_start + 1400)];
                 let changed =
-                    refine_ends(&plan, &mut transformed, &vad, &voiced_union, 600, None).unwrap();
+                    refine_ends(&plan, &mut transformed, &vad, &voiced_union, 600, 450, None)
+                        .unwrap();
                 assert_eq!(
                     transformed[0].end_ms, expected,
                     "{format:?} next={next_start}"

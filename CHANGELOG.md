@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.9.7] - 2027-01-01
+
+- **Comfortable open-gap post-speech linger (`subsync-rs`, `revayat-cli`, `PT-29`):** add configurable `SyncConfig::trail_out_ms` / `--trail-out-ms` (default `450`, max `1500`), forwarded across the supervised sibling bridge. Open-gap cues (`gap >= 80 ms`) linger up to `trail_out_ms` past speech end bounded by the next cue, next speech island, and audio end without stretching joined chains. Update Branch 3 silence-trim thresholds to `trail_out_ms + 350` / `trail_out_ms + 500` and waveform refinement to use `config.trail_out_ms`. CI baseline comparison passes `--trail-out-ms 250` on `current` only to preserve byte-for-byte parity with `v3.6.0`.
+- **Standalone onset-contrast plateau selection (`subsync-rs`, `PT-30`):** compute global `onset_contrast` over standalone cues (`start >= prev_end + 200 ms`, falling back to all cues when fewer than 8 exist), lower minimum plateau separation from `60 ms` to `40 ms`, and accept `(best_corr >= peak - 0.010 && best_onset > baseline + 0.04) || best_onset > baseline + 0.08` so back-to-back chained lines no longer dilute `+50 ms` early-start corrections.
+- **Global Persian spoken orthography & honorifics (`revayat-core`, `revayat-cli`, `PT-31`..`PT-35`):** add `persian_lint::spoken` wired into both `convert` and subtitle `lint --fix` (`NormalizeOptions::subtitle_spoken`), plus voiced-`ه` stem exclusion in `zwnj_heh_enclitic` (`persian_lint.rs` and `text_pipeline::prose`):
+  - `PT-31`: normalize consonant/voiced-`ه` + ZWNJ + `ای` (`پشتیبان‌ای` -> `پشتیبانی`, `جیش‌ای` -> `جیشی`, `راه‌‌ای` -> `راهی`) while preserving silent-`ه` (`خانه‌ای`, `دیگه‌ای`) and vowel-final stems (`بازی‌ای`, `عوضی‌ای`).
+  - `PT-32`: attach non-silent-`ه`/voiced-`ه` ZWNJ and space clitics (`ممنون‌اَم` -> `ممنونم`, `بودم اش`/`بودم‌اش` -> `بودمش`, `همراه اش`/`همراه‌اش` -> `همراهش`, `تَه‌اش` -> `تَهش`, `دوغ‌شون` -> `دوغشون`) while preserving silent-`ه` ZWNJ (`خانه‌ام`, `همه‌شون`, `خانواده‌ام`) and `ی` + `‌ام`/`‌ات`/`‌اش`/`‌ان` (`سی‌ام`, `کی‌ام`, `قبلی‌ام`).
+  - `PT-33`: convert trailing damma `ُ` to ` و ` for fixed binomes (`چرتُ پرت`, `حلُ فصل`, `زرتُ`, `قرضُ`) and conjugated verbs (`نرسیدمُ`, `کردمُ`, `دادمُ`, `شدنُ`, `می‌رمُ`), to ` رو` after silent-`ه`/`ا`/`ی`, and attach `و` otherwise (`دوغ‌شونُ` -> `دوغشونو`, `منُ` -> `منو`, `خودتُ` -> `خودتو`, `فکرشُ` -> `فکرشو`).
+  - `PT-34`: hyphenate Japanese honorifics (`ساتو سان` -> `ساتو-سان`, `آنجی ساما` -> `آنجی-ساما`, `لیون سان` -> `لیون-سان`, `کایل کون` -> `کایل-کون`, `اونی‌چان` -> `اونی-چان`, `آره چان` -> `آره-چان`, `ماریه دونو` -> `ماریه-دونو`, `قدیس‌ساما` -> `قدیس-ساما`, `اونه‌ساما` -> `اونه-ساما`).
+  - `PT-35`: shorten spoken `انقدر`/`اِنقدر`/`این‌قدر`/`اینقدر` -> `انقد` and `اونقدر`/`اون‌قدر` -> `اونقد`.
+- **Docs & skills:** document `--trail-out-ms 450`, standalone onset contrast, and `PT-31`..`PT-35` spoken-orthography rules across `SKILL.md`, `revayat-subtitle-sync/SKILL.md`, `sync/workflow.md`, `references/{audio-sync,persian-typography,translation-policy}.md`, and `docs/verification.md`.
+
 ## [3.9.6] - 2026-12-30
 
 - **Non-dialogue & positioned ASS sign protection (`revayat-core`, `PT-25`):** add `is_ass_typeset_or_sign_for_convert` and `has_ass_no_wrap_override` in `document.rs` so `conversion.rs` leaves non-dialogue/positioned/animated/drawing ASS signs verbatim (no re-wrapping, punctuation shifting, or bidi stripping) and skips wrapping whenever effective `\q2` is active, while keeping dialogue `{\q2}` bidi cleanup intact.

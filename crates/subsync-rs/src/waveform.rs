@@ -106,12 +106,18 @@ impl Waveform {
                     aligned[i].start_ms = start;
                 }
                 let (_, high) = align_cue::end_bounds(plan, g, aligned, vad.duration_ms);
+                let trail = config.trail_out_ms;
+                let joined_next = plan.groups.get(g + 1).is_some_and(|next| {
+                    align_cue::joined_gap(group.end_ms, next.start_ms).is_some()
+                });
                 if config.end_adjust_ms > 0
+                    && trail > 0
+                    && !joined_next
                     && base.end_ms == cue.end_ms
                     && let Some(offset) = self.edge(cue.end_ms.saturating_sub(250), false)
                     && voiced(offset.saturating_sub(180), offset)
                 {
-                    let end = offset + 250;
+                    let end = offset + trail;
                     if end >= cue.end_ms + 30
                         && end - cue.end_ms <= config.end_adjust_ms
                         && end <= high
@@ -130,13 +136,23 @@ impl Waveform {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn trace(&self, prior: SubtitleCue, cue: SubtitleCue) -> WaveformTrace {
+        self.trace_with_bars(prior, cue, cue)
+    }
+
+    pub(super) fn trace_with_bars(
+        &self,
+        prior: SubtitleCue,
+        refined: SubtitleCue,
+        bars_cue: SubtitleCue,
+    ) -> WaveformTrace {
         // Four bars of context on each side, 24 across the actual cue.
         let mut levels = [0_u16; 32];
         let boundary = |i: u64| match i {
-            0..=4 => cue.start_ms.saturating_sub((4 - i) * 125),
-            5..=28 => cue.start_ms + (cue.end_ms - cue.start_ms) * (i - 4) / 24,
-            _ => cue.end_ms + (i - 28) * 125,
+            0..=4 => bars_cue.start_ms.saturating_sub((4 - i) * 125),
+            5..=28 => bars_cue.start_ms + (bars_cue.end_ms - bars_cue.start_ms) * (i - 4) / 24,
+            _ => bars_cue.end_ms + (i - 28) * 125,
         };
         for (i, level) in levels.iter_mut().enumerate() {
             let first = (boundary(i as u64) / 10) as usize;
@@ -161,8 +177,8 @@ impl Waveform {
             .collect();
         WaveformTrace {
             bars,
-            advanced_ms: prior.start_ms - cue.start_ms,
-            extended_ms: cue.end_ms - prior.end_ms,
+            advanced_ms: prior.start_ms.saturating_sub(refined.start_ms),
+            extended_ms: refined.end_ms.saturating_sub(prior.end_ms),
         }
     }
 }
@@ -197,7 +213,7 @@ mod tests {
         let input = [cue(1050, 2100)];
         assert_eq!(
             refine(&input, true, SyncConfig::default()),
-            [cue(950, 2250)]
+            [cue(950, 2450)]
         );
         assert_eq!(refine(&input, false, SyncConfig::default()), input);
         for limit in [0, 40] {
@@ -212,7 +228,7 @@ mod tests {
             lead_in_ms: 85,
             ..SyncConfig::default()
         };
-        assert_eq!(refine(&input, true, config), [cue(910, 2250)]);
+        assert_eq!(refine(&input, true, config), [cue(910, 2450)]);
     }
 
     #[test]

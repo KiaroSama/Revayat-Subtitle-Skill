@@ -68,7 +68,27 @@ every ellipsis (`...`), `!`, `؟`, and `.` cue dialogue-by-dialogue with
 Keep conversational spoken glued Persian verbs without ZWNJ (`میشه`, `میده`,
 `میگه`, `میدم`, `میگی`, `میخواد`, `میتونه`, `میکنه`, `میره`, `میوفته`,
 `میندازه`, `نمیومد`, etc.). Insert ZWNJ only for separated `می ` / `نمی `,
-plural `‌ها`, superlatives `‌ترین`, and formal prose.
+plural `‌ها`, superlatives `‌ترین`, silent-`ه` clitics (`خانه‌ام`, `همه‌شون`,
+`خانواده‌ام`), vowel-final `ی` clitics (`سی‌ام`, `کی‌ام`, `قبلی‌ام`), and
+formal prose. Both `convert` and subtitle `lint --fix` normalize:
+
+- Consonant or voiced-`ه` + ZWNJ + `ای` -> attached `ی` (`پشتیبان‌ای` ->
+  `پشتیبانی`, `جیش‌ای` -> `جیشی`, `راه‌‌ای` -> `راهی`; preserve `خانه‌ای`,
+  `دیگه‌ای`, `بازی‌ای`, `عوضی‌ای`).
+- Non-silent-`ه` / voiced-`ه` ZWNJ and space clitics (`ممنون‌اَم` -> `ممنونم`,
+  `بودم اش`/`بودم‌اش` -> `بودمش`, `همراه اش`/`همراه‌اش` -> `همراهش`,
+  `تَه‌اش` -> `تَهش`, `دوغ‌شون` -> `دوغشون`).
+- Trailing damma `ُ`: ` و ` for fixed binomes (`چرتُ پرت`, `حلُ فصل`,
+  `زرتُ`, `قرضُ`) and conjugated verbs (`نرسیدمُ`, `کردمُ`, `دادمُ`, `شدنُ`,
+  `می‌رمُ`), ` رو` after silent-`ه`/`ا`/`ی`, and attached `و` otherwise
+  (`دوغ‌شونُ` -> `دوغشونو`, `منُ` -> `منو`, `خودتُ` -> `خودتو`, `فکرشُ` ->
+  `فکرشو`).
+- Hyphenated Japanese honorifics (`ساتو سان` -> `ساتو-سان`, `آنجی ساما` ->
+  `آنجی-ساما`, `لیون سان` -> `لیون-سان`, `اونی‌چان` -> `اونی-چان`,
+  `ماریه دونو` -> `ماریه-دونو`, `قدیس‌ساما` -> `قدیس-ساما`, `اونه‌ساما` ->
+  `اونه-ساما`).
+- Spoken `انقدر`/`اِنقدر`/`این‌قدر`/`اینقدر` -> `انقد` and
+  `اونقدر`/`اون‌قدر` -> `اونقد`.
 ASCII quotes can remain in code, literal citations or English. Do not replace
 inch marks or quotes in style syntax. Check parentheses and brackets with bidi
 mirroring in mind.

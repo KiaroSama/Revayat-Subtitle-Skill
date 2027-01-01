@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 pub mod rtl_punct;
+pub mod spoken;
 mod style;
 
 const PL: &str = "ء-يٮ-ەۺ-ۼۿ";
@@ -215,6 +216,7 @@ pub struct NormalizeOptions<'a> {
     pub keep_ellipsis: bool,
     pub preserve_layout: bool,
     pub repair_reversed_punct: bool,
+    pub subtitle_spoken: bool,
 }
 
 impl<'a> NormalizeOptions<'a> {
@@ -225,6 +227,7 @@ impl<'a> NormalizeOptions<'a> {
             keep_ellipsis: false,
             preserve_layout: false,
             repair_reversed_punct: true,
+            subtitle_spoken: false,
         }
     }
 }
@@ -417,6 +420,7 @@ pub fn normalize_str_with_options(
                     |captures, result| {
                         let word = captures.get(1).map_or("", |m| m.as_str());
                         if word == "ه"
+                            || spoken::is_voiced_heh_stem(word)
                             || matches!(
                                 word,
                                 "که" | "چه"
@@ -469,6 +473,20 @@ pub fn normalize_str_with_options(
             }
             if line.ends_with([' ', '\t']) {
                 sub!(line, r"[ \t]+\z", "", "trailing_space");
+            }
+        }
+        if pl && !options.preserve_layout {
+            let (cleaned, clitic_fixes) = spoken::normalize_clitics_and_indefinite(&line);
+            if clitic_fixes != 0 {
+                line = cleaned;
+                bump("spoken_clitic_or_indefinite", clitic_fixes);
+            }
+            if options.subtitle_spoken {
+                let (spoken_line, spoken_fixes) = spoken::normalize_subtitle_spoken(&line);
+                if spoken_fixes != 0 {
+                    line = spoken_line;
+                    bump("subtitle_spoken_orthography", spoken_fixes);
+                }
             }
         }
         lines.push(line);

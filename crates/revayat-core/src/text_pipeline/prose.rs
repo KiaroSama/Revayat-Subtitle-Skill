@@ -134,7 +134,13 @@ fn normalize_prose(
         })
         .map_err(regex_error)?;
     let text = enclitic
-        .try_replacen(&text, 0, format!("${{1}}{ZWNJ}${{2}}"))
+        .try_replacen(&text, 0, |m: &Captures<'_, str>| {
+            if crate::persian_lint::spoken::is_voiced_heh_stem(&m[1]) {
+                m[0].to_owned()
+            } else {
+                format!("{}{ZWNJ}{}", &m[1], &m[2])
+            }
+        })
         .map_err(regex_error)?;
     let starts = pattern!(
         Regex,

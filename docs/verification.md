@@ -2,7 +2,7 @@
 
 ## Waveform acceptance for 3.6.0
 
-Use identical sources and flags with both versions. Compare absolute errors for each boundary against independent references, including a 50 ms lead and 250 ms tail. Always retain the original files. For a controlled check, put 36 distinct excerpts from the dialogue channel into separate five-second windows at known offsets. Introduce independent start and end errors up to 180 ms. Keep this set separate from the development clips.
+Use identical sources and flags with both versions (on `v3.9.7+`, pass `--trail-out-ms 250` on the candidate when comparing byte-for-byte with the pinned `v3.6.0` reference; the shipping default is `450 ms`). Compare absolute errors for each boundary against independent references, including a 50 ms lead and 250 ms baseline tail. Always retain the original files. For a controlled check, put 36 distinct excerpts from the dialogue channel into separate five-second windows at known offsets. Introduce independent start and end errors up to 180 ms. Keep this set separate from the development clips.
 
 On the held-out cuts, mean absolute start error fell from 30.3 to 27.8 ms and end error from 97.2 to 48.6 ms. Three starts and thirteen ends improved. These are **edit boundaries**, not human speech labels. In a separate full-length 5.1 check, all 1,141 cues retained their text. Seven starts moved earlier and three ends moved later. The speech overlap score changed from 0.65368 to 0.65352. Overlap alone cannot certify speech timing.
 

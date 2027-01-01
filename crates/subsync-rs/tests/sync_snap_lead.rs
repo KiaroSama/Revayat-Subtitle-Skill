@@ -144,9 +144,9 @@ Three
     let report = sync_subtitles_with_vad(&mut doc, &vad, &config).unwrap();
     assert_eq!(
         doc.cues.iter().map(|cue| cue.end_ms).collect::<Vec<_>>(),
-        [2050, 3850, 6250]
+        [2250, 3850, 6800]
     );
-    assert_eq!(report.cues_end_adjusted, 3);
+    assert_eq!(report.cues_end_adjusted, 2);
     let replay = |cues: &[SubtitleCue], report: &SyncReport| {
         validate_reported_timing(&original, cues, SubtitleFormat::Srt, report, &config)
     };
@@ -155,7 +155,7 @@ Three
     forged[0].end_ms = 3000;
     assert!(replay(&forged, &report).is_err());
     let mut forged_report = report;
-    forged_report.cues_end_adjusted = 2;
+    forged_report.cues_end_adjusted = 1;
     assert!(replay(&doc.cues, &forged_report).is_err());
 }
 

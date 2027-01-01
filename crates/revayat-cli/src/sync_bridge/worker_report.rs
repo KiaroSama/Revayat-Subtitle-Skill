@@ -101,7 +101,7 @@ pub(super) fn validate_worker_output(
 pub(super) fn valid_waveform(w: &Value) -> bool {
     w.as_object().is_some_and(|obj| obj.len() == 3)
         && w["advanced_ms"].as_u64().is_some_and(|n| n <= 210)
-        && w["extended_ms"].as_u64().is_some_and(|n| n <= 250)
+        && w["extended_ms"].as_u64().is_some_and(|n| n <= 1_500)
         && w["bars"]
             .as_str()
             .is_some_and(|s| s.chars().count() == 32 && s.chars().all(|c| ('▁'..='█').contains(&c)))

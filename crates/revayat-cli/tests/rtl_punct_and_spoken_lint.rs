@@ -49,7 +49,7 @@ fn pt24_repairs_reversed_rtl_punct_protects_signs_and_preserves_spoken_verbs() -
         "{\\fe-1}اومدم دو کلوم باهات حرف\\Nبزنم، وایکانت بارتفارت.",
         "{\\fe-1}حیفه‌نون‌ها!\\Nپس اون غرور اشرافی‌تون کجاست؟!",
         "{\\fe-1}مرد: ۸۹ امتیار! زن: ۱۲ امتیاز!",
-        "{\\fe-1}هان؟ دست پیش رو گرفتی پس نیوفتی؟ کی دلش\\Nمی‌خواد زن یه مرد زرتُ پرت کن گوزو بشه اصلاً؟!",
+        "{\\fe-1}هان؟ دست پیش رو گرفتی پس نیوفتی؟ کی دلش\\Nمی‌خواد زن یه مرد زرت و پرت کن گوزو بشه اصلاً؟!",
         "{\\fe-1\\an8}«کسی که ملت، شوالیه صداش می‌کنن!»",
         "{\\pos(264.919,28)}«!وارد می‌شود»",
         "{\\fe-1}ساعت ۱۲:۳۰ خوب میشه، الان میدم، چی میگی؟ نمی‌دونم نمیومد.",
@@ -371,6 +371,97 @@ fn pt28_repairs_reversed_cutoff_dashes_without_touching_midline_or_speaker_dashe
         assert!(
             lbody.contains(expected),
             "lint missing `{expected}` in:\n{lbody}"
+        );
+    }
+    let lc = cli(
+        dir.path(),
+        &["lint", "--check", "--json", lint_file.to_str().unwrap()],
+    )?;
+    let report: Value = serde_json::from_slice(&lc.stdout)?;
+    assert_eq!(report["stats"], serde_json::json!({}), "{report}");
+    Ok(())
+}
+
+#[test]
+fn pt31_to_pt35_spoken_orthography_clitics_damma_honorifics_and_enghadr() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let ass = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 852\nPlayResY: 480\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,1,2,10,10,10,1\n",
+        "[Events]\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:01.00,0:00:03.00,Default,A,0,0,0,,پشتیبان‌ای و جیش‌ای و راه‌‌ای ولی خانه‌ای و دیگه‌ای و بازی‌ای و عوضی‌ای\n",
+        "Dialogue: 0,0:00:04.00,0:00:06.00,Default,A,0,0,0,,ممنون‌اَم که همراه اش و بودم‌اش و نگاه‌اش و تَه‌اش بودی\n",
+        "Dialogue: 0,0:00:07.00,0:00:09.00,Default,A,0,0,0,,خانه‌ام و همه‌شون و خانواده‌ام و سی‌ام و کی‌ام و قبلی‌ام و اشرافی‌تون و شهری‌اَم\n",
+        "Dialogue: 0,0:00:10.00,0:00:12.00,Default,A,0,0,0,,دوغ‌شونُ و منُ و خودتُ و فکرشُ، چرتُ پرت و حلُ فصل و قرضُ‌قوله و زرتُ‌پرت و جفتُ‌جور و دستُ بالتون و نرسیدمُ گفتم و بکنمُ... و هستینُ خوبین و کردینُ!\n",
+        "Dialogue: 0,0:00:13.00,0:00:15.00,Default,A,0,0,0,,ساتو سان و آنجی ساما و لیون سان و کایل کون و اونی‌چان و آره چان و ماریه دونو و قدیس‌ساما و اونه‌ساما\n",
+        "Dialogue: 0,0:00:16.00,0:00:18.00,Default,A,0,0,0,,انقدر و اِنقدر و این‌قدر و اینقدر و اونقدر و اون‌قدر\n",
+    );
+    let expected = [
+        "پشتیبانی و جیشی و راهی ولی خانه‌ای و دیگه‌ای و بازی‌ای و عوضی‌ای",
+        "ممنونم که همراهش و بودمش و نگاهش و تَهش بودی",
+        "خانه‌ام و همه‌شون و خانواده‌ام و سی‌ام و کی‌ام و قبلی‌ام و اشرافی‌تون و شهری‌ام",
+        "دوغشونو و منو و خودتو و فکرشو، چرت و پرت و حل و فصل و قرض و قوله و زرت و پرت و جفت و جور و دست و بالتون و نرسیدم و گفتم و بکنم و... و هستین و خوبین و کردین و!",
+        "ساتو-سان و آنجی-ساما و لیون-سان و کایل-کون و اونی-چان و آره-چان و ماریه-دونو و قدیس-ساما و اونه-ساما",
+        "انقد و انقد و انقد و انقد و اونقد و اونقد",
+    ];
+    let src = dir.path().join("spoken.ass");
+    let conv1 = dir.path().join("conv1.ass");
+    let conv2 = dir.path().join("conv2.ass");
+    fs::write(&src, ass)?;
+    let r1 = cli(
+        dir.path(),
+        &[
+            "convert",
+            src.to_str().unwrap(),
+            "--out",
+            conv1.to_str().unwrap(),
+        ],
+    )?;
+    assert!(
+        r1.status.success(),
+        "{}",
+        String::from_utf8_lossy(&r1.stderr)
+    );
+    let body1 = fs::read_to_string(&conv1)?;
+    let body1_flat = body1.replace(r"\N", " ");
+    for line in expected {
+        assert!(
+            body1_flat.contains(line),
+            "convert missing `{line}` in:\n{body1}"
+        );
+    }
+    let r2 = cli(
+        dir.path(),
+        &[
+            "convert",
+            conv1.to_str().unwrap(),
+            "--out",
+            conv2.to_str().unwrap(),
+        ],
+    )?;
+    assert!(r2.status.success());
+    assert_eq!(fs::read_to_string(&conv2)?, body1);
+
+    let lint_file = dir.path().join("lint_spoken.ass");
+    fs::write(&lint_file, ass)?;
+    let lf = cli(
+        dir.path(),
+        &["lint", "--fix", "--in-place", lint_file.to_str().unwrap()],
+    )?;
+    assert!(
+        lf.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lf.stderr)
+    );
+    let lbody = fs::read_to_string(&lint_file)?;
+    let lbody_flat = lbody.replace(r"\N", " ");
+    for line in expected {
+        assert!(
+            lbody_flat.contains(line),
+            "lint missing `{line}` in:\n{lbody}"
         );
     }
     let lc = cli(

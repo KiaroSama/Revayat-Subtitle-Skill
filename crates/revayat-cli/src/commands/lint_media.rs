@@ -41,6 +41,7 @@ impl<'a> MediaLintOptions<'a> {
             preserve_layout,
             // Subtitle cues run whole-cue reversed-punctuation repair across `\N` breaks.
             repair_reversed_punct: kind == Kind::Plain && !preserve_layout,
+            subtitle_spoken: matches!(kind, Kind::Ass | Kind::Srt) && !preserve_layout,
         }
     }
 }

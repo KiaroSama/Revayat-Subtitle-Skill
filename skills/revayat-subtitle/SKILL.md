@@ -3,7 +3,7 @@ name: revayat-subtitle
 description: Use when translating or editing anime subtitles, reconciling ASS or SRT releases, or checking subtitle presentation. Persian is the default output. Use the requested target language for subtitle attachments, seasons, sequels and OVAs.
 license: GPL-3.0-or-later
 metadata:
-  version: "3.9.6"
+  version: "3.9.7"
   homepage: "https://github.com/KiaroSama/Revayat-Subtitle-Skill"
 ---
 
@@ -249,7 +249,18 @@ ZWNJ (`نیم‌فاصله`) into conversational spoken glued Persian verbs (`م
 `میده`, `میگه`, `میدم`, `میگی`, `میخواد`, `میتونه`, `میکنه`, `میره`,
 `میوفته`, `میندازه`, `نمیومد`, etc.); subtitle mode suppresses `maybe_glued_mi`
 for them while keeping warnings for formal literary glued verbs (`میرود`,
-`میشود`). **Never** emit hidden bidi controls (`U+200E`, `U+200F`,
+`میشود`). Subtitle `convert` and `lint --fix` also apply spoken-orthography
+rules automatically on dialogue (never on signs/typeset): consonant/voiced-`ه` +
+ZWNJ + `ای` (`پشتیبان‌ای` -> `پشتیبانی`, preserving `خانه‌ای`/`بازی‌ای`),
+non-silent-`ه`/voiced-`ه` ZWNJ and space clitics (`ممنون‌اَم` -> `ممنونم`,
+`بودم اش`/`بودم‌اش` -> `بودمش`, `همراه اش`/`همراه‌اش` -> `همراهش`,
+`دوغ‌شون` -> `دوغشون`, preserving `خانه‌ام`/`همه‌شون`/`سی‌ام`), trailing
+damma `ُ` (`دوغ‌شونُ` -> `دوغشونو`, `منُ` -> `منو`, while binomes like
+`چرتُ پرت` and conjugated verbs like `نرسیدمُ` become ` و `, and silent-`ه`
+takes ` رو`), hyphenated Japanese honorifics (`ساتو سان` -> `ساتو-سان`,
+`آنجی ساما` -> `آنجی-ساما`, `اونی‌چان` -> `اونی-چان`), and spoken
+`انقدر`/`این‌قدر`/`اینقدر` -> `انقد`, `اونقدر`/`اون‌قدر` -> `اونقد`. **Never**
+emit hidden bidi controls (`U+200E`, `U+200F`,
 `U+202A`–`U+202E`, `U+2066`–`U+2069`) into `.ass` or `.srt` files; converted
 Persian/RTL ASS dialogue emits per-dialogue `{\fe-1}` alongside `Encoding=-1` so
 Subtitle Edit 4.0.16 style/MarginV edits preserve whole-text RTL ordering and

@@ -307,31 +307,109 @@ fn pt08_synthetic_v36_tone_keeps_exact_reference_timing() {
             e % 60
         ));
     }
-    let mut doc = SubtitleDocument::parse(&srt, None).expect("parse synthetic srt");
+    for trail in [250_u64, 450_u64] {
+        let mut doc = SubtitleDocument::parse(&srt, None).expect("parse synthetic srt");
+        let config = SyncConfig {
+            fps_search: false,
+            max_offset_ms: 1_000,
+            max_split_offset_ms: 500,
+            trail_out_ms: trail,
+            ..SyncConfig::default()
+        };
+        let report =
+            subsync_rs::sync_subtitles_with_pcm(&mut doc, &pcm, rate, &config, None).expect("sync");
+        assert_eq!(report.global_offset_ms, -40);
+        for (idx, cue) in doc.cues.iter().enumerate() {
+            let i = idx as u64 + 1;
+            assert_eq!(
+                cue.start_ms,
+                3_000 * i - 60,
+                "cue {i} start mismatch (trail={trail}, global_offset_ms={})",
+                report.global_offset_ms
+            );
+            assert_eq!(
+                cue.end_ms,
+                3_000 * i + 1_200 + trail,
+                "cue {i} end mismatch (trail={trail}, global_offset_ms={})",
+                report.global_offset_ms
+            );
+        }
+    }
+}
+
+#[test]
+fn pt30_standalone_onset_contrast_fixes_50ms_early_plateau() {
+    // 10 standalone cues + 10 immediately joined follower cues where speech starts at
+    // 5_000 + i*4_000 ms (and follower continues speech). With a +50 ms early subtitle
+    // plateau, standalone onset contrast must pick the true onset over the box-overlap peak.
+    let mut srt = String::new();
+    let mut spans = Vec::new();
+    for i in 0..10_u64 {
+        let base = 5_000 + i * 4_000;
+        // Standalone cue speech [base .. base+1000], followed by chained cue [base+1000 .. base+2000].
+        spans.push((base, base + 2_000));
+        // Authored 50 ms early relative to speech (Wait: shift +50 ms aligns start to onset).
+        let s1 = base - 50;
+        let e1 = base + 950;
+        let s2 = base + 950;
+        let e2 = base + 1_950;
+        srt.push_str(&format!(
+            "{}\n{:02}:{:02}:{:02},{:03} --> {:02}:{:02}:{:02},{:03}\nLine A{i}\n\n",
+            i * 2 + 1,
+            s1 / 3_600_000,
+            (s1 / 60_000) % 60,
+            (s1 / 1_000) % 60,
+            s1 % 1_000,
+            e1 / 3_600_000,
+            (e1 / 60_000) % 60,
+            (e1 / 1_000) % 60,
+            e1 % 1_000,
+        ));
+        srt.push_str(&format!(
+            "{}\n{:02}:{:02}:{:02},{:03} --> {:02}:{:02}:{:02},{:03}\nLine B{i}\n\n",
+            i * 2 + 2,
+            s2 / 3_600_000,
+            (s2 / 60_000) % 60,
+            (s2 / 1_000) % 60,
+            s2 % 1_000,
+            e2 / 3_600_000,
+            (e2 / 60_000) % 60,
+            (e2 / 1_000) % 60,
+            e2 % 1_000,
+        ));
+    }
+    let duration_ms = 50_000_u64;
+    let mut activity = vec![0_u8; duration_ms as usize / 10];
+    for &(s, e) in &spans {
+        activity[s as usize / 10..e as usize / 10].fill(1);
+    }
+    let vad = VadResult {
+        raw_segments: spans
+            .iter()
+            .map(|&(start_ms, end_ms)| TimeSpan { start_ms, end_ms })
+            .collect(),
+        onset_anchors_ms: Vec::new(),
+        voiced_activity: activity.clone(),
+        frame_ms: 10,
+        duration_ms,
+        probability: activity.iter().map(|&v| f32::from(v)).collect(),
+        activity,
+        segments: spans
+            .into_iter()
+            .map(|(start_ms, end_ms)| TimeSpan { start_ms, end_ms })
+            .collect(),
+    };
+    let mut doc = SubtitleDocument::parse(&srt, None).expect("parse pt30 srt");
     let config = SyncConfig {
         fps_search: false,
-        max_offset_ms: 1_000,
-        max_split_offset_ms: 500,
+        max_offset_ms: 500,
+        max_split_offset_ms: 0,
+        snap_ms: 0,
+        end_adjust_ms: 0,
         ..SyncConfig::default()
     };
-    let report =
-        subsync_rs::sync_subtitles_with_pcm(&mut doc, &pcm, rate, &config, None).expect("sync");
-    assert_eq!(report.global_offset_ms, -40);
-    for (idx, cue) in doc.cues.iter().enumerate() {
-        let i = idx as u64 + 1;
-        assert_eq!(
-            cue.start_ms,
-            3_000 * i - 60,
-            "cue {i} start mismatch (global_offset_ms={})",
-            report.global_offset_ms
-        );
-        assert_eq!(
-            cue.end_ms,
-            3_000 * i + 1_450,
-            "cue {i} end mismatch (global_offset_ms={})",
-            report.global_offset_ms
-        );
-    }
+    let report = sync_subtitles_with_vad(&mut doc, &vad, &config).expect("sync pt30");
+    assert_eq!(report.global_offset_ms, 50);
 }
 
 #[test]

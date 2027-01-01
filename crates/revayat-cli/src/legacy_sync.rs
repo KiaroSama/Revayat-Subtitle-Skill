@@ -15,7 +15,7 @@ use subsync_rs::{
     sync_file_to_video_with_diagnostics, sync_file_to_wav_with_diagnostics, validate_audio_stream,
 };
 
-const USAGE: &str = "Usage: revayat-subtitle subsync (--video PATH | --wav PATH) --in PATH --out PATH\n       [--ffmpeg PATH] [--ffmpeg-timeout 300] [--max-offset-sec 60]\n       [--max-split-offset-ms 15000] [--split-penalty 7.0] [--snap-ms 350] [--lead-in-ms 50] [--end-adjust-ms 600]\n       [--no-fps-search] [--json-report PATH] [--audio-stream SELECTOR] [--diagnostics PATH]";
+const USAGE: &str = "Usage: revayat-subtitle subsync (--video PATH | --wav PATH) --in PATH --out PATH\n       [--ffmpeg PATH] [--ffmpeg-timeout 300] [--max-offset-sec 60]\n       [--max-split-offset-ms 15000] [--split-penalty 7.0] [--snap-ms 350] [--lead-in-ms 50] [--end-adjust-ms 600] [--trail-out-ms 450]\n       [--no-fps-search] [--json-report PATH] [--audio-stream SELECTOR] [--diagnostics PATH]";
 
 fn invalid(message: impl Into<String>) -> SyncError {
     SyncError::Config(message.into())
@@ -96,6 +96,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<(), SyncError>
                                     | "--snap-ms"
                                     | "--lead-in-ms"
                                     | "--end-adjust-ms"
+                                    | "--trail-out-ms"
                                     | "--no-fps-search"
                                     | "--help"
                                     | "-h"
@@ -145,6 +146,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<(), SyncError>
             "--snap-ms" => config.snap_ms = parse(value()?, flag)?,
             "--lead-in-ms" => config.lead_in_ms = parse(value()?, flag)?,
             "--end-adjust-ms" => config.end_adjust_ms = parse(value()?, flag)?,
+            "--trail-out-ms" => config.trail_out_ms = parse(value()?, flag)?,
             _ => return Err(invalid(format!("unknown option: {flag}\n{USAGE}"))),
         }
     }

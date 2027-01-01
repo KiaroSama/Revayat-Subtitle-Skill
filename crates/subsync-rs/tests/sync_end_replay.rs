@@ -171,7 +171,7 @@ fn real_snap_then_end_adjustment_replays_at_the_presnap_duration_boundary() {
             let original = doc.cues.clone();
             let report = sync_subtitles_with_vad(&mut doc, &vad, &config).unwrap();
             assert_eq!(doc.cues[0].start_ms, expected_start);
-            assert_eq!(doc.cues[0].end_ms, 2450);
+            assert_eq!(doc.cues[0].end_ms, 2600);
             assert_eq!(report.cues_snapped, snapped);
             assert_eq!(report.cues_end_adjusted, 1);
             validate_reported_timing(&original, &doc.cues, format, &report, &config).unwrap();
