@@ -174,9 +174,9 @@ pub(super) fn suggestions(path: &Path, text: &str, style: bool) -> Result<Vec<Va
                 style,
                 subtitle_spoken: true,
             };
-            for line in split_lines(text) {
+            for (line, metadata) in srt_metadata_lines(text) {
                 let body = line.trim_end_matches(['\r', '\n']);
-                if is_srt_metadata(body) {
+                if metadata {
                     if body.trim().is_empty() && !current_cue.is_empty() {
                         cue_proses.push(std::mem::take(&mut current_cue));
                     }
@@ -305,11 +305,11 @@ fn transform_srt(text: &str, options: MediaLintOptions<'_>) -> Result<Normalized
     let mut out = String::with_capacity(text.len());
     let mut stats: BTreeMap<String, usize> = BTreeMap::new();
     let norm_opts = options.resolve(Kind::Srt, false);
-    for line in split_lines(text) {
+    for (line, metadata) in srt_metadata_lines(text) {
         let nl_len = line.len() - line.trim_end_matches(['\r', '\n']).len();
         let body = &line[..line.len() - nl_len];
         let nl = &line[line.len() - nl_len..];
-        if is_srt_metadata(body) {
+        if metadata {
             out.push_str(line);
         } else {
             lint_segments(body, false, &norm_opts, &mut out, &mut stats)?;
@@ -507,9 +507,36 @@ fn lint_segments(
     Ok(())
 }
 
-fn is_srt_metadata(body: &str) -> bool {
-    let t = body.trim();
-    t.is_empty() || t.chars().all(|c| c.is_ascii_digit()) || t.contains("-->")
+fn srt_metadata_lines(text: &str) -> impl Iterator<Item = (&str, bool)> {
+    let mut in_cue = false;
+    split_lines(text).map(move |line| {
+        let body = line.trim();
+        let metadata = if body.is_empty() {
+            in_cue = false;
+            true
+        } else if let Some((start, end)) = body.split_once("-->") {
+            // A literal arrow inside cue text is not a timestamp. Keep the
+            // conservative metadata behavior before a recognised timing row,
+            // and preserve stray timing-like rows even without a separator.
+            let timestamp_like = |part: &str| {
+                let part = part.trim();
+                part.matches(':').count() == 2
+                    && part.contains(',')
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b == b':' || b == b',')
+            };
+            let start_like = timestamp_like(start);
+            let end_like = timestamp_like(end);
+            if start_like && end_like {
+                in_cue = true;
+            }
+            start_like || end_like || !in_cue
+        } else {
+            body.chars().all(|c| c.is_ascii_digit())
+        };
+        (line, metadata)
+    })
 }
 
 fn split_lines(text: &str) -> impl Iterator<Item = &str> {
