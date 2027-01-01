@@ -341,6 +341,74 @@ fn plugin_install_includes_all_manifests_commands_and_nested_skills() -> Result<
 }
 
 #[test]
+fn writing_dependency_closure_survives_all_local_install_modes() -> Result<()> {
+    let required = text("skills/revayat-subtitle/voice/REQUIRED.txt")?;
+    let (_standard_home, standard) = install_bundle(false)?;
+    let (_plugin_home, plugin) = install_bundle(true)?;
+    let custom_home = tempfile::tempdir()?;
+    let custom = custom_home.path().join("custom standalone");
+    let recovery = custom_home.path().join("recovery");
+    let plan = transaction::plan_install(
+        &root(),
+        std::slice::from_ref(&custom),
+        false,
+        false,
+        Some(&recovery),
+        false,
+    )?;
+    assert_eq!(plan.targets.len(), 1);
+    transaction::execute_plan(plan, custom_home.path())?;
+    for relative in required.lines() {
+        let (name, file) = relative.split_once('/').expect("skill-relative path");
+        let expected = fs::read(root().join("skills").join(relative))?;
+        assert_eq!(fs::read(plugin.join("skills").join(relative))?, expected);
+        assert_eq!(fs::read(standard.with_file_name(name).join(file))?, expected);
+        assert_eq!(fs::read(custom.join("voice/native").join(relative))?, expected);
+    }
+    for main in [standard, plugin.join(SKILL), custom] {
+        assert_eq!(
+            fs::read_to_string(main.join("voice/REQUIRED.txt"))?,
+            required
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn writing_dependency_preflight_refuses_incomplete_full_bundles() -> Result<()> {
+    let (_temp, source) = install_bundle(true)?;
+    for relative in [
+        "skills/revayat-subtitle/voice/REQUIRED.txt",
+        "skills/revayat-subtitle/voice/SOURCES.md",
+        "skills/revayat-subtitle/references/target-voice.md",
+        "skills/revayat-subtitle/references/multi-agent-workflow.md",
+        "skills/persian/SKILL.md",
+        "skills/persian-writing/THIRD_PARTY_NOTICES.md",
+        "skills/avoid-ai-writing/references/patterns.md",
+        "skills/ux-writing/references/full-guide.md",
+        "skills/persian/scripts/data/idioms.tsv",
+    ] {
+        let file = source.join(relative);
+        let bytes = fs::read(&file)?;
+        fs::remove_file(&file)?;
+        for (plugin, include_sync) in [(true, false), (false, true), (false, false)] {
+            assert!(
+                distribution::payloads(&source, plugin, include_sync).is_err(),
+                "{relative} must be required in every full local distribution"
+            );
+        }
+        fs::write(&file, bytes)?;
+    }
+    let registry = source.join("skills/revayat-subtitle/voice/REQUIRED.txt");
+    let bytes = fs::read(&registry)?;
+    fs::write(&registry, b"")?;
+    assert!(distribution::payloads(&source, true, false).is_err());
+    fs::write(&registry, bytes)?;
+    assert!(distribution::payloads(&source, true, false).is_ok());
+    Ok(())
+}
+
+#[test]
 fn p065_older_plugin_payload() -> Result<()> {
     let (_temp, source) = install_bundle(true)?;
     let stage = tempfile::tempdir()?;

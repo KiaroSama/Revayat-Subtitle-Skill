@@ -1,6 +1,6 @@
 use super::files::{
     MAX_BYTES, MAX_ENTRIES, MAX_FILE, fingerprint, invalid, linked, manifest_name, metadata,
-    read_json, safe_path, validate_manifest,
+    read_json, read_limited, safe_path, validate_manifest,
 };
 use serde_json::{Value, json};
 use std::{
@@ -17,6 +17,8 @@ pub const WRITING_SKILLS: &[&str] = &[
     "ux-writing",
     "avoid-ai-writing",
 ];
+const WRITING_REGISTRY: &str =
+    include_str!("../../../../skills/revayat-subtitle/voice/REQUIRED.txt");
 pub const NATIVE_SKILLS: &[&str] = &[
     NAME,
     SYNC,
@@ -198,6 +200,34 @@ fn validate_native_payload(root: &Path, payload: &Payload) -> io::Result<()> {
     Ok(())
 }
 
+// Full subtitle distributions must carry every static guide dependency.
+// The compiled list also prevents a truncated source registry from passing.
+fn validate_writing_source(root: &Path) -> io::Result<()> {
+    for relative in [
+        "references/target-voice.md",
+        "references/multi-agent-workflow.md",
+        "voice/SOURCES.md",
+    ] {
+        distribution_files(&[root.join("skills").join(NAME).join(relative)])
+            .map_err(|_| invalid(&format!("Missing writing workflow dependency: {relative}")))?;
+    }
+    let registry = root.join("skills/revayat-subtitle/voice/REQUIRED.txt");
+    distribution_files(std::slice::from_ref(&registry))
+        .map_err(|_| invalid("Missing writing skill dependency registry"))?;
+    if read_limited(&registry, WRITING_REGISTRY.len() as u64)? != WRITING_REGISTRY.as_bytes() {
+        return Err(invalid(
+            "Writing skill dependency registry does not match this distribution",
+        ));
+    }
+    for relative in WRITING_REGISTRY.lines() {
+        let file = root.join("skills").join(relative);
+        distribution_files(&[file]).map_err(|_| {
+            invalid(&format!("Missing or invalid writing skill dependency: {relative}"))
+        })?;
+    }
+    Ok(())
+}
+
 pub fn payloads(
     root: &Path,
     plugin: bool,
@@ -206,6 +236,19 @@ pub fn payloads(
     let root = safe_path(root, true)?;
     let skill = root.join("skills").join(NAME);
     let sync = root.join("skills").join(SYNC);
+    // A real subtitle bundle has the voice router or source registry. Keep the
+    // installer component usable for deliberately minimal transaction fixtures.
+    let complete = plugin
+        || skill.join("references/target-voice.md").exists()
+        || skill.join("voice/SOURCES.md").exists()
+        || skill.join("voice/REQUIRED.txt").exists()
+        || skill.join("references/multi-agent-workflow.md").exists()
+        || WRITING_SKILLS
+            .iter()
+            .any(|name| root.join("skills").join(name).exists());
+    if complete {
+        validate_writing_source(&root)?;
+    }
     let mut main = place(
         skill_files(&root)?,
         &skill,
@@ -229,19 +272,18 @@ pub fn payloads(
             result.insert(SYNC.into(), place(sync_files, &sync, Path::new(""))?);
         }
     }
-    if plugin {
+    if complete {
         for name in WRITING_SKILLS {
             let dir = root.join("skills").join(name);
-            distribution_files(&[dir.join("SKILL.md")])?;
             let files = discover(&dir, &["md", "yaml", "yml", "tsv", "json", "txt"])?;
-            main.extend(place(files, &dir, &Path::new("skills").join(name))?);
-        }
-    } else if include_sync {
-        for name in WRITING_SKILLS {
-            let dir = root.join("skills").join(name);
-            if dir.join("SKILL.md").is_file() {
-                let files = discover(&dir, &["md", "yaml", "yml", "tsv", "json", "txt"])?;
+            if plugin {
+                main.extend(place(files, &dir, &Path::new("skills").join(name))?);
+            } else if include_sync {
                 result.insert((*name).into(), place(files, &dir, Path::new(""))?);
+            } else {
+                // An explicit standalone destination remains one target, but
+                // its voice router resolves these nested companion guides.
+                main.extend(place(files, &dir, &Path::new("voice/native").join(name))?);
             }
         }
     }

@@ -6,6 +6,8 @@ metadata:
   version: 1.1.0
 ---
 
+> **Revayat local use:** Read this guide and its local references for Persian dialogue. Use only editable cue text with native `revayat-subtitle lint` and `lookup`. Generic upstream document/font/Python examples below are not bundled or executable here; do not fetch or run them. Preserve subtitle timing, protected markup, source meaning and deliberate register.
+
 # persian
 
 Two jobs, for any Persian text: **craft** (faithful, natural, register-matched Persian with no
@@ -93,19 +95,15 @@ revayat-subtitle lint --check --style FILE  # also officialese / AI phrases
 ```
 
 `${CLAUDE_SKILL_DIR}` stands for this skill's folder; if it appears literally, use the folder that
-holds this file. If `python3` is missing (Windows), use `python` or `py -3`. Write Persian to a
+holds this file. No Python helper is needed or bundled. Write Persian to a
 UTF-8 file and pass the path; do not pipe it through a console.
 
-It fixes letters, نیم‌فاصله, digits, punctuation and spacing, only where the Persian context says
-so; it never touches code, URLs, emails, HTML, link targets, versions, numbers in English, Arabic
-passages or ﴿…﴾. It reports what needs judgment: a bare «تر» (comparative or "wet"), a glued
-«میرود», em dashes, and Persian lines that start with an English word (`--bidi` adds an invisible
-right-to-left mark for plain-text output). JSON, CSV, subtitle and similar files are refused unless
-`--force`: fix the text values, not the file. Run it on files and long blocks, not on a one-line
-chat answer.
-
-If you cannot run scripts: apply sections 1 to 5 of `references/typography-and-rtl.md` by hand, and
-read `scripts/data/glossary.tsv` and `scripts/data/idioms.tsv` directly for term candidates.
+The native checker reports mechanical issues and possible style findings; judge
+each against its cue and scene. Work with editable text exports and preserve
+protected markup, URLs, code, deliberate spoken forms and source meaning. Never
+insert direction controls into subtitle display text. Apply the checks manually
+when the local binary is unavailable and report that mechanical verification did
+not run. Read the term banks directly when lookup is unavailable.
 
 ## Files (Route G)
 

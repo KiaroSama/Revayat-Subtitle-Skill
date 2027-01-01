@@ -140,6 +140,38 @@ fn editorial_review_requires_canon_source_checks_before_delivery() -> Result<()>
 }
 
 #[test]
+fn every_editorial_role_loads_the_local_four_guide_gate() -> Result<()> {
+    let workflow = text(WORKFLOW)?;
+    let body = workflow.split_once("## Copy-ready prompts").unwrap().1;
+    let sections = body.split("### Stage ").skip(1).collect::<Vec<_>>();
+    assert_eq!(sections.len(), STAGES.len());
+    for section in sections {
+        let prompt = section
+            .split_once("```text")
+            .and_then(|(_, body)| body.split_once("```"))
+            .expect("role prompt")
+            .0;
+        for marker in [
+            "Load all four bundled writing guides",
+            "persian, persian-writing, avoid-ai-writing, ux-writing",
+            "target-voice.md",
+            "local material leaves this editorial handoff pending",
+            "{{ACTIVITY_LOG}}",
+        ] {
+            assert!(prompt.contains(marker), "missing voice gate: {marker}");
+        }
+    }
+    let router = text("skills/revayat-subtitle/references/target-voice.md")?;
+    for name in ["persian", "persian-writing", "avoid-ai-writing", "ux-writing"] {
+        assert!(router.contains(&format!("../../{name}/SKILL.md")));
+        assert!(router.contains(&format!("voice/native/{name}/SKILL.md")));
+    }
+    assert!(router.contains("English-calibrated"));
+    assert!(router.contains("do not rewrite ordinary dialogue or lyrics"));
+    Ok(())
+}
+
+#[test]
 fn voice_reference_and_bundled_humanizer_agree_at_v5() -> Result<()> {
     assert!(text(WORKFLOW)?.contains("voice/humanizer/SKILL.md (v5.0.2)"));
     assert!(
