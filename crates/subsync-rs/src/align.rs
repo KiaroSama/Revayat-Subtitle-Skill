@@ -18,7 +18,7 @@ pub(crate) use waveform::Waveform;
 mod align_energy;
 #[path = "align_verify.rs"]
 mod align_verify;
-pub use align_verify::validate_reported_timing;
+pub use align_verify::{validate_reported_document_timing, validate_reported_timing};
 use align_verify::{Group, TimingPlan, validate_cues};
 
 /// Playback speed candidates supported by the synchronization report protocol.

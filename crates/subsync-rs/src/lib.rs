@@ -11,7 +11,7 @@ mod publication;
 pub use publication::same_planned_path;
 pub mod vad;
 
-pub use align::validate_reported_timing;
+pub use align::{validate_reported_document_timing, validate_reported_timing};
 pub use audio::validate_audio_stream;
 pub use diagnostics::SyncDiagnostics;
 pub use error::SyncError;
