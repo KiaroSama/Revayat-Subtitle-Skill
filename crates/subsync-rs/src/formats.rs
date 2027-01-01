@@ -322,11 +322,11 @@ fn has_sign_override_tag(text: &str) -> bool {
         if block.contains(r"\pos(") || block.contains(r"\move(") || block.contains(r"\org(") {
             return true;
         }
-        if let Some(p_idx) = block.find(r"\p") {
-            let tail = &block[p_idx + 2..];
-            if matches!(tail.as_bytes().first(), Some(b'1'..=b'9')) {
-                return true;
-            }
+        if block
+            .match_indices(r"\p")
+            .any(|(p_idx, _)| matches!(block.as_bytes().get(p_idx + 2), Some(b'1'..=b'9')))
+        {
+            return true;
         }
         rest = &after[close + 1..];
     }
@@ -469,5 +469,21 @@ mod tests {
                 .unwrap()
                 .contains("Dialogue: 0:00:01.01,one,two,0:00:01.00,2")
         );
+
+        for (text, expected_sign) in [
+            (r"{\p1}m 0 0 l 60 0 60 30 0 30", true),
+            (r"{\pbo4\p1}m 0 0 l 60 0 60 30 0 30", true),
+            (r"{\p0\p1}m 0 0 l 60 0 60 30 0 30", true),
+            (r"{\pbo4}Caption", false),
+            (r"{\p0}Caption", false),
+            (r"Caption \p1", false),
+        ] {
+            let original = format!(
+                "[Events]\nFormat: Start, End, Style, Text\nDialogue: 0:00:01.00,0:00:02.00,Default,{text}\n"
+            );
+            let doc = SubtitleDocument::parse(&original, None).unwrap();
+            assert_eq!(doc.sign_flags, vec![expected_sign], "{text}");
+            assert_eq!(doc.serialize().unwrap(), original);
+        }
     }
 }
