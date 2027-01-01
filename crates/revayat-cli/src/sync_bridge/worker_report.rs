@@ -61,13 +61,7 @@ pub(super) fn validate_worker_output(
         original.has_same_untimed_content(&output),
         "Sync worker changed subtitle content outside timestamp fields"
     );
-    subsync_rs::align::validate_reported_timing(
-        &original.cues,
-        &output.cues,
-        original.format,
-        report,
-        config,
-    )?;
+    subsync_rs::validate_reported_document_timing(original, &output.cues, report, config)?;
     if original.format == SubtitleFormat::Srt {
         anyhow::ensure!(
             output

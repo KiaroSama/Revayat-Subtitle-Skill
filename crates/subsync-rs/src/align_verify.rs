@@ -1,5 +1,5 @@
 use super::{FPS_RATIOS, align_cue};
-use crate::{SubtitleCue, SubtitleFormat, SyncConfig, SyncError, SyncReport};
+use crate::{SubtitleCue, SubtitleDocument, SubtitleFormat, SyncConfig, SyncError, SyncReport};
 
 pub(super) fn scale(ms: u64, ratio: f64) -> u64 {
     (ms as f64 * ratio).round() as u64
@@ -109,13 +109,44 @@ impl TimingPlan {
     }
 }
 
-/// Verify both returned endpoints against the reported transform and permitted endpoint refinement.
+/// Verify timing-only input against the reported transform and endpoint refinement.
+/// For parsed ASS documents, use `validate_reported_document_timing` to also
+/// enforce sign classification.
 pub fn validate_reported_timing(
     cues: &[SubtitleCue],
     output: &[SubtitleCue],
     format: SubtitleFormat,
     report: &SyncReport,
     config: &SyncConfig,
+) -> Result<(), SyncError> {
+    validate_timing(cues, output, format, report, config, None)
+}
+
+/// Replay an original parsed document, additionally enforcing the engine's
+/// prohibition on speech-driven endpoint refinement of classified ASS signs.
+pub fn validate_reported_document_timing(
+    original: &SubtitleDocument,
+    output: &[SubtitleCue],
+    report: &SyncReport,
+    config: &SyncConfig,
+) -> Result<(), SyncError> {
+    validate_timing(
+        &original.cues,
+        output,
+        original.format,
+        report,
+        config,
+        Some(&original.sign_flags),
+    )
+}
+
+fn validate_timing(
+    cues: &[SubtitleCue],
+    output: &[SubtitleCue],
+    format: SubtitleFormat,
+    report: &SyncReport,
+    config: &SyncConfig,
+    sign_flags: Option<&[bool]>,
 ) -> Result<(), SyncError> {
     config.validate()?;
     validate_cues(cues, format)?;
@@ -125,6 +156,7 @@ pub fn validate_reported_timing(
         )
     };
     if cues.len() != output.len()
+        || sign_flags.is_some_and(|flags| flags.len() != cues.len())
         || report.cues_total != cues.len()
         || !FPS_RATIOS
             .iter()
@@ -179,6 +211,11 @@ pub fn validate_reported_timing(
         for &i in indices {
             let (before, after) = (expected[i], output[i]);
             if after.start_ms >= after.end_ms {
+                return Err(invalid());
+            }
+            // Sign classification comes from the original parsed event order, not
+            // the worker output or receipt. Group shifts are valid; refinements are not.
+            if sign_flags.is_some_and(|flags| flags[i]) && after != before {
                 return Err(invalid());
             }
             if after.end_ms != before.end_ms {

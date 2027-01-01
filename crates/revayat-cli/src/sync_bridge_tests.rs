@@ -198,6 +198,106 @@ fn timing_only_ass_keeps_event_order_overlap_reversed_columns_and_attachments() 
 }
 
 #[test]
+fn worker_replay_preserves_standalone_ass_sign_endpoints() {
+    for (style, body) in [
+        ("Sign", "Authored title"),
+        ("Default", r"{\pos(320,40)}Authored title"),
+    ] {
+        let text = format!(
+            "[Events]\nFormat: Start, End, Style, Text\nDialogue: 0:00:01.00,0:00:02.00,{style},{body}\n"
+        );
+        let original = SubtitleDocument::parse(&text, None).unwrap();
+        let config = SyncConfig::default();
+        let mut report = timing_report(1, 0);
+        report.audio_duration_ms = 3000;
+        validate_worker_output(text.as_bytes(), &original, &report, &config).unwrap();
+
+        let end_changed = text.replace("0:00:02.00", "0:00:02.30");
+        report.cues_end_adjusted = 1;
+        assert!(
+            validate_worker_output(end_changed.as_bytes(), &original, &report, &config).is_err(),
+            "accepted speech-end refinement of {style}"
+        );
+
+        let start_changed = text.replace("0:00:01.00", "0:00:01.10");
+        report.cues_end_adjusted = 0;
+        report.cues_snapped = 1;
+        report.max_cue_delta_ms = 100;
+        report.median_cue_delta_ms = 100.0;
+        assert!(
+            validate_worker_output(start_changed.as_bytes(), &original, &report, &config).is_err(),
+            "accepted speech-onset refinement of {style}"
+        );
+
+        let shifted = text
+            .replace("0:00:01.00", "0:00:01.10")
+            .replace("0:00:02.00", "0:00:02.10");
+        let mut shifted_report = timing_report(1, 100);
+        shifted_report.audio_duration_ms = 3000;
+        validate_worker_output(shifted.as_bytes(), &original, &shifted_report, &config).unwrap();
+    }
+}
+
+#[test]
+fn worker_replay_distinguishes_signs_from_dialogue_in_source_order() {
+    // ASS read order is not chronological; protection follows the original event index.
+    let text = "[Events]\nFormat: Start, End, Style, Text\n\
+                Dialogue: 0:00:03.00,0:00:04.00,Sign,Authored title\n\
+                Dialogue: 0:00:01.00,0:00:02.00,Default,Spoken line\n";
+    let original = SubtitleDocument::parse(text, None).unwrap();
+    let shifted = text
+        .replace("0:00:03.00", "0:00:03.10")
+        .replace("0:00:04.00", "0:00:04.10")
+        .replace("0:00:01.00", "0:00:01.10")
+        .replace("0:00:02.00", "0:00:02.10");
+    let mut report = timing_report(2, 100);
+    report.audio_duration_ms = 6000;
+    let config = SyncConfig::default();
+    validate_worker_output(shifted.as_bytes(), &original, &report, &config).unwrap();
+    report.cues_end_adjusted = 1;
+    let changed_sign = shifted.replace("0:00:04.10", "0:00:04.40");
+    assert!(
+        validate_worker_output(changed_sign.as_bytes(), &original, &report, &config).is_err(),
+        "sign protection must follow physical ASS event order"
+    );
+    let changed_dialogue = shifted.replace("0:00:02.10", "0:00:02.40");
+    validate_worker_output(changed_dialogue.as_bytes(), &original, &report, &config).unwrap();
+}
+
+#[test]
+fn worker_replay_keeps_ordinary_dialogue_endpoint_refinement() {
+    for (text, start_before, start_after, end_before, end_after) in [
+        (
+            "[Events]\nFormat: Start, End, Style, Text\nDialogue: 0:00:01.00,0:00:02.00,Default,Spoken line\n",
+            "0:00:01.00",
+            "0:00:01.10",
+            "0:00:02.00",
+            "0:00:02.30",
+        ),
+        (
+            "1\n00:00:01,000 --> 00:00:02,000\nSpoken line\n",
+            "00:00:01,000",
+            "00:00:01,100",
+            "00:00:02,000",
+            "00:00:02,300",
+        ),
+    ] {
+        let original = SubtitleDocument::parse(text, None).unwrap();
+        let output = text
+            .replace(start_before, start_after)
+            .replace(end_before, end_after);
+        let mut report = timing_report(1, 0);
+        report.audio_duration_ms = 3000;
+        report.cues_snapped = 1;
+        report.cues_end_adjusted = 1;
+        report.max_cue_delta_ms = 100;
+        report.median_cue_delta_ms = 100.0;
+        let config = SyncConfig::default();
+        validate_worker_output(output.as_bytes(), &original, &report, &config).unwrap();
+    }
+}
+
+#[test]
 fn refuses_invalid_encoding_grammar_content_and_cue_counts() {
     let text = "1\n00:00:00,100 --> 00:00:00,700\n<i>Authored</i>\n";
     let original = SubtitleDocument::parse(text, None).unwrap();
