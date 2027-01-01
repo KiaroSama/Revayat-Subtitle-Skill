@@ -424,11 +424,15 @@ fn continuation_target(
     vad: &super::VadResult,
     end: u64,
     merged_end: u64,
+    next_merged: Option<&TimeSpan>,
     trail_out_ms: u64,
 ) -> Option<u64> {
     let islands = &vad.raw_segments;
     if islands.is_empty() {
-        return Some(merged_end.saturating_add(trail_out_ms));
+        let target = merged_end.saturating_add(trail_out_ms);
+        return Some(next_merged.map_or(target, |next| {
+            target.min(next.start_ms.saturating_sub(MIN_GAP_MS))
+        }));
     }
     let next = islands.partition_point(|island| island.start_ms <= end);
     let island = islands.get(next.checked_sub(1)?)?;
@@ -491,11 +495,17 @@ pub(super) fn refine_ends(
                 if high <= cue.end_ms {
                     continue;
                 }
-                let Some(target) = continuation_target(vad, cue.end_ms, seg.end_ms, trail_out_ms)
-                else {
+                let Some(target) = continuation_target(
+                    vad,
+                    cue.end_ms,
+                    seg.end_ms,
+                    vad.segments.get(split),
+                    trail_out_ms,
+                ) else {
                     continue;
                 };
-                if !vad.raw_segments.is_empty() && target < low {
+                // The lower timing/readability bound must never override the next-speech cap.
+                if target < low {
                     continue;
                 }
                 target.clamp(low, high)
@@ -649,6 +659,54 @@ mod tests {
         SubtitleCue, SubtitleFormat,
         vad::{TimeSpan, VadResult},
     };
+
+    #[test]
+    fn continuation_with_only_merged_vad_keeps_clear_of_next_phrase() {
+        let authored = [SubtitleCue {
+            start_ms: 1000,
+            end_ms: 2000,
+        }];
+        for next_phrase in [true, false] {
+            let mut activity = vec![0_u8; 350];
+            activity[100..216].fill(1);
+            let mut segments = vec![TimeSpan {
+                start_ms: 1000,
+                end_ms: 2160,
+            }];
+            if next_phrase {
+                activity[240..300].fill(1);
+                segments.push(TimeSpan {
+                    start_ms: 2400,
+                    end_ms: 3000,
+                });
+            }
+            let vad = VadResult {
+                raw_segments: Vec::new(),
+                onset_anchors_ms: Vec::new(),
+                voiced_activity: activity.clone(),
+                frame_ms: 10,
+                duration_ms: 3500,
+                probability: activity.iter().map(|&v| f32::from(v)).collect(),
+                activity,
+                segments,
+            };
+            let voiced_union = super::Integral::new(&vad.activity, &vad);
+            for format in [SubtitleFormat::Srt, SubtitleFormat::Ass] {
+                let plan = TimingPlan::new(&authored, format, 1.0);
+                let mut transformed = authored;
+                let changed =
+                    refine_ends(&plan, &mut transformed, &vad, &voiced_union, 600, 450, None)
+                        .unwrap();
+                assert_eq!(changed, 1);
+                assert_eq!(transformed[0].start_ms, 1000);
+                assert_eq!(
+                    transformed[0].end_ms,
+                    if next_phrase { 2380 } else { 2600 },
+                    "{format:?}, next_phrase={next_phrase}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn ongoing_speech_only_extends_an_end_when_there_is_room() {
