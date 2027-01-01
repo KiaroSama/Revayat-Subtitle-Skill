@@ -98,7 +98,8 @@ impl Waveform {
                     && let Some(start) = onset.checked_sub(lead).map(|t| t / plan.unit * plan.unit)
                     && start > 0
                     && start + 30 <= cue.start_ms
-                    && start >= previous_end + 20
+                    // The media origin is not a preceding cue and needs no gap.
+                    && (g == 0 || start >= previous_end + 20)
                     && start <= base.start_ms
                     && base.start_ms - start <= config.snap_ms
                     && voiced(onset, onset + 180)
@@ -238,6 +239,46 @@ mod tests {
             vec![cue(1050, 2100), cue(1600, 2300)],
         ] {
             assert_eq!(refine(&group, true, SyncConfig::default()), group);
+        }
+    }
+
+    #[test]
+    fn first_waveform_onset_does_not_require_a_preceding_cue_gap() {
+        let input = [cue(100, 1100)];
+        let mut levels = vec![0; 300];
+        levels[12..90].fill(2000);
+        let wave = Waveform(levels);
+        let mut vad = crate::vad::extract_speech_activity(&[0; 48000], 16000, 10);
+        vad.voiced_activity = vec![0; 300];
+        vad.voiced_activity[12..90].fill(1);
+        let config = SyncConfig {
+            lead_in_ms: 105,
+            end_adjust_ms: 0,
+            ..SyncConfig::default()
+        };
+        assert_eq!(wave.edge(205, true), Some(120));
+        for (format, expected) in [(SubtitleFormat::Ass, 10), (SubtitleFormat::Srt, 15)] {
+            let plan = TimingPlan::new(&input, format, 1.0);
+            let mut result = input;
+            wave.refine(&plan, &input, &mut result, &vad, &config, None)
+                .unwrap();
+            assert_eq!(result, [cue(expected, 1100)]);
+        }
+
+        // A real preceding cue retains its clearance requirement.
+        let input = [cue(10, 150), cue(320, 1320)];
+        let mut levels = vec![0; 300];
+        levels[25..110].fill(2000);
+        let wave = Waveform(levels);
+        vad.voiced_activity.fill(0);
+        vad.voiced_activity[25..110].fill(1);
+        assert_eq!(wave.edge(425, true), Some(250));
+        for format in [SubtitleFormat::Ass, SubtitleFormat::Srt] {
+            let plan = TimingPlan::new(&input, format, 1.0);
+            let mut result = input;
+            wave.refine(&plan, &input, &mut result, &vad, &config, None)
+                .unwrap();
+            assert_eq!(result, input);
         }
     }
 
