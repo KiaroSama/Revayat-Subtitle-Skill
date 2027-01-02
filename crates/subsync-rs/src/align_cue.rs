@@ -504,6 +504,13 @@ pub(super) fn refine_ends(
                 && high > cue.end_ms
             {
                 let next_speech = vad.segments.get(split).map_or(high, |seg| seg.start_ms);
+                let raw_split = vad
+                    .raw_segments
+                    .partition_point(|island| island.start_ms < cue.end_ms);
+                let next_speech = vad
+                    .raw_segments
+                    .get(raw_split)
+                    .map_or(next_speech, |island| next_speech.min(island.start_ms));
                 let target = (cue.start_ms + MIN_READABLE_MS).min(next_speech).min(high);
                 if target < low.max(cue.end_ms) {
                     continue;
@@ -681,6 +688,58 @@ mod tests {
                 );
                 assert_eq!(changed, usize::from(expected != 2000));
                 assert_eq!(transformed[1], cue(next_start, next_start + 1400));
+            }
+        }
+    }
+
+    #[test]
+    fn short_cue_readability_extension_stops_at_next_raw_island() {
+        let authored = [SubtitleCue {
+            start_ms: 1000,
+            end_ms: 1600,
+        }];
+        let span = |start_ms, end_ms| TimeSpan { start_ms, end_ms };
+        let cases = [
+            (
+                vec![span(1000, 1500), span(1610, 1640)],
+                vec![span(1000, 1740)],
+                1610,
+            ),
+            (
+                vec![span(1000, 1500), span(1600, 1640)],
+                vec![span(1000, 1740)],
+                1600,
+            ),
+            (
+                vec![span(1000, 1500), span(1850, 1930)],
+                vec![span(1000, 1600), span(1750, 2030)],
+                1750,
+            ),
+            (vec![span(1000, 1500)], vec![span(1000, 1600)], 1900),
+            (vec![], vec![span(1000, 1500), span(1700, 1850)], 1700),
+            (vec![], vec![span(1000, 1500)], 1900),
+        ];
+        for (raw_segments, segments, expected) in cases {
+            let vad = VadResult {
+                raw_segments,
+                onset_anchors_ms: Vec::new(),
+                voiced_activity: Vec::new(),
+                frame_ms: 10,
+                duration_ms: 4000,
+                probability: Vec::new(),
+                activity: Vec::new(),
+                segments,
+            };
+            let voiced_union = super::Integral::new(&vad.activity, &vad);
+            for format in [SubtitleFormat::Srt, SubtitleFormat::Ass] {
+                let plan = TimingPlan::new(&authored, format, 1.0);
+                let mut transformed = authored;
+                let changed =
+                    refine_ends(&plan, &mut transformed, &vad, &voiced_union, 600, 450, None)
+                        .unwrap();
+                assert_eq!(transformed[0].start_ms, 1000, "{format:?}");
+                assert_eq!(transformed[0].end_ms, expected, "{format:?}");
+                assert_eq!(changed, usize::from(expected != 1600));
             }
         }
     }
