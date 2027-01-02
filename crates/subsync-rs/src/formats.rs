@@ -319,7 +319,12 @@ fn has_sign_override_tag(text: &str) -> bool {
             break;
         };
         let block = &after[..close];
-        if block.contains(r"\pos(") || block.contains(r"\move(") || block.contains(r"\org(") {
+        if block.split('\\').skip(1).any(|tag| {
+            ["pos", "move", "org"].iter().any(|name| {
+                tag.strip_prefix(*name)
+                    .is_some_and(|tail| tail.trim_start_matches([' ', '\t']).starts_with('('))
+            })
+        }) {
             return true;
         }
         if let Some(p_idx) = block.find(r"\p") {
@@ -469,5 +474,32 @@ mod tests {
                 .unwrap()
                 .contains("Dialogue: 0:00:01.01,one,two,0:00:01.00,2")
         );
+    }
+
+    #[test]
+    fn positioned_ass_sign_tags_accept_horizontal_whitespace() {
+        for tag in [
+            r"\pos(40,50)",
+            r"\pos (40,50)",
+            "\\pos\t(40,50)",
+            r"\move(40,50,90,100)",
+            r"\move  (40,50,90,100)",
+            "\\move\t(40,50,90,100)",
+            r"\org(40,50)",
+            r"\org (40,50)",
+            "\\org\t(40,50)",
+        ] {
+            let text = format!("{{\\an7{tag}}}Sign");
+            assert!(is_ass_sign("Default", &text), "{tag:?}");
+        }
+        for text in [
+            "Ordinary dialogue",
+            r"\pos (40,50) outside an override block",
+            r"{\pos}Ordinary dialogue",
+            r"{\move  40,50}Ordinary dialogue",
+            r"{\orgx (40,50)}Ordinary dialogue",
+        ] {
+            assert!(!is_ass_sign("Default", text), "{text:?}");
+        }
     }
 }
