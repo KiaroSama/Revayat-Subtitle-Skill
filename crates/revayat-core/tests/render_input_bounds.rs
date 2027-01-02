@@ -41,6 +41,70 @@ fn sampling_valid_source_precision_and_shared_frames_are_unchanged() -> Result<(
         sampling::samples(&doc, true, &[])?,
         [json!({"time_seconds": 1.505, "cue_indices": [1, 2]})]
     );
+    // A direct JSON Document may retain milliseconds which ASS serialization
+    // floors. Both the static midpoint and animation fractions must then lie
+    // inside the emitted interval, even for a single-centisecond cue.
+    for (text, expected) in [
+        ("Static", vec![1.005]),
+        (r"{\move(0,0,10,10)}Animated", vec![1.001, 1.005, 1.009]),
+    ] {
+        let raw = Document {
+            kind: "ass".into(),
+            cues: vec![Cue {
+                id: "c000001".into(),
+                start: 1009,
+                end: 1011,
+                text: text.into(),
+                ..Cue::default()
+            }],
+            ..Document::default()
+        };
+        let mut effective = raw.clone();
+        effective.cues[0].start = 1000;
+        effective.cues[0].end = 1010;
+        let expected = expected
+            .into_iter()
+            .map(|time| json!({"time_seconds": time, "cue_indices": [1]}))
+            .collect::<Vec<_>>();
+        assert_eq!(sampling::samples(&effective, false, &[])?, expected);
+        assert_eq!(sampling::samples(&raw, false, &[])?, expected);
+        assert_eq!(
+            sample_plan(json!({"$object": "Document", "attrs": raw}), true, None)?,
+            expected
+        );
+    }
+
+    // Quantized extrema use the same first-in-document tie policy as an
+    // already parsed ASS edition. Raw fractional ties cannot choose a
+    // different cue from the emitted interval in sparse sampling.
+    let mut raw = Document {
+        kind: "ass".into(),
+        cues: [(2000, 3010), (1009, 5000), (1000, 5009), (4000, 4500)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (start, end))| Cue {
+                id: format!("c{:06}", index + 1),
+                start,
+                end,
+                text: "Same style".into(),
+                ..Cue::default()
+            })
+            .collect(),
+        ..Document::default()
+    };
+    let plan = sampling::samples(&raw, false, &[])?;
+    for cue in &mut raw.cues {
+        cue.start = cue.start / 10 * 10;
+        cue.end = cue.end / 10 * 10;
+    }
+    assert_eq!(plan, sampling::samples(&raw, false, &[])?);
+    assert_eq!(
+        plan.iter()
+            .flat_map(|frame| frame["cue_indices"].as_array().unwrap())
+            .map(|index| index.as_u64().unwrap())
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from([1_u64, 2, 4])
+    );
     Ok(())
 }
 

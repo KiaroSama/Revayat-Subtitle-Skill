@@ -57,17 +57,19 @@ pub fn samples(doc: &Document, all_cues: bool, changed: &[i64]) -> Result<Vec<Va
     let mut signatures = HashSet::new();
     let mut chosen = BTreeSet::from([0, cues.len() - 1]);
     let mut animations = Vec::with_capacity(cues.len());
+    let mut intervals = Vec::with_capacity(cues.len());
     let ass = doc.kind == "ass";
     for (index, cue) in cues.iter().enumerate() {
         // Public callers can construct Document directly, bypassing the parser.
-        formats::document::effective_times(cue.start, cue.end, &doc.kind)?;
-        if cue.start < cues[earliest].start {
+        let (start, end) = formats::document::effective_times(cue.start, cue.end, &doc.kind)?;
+        intervals.push((start, end));
+        if start < intervals[earliest].0 {
             earliest = index;
         }
-        if cue.start > cues[latest].start {
+        if start > intervals[latest].0 {
             latest = index;
         }
-        if cue.end > cues[ending].end {
+        if end > intervals[ending].1 {
             ending = index;
         }
         let commands = if ass {
@@ -123,18 +125,17 @@ pub fn samples(doc: &Document, all_cues: bool, changed: &[i64]) -> Result<Vec<Va
     }
     let mut times = BTreeMap::new();
     for index in chosen {
-        let cue = &cues[index];
+        let (start, end) = intervals[index];
         let fractions: &[f64] = if animations[index] {
             &[0.1, 0.5, 0.9]
         } else {
             &[0.5]
         };
-        let span = cue
-            .end
-            .checked_sub(cue.start)
+        let span = end
+            .checked_sub(start)
             .ok_or_else(|| value_error("Cue timing span exceeds the supported range"))?;
         for &fraction in fractions {
-            let seconds = (cue.start as f64 + span as f64 * fraction) / 1000.0;
+            let seconds = (start as f64 + span as f64 * fraction) / 1000.0;
             let rounded = format!("{seconds:.4}")
                 .parse::<f64>()
                 .map_err(value_error)?;
